@@ -1,5 +1,6 @@
 mod common;
 use nier::engine::EngineEventKind;
+use nier::services::ports::WorkerControl;
 use serde_json::json;
 
 async fn say(env: &common::Env, thread: i64, text: &str) {
@@ -84,6 +85,7 @@ async fn compact_while_working_is_409() {
     env.engine.set_silent(true);
     say(&env, t, "think hard").await;
     env.wait_events(t, 3).await;
+    common::wait_for("the agent working", async || env.state.busy(t).await).await;
     let (s, v) = command(&env, t, "compact", None).await;
     assert_eq!(s, 409);
     assert_eq!(v["error"], "the agent is working; run /compact when it is idle");

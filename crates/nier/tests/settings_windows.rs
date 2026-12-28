@@ -45,7 +45,13 @@ fn new_session(tmux: &FakeTmux) -> Option<HostCall> {
 
 /// A worker created the way the service creates one, with the adapter set up as `nier serve` sets it up.
 async fn worker() -> Worker {
-    let mut env = common::env().await;
+    let mut env = common::env_with(|c| {
+        let claude = c.db_path.with_file_name("home").join(r".local\bin\claude.exe");
+        std::fs::create_dir_all(claude.parent().unwrap()).unwrap();
+        std::fs::write(&claude, "").unwrap();
+        c.claude_bin = claude.to_str().unwrap().into();
+    })
+    .await;
     let config = env.state.config.clone();
     // Claude Code writes its keys with `/`.
     let trusted = forward(env.dir.path());
