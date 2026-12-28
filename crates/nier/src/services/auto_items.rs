@@ -465,7 +465,9 @@ pub async fn set(state: &AppState, thread_id: i64, arg: &str) -> ServiceResult<S
         "" => {}
         other => return Err(crate::error::ServiceError::BadRequest(format!("/auto-items takes on or off, not {other}"))),
     }
-    Ok(if items_q::auto_items_on(&state.pool, thread.topic_id).await? {
+    Ok(if !crate::services::options::auto_items_on(state) {
+        "Automatic items are switched off in Settings, Options: replies stay as they are in every topic".into()
+    } else if items_q::auto_items_on(&state.pool, thread.topic_id).await? {
         "Questions left in replies become items in this topic. Use /auto-items off to stop".into()
     } else {
         "Questions left in replies stay in the replies in this topic. Use /auto-items on to turn it back on".into()

@@ -7,7 +7,7 @@ import { autoNotice, engineLabel } from "../../logic/engines";
 import { userMessages } from "../../logic/events";
 import { isUltrathink } from "../../logic/keys";
 import { expandPastes } from "../../logic/paste";
-import { cycleMode, openAgents, openWaitItem, releaseHeldForms, sendComposer } from "../../store/actions";
+import { cycleMode, openAgents, openWaitItem, sendComposer } from "../../store/actions";
 import { findThread } from "../../logic/threads";
 import { useCaps, useCurrent, useCurrentAgents, useFirstTopic, useFormsElsewhere } from "../../store/selectors";
 import { set, useStore } from "../../store/store";
@@ -123,10 +123,6 @@ export function Composer() {
   const asking = usePrompt().items.length > 0;
   const first = useFirstTopic();
   useEffect(() => {
-    const timer = setInterval(releaseHeldForms, 500);
-    return () => clearInterval(timer);
-  }, []);
-  useEffect(() => {
     if (asking && document.activeElement === ta.current) ta.current?.blur();
   }, [asking]);
   const draft = useDraft(threadId, ta);
@@ -191,7 +187,7 @@ export function Composer() {
           )}
           {!shell && (
             <>
-              <button type="button" className="attachb" id="attachBtn" aria-label="Add files" disabled={first} title="Add files (or paste, or drop them on the box)" onClick={() => att.fileIn.current?.click()}>
+              <button type="button" className="attachb" id="attachBtn" aria-label="Add files" disabled={!cur} title="Add files (or paste, or drop them on the box)" onClick={() => att.fileIn.current?.click()}>
                 <IconAttach />
               </button>
               <input ref={att.fileIn} id="attachIn" type="file" multiple hidden onChange={(e) => att.pickFiles(e.target)} />
@@ -203,7 +199,7 @@ export function Composer() {
             rows={1}
             value={value}
             placeholder={first ? "Create a topic first" : shell ? "Shell command" : "Write to this thread"}
-            disabled={first}
+            disabled={!cur}
             aria-label="Message"
             onChange={(e) => {
               let v = e.target.value;
@@ -221,7 +217,7 @@ export function Composer() {
             onDragOver={att.onDragOver}
             onDrop={att.onDrop}
           />
-          <button className="send" id="send" aria-label="Send" disabled={first} onClick={() => submit(value)}>
+          <button className="send" id="send" aria-label="Send" disabled={!cur} onClick={() => submit(value)}>
             <IconSend />
           </button>
         </div>

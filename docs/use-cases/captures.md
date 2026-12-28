@@ -13,9 +13,13 @@ routes `GET` and `POST /internal/capture`).
 - UC-captures-3 (cargo) The pictures are saved in `out/captures/` under names that never repeat; the
   answer gives the paths to name, the final address, the errors and failed requests of the page, and
   for "after" the latest "before" of the same name, size and theme.
-- UC-captures-4 (cargo) Internet pages, hidden files, links and files outside the topic are refused.
+- UC-captures-4 (cargo) Only this computer (localhost, *.localhost, 127.0.0.1, [::1], any port) is
+  pictured or reached. Internet and local network pages, hidden files, links and files outside the
+  topic are refused. What the page itself asks elsewhere (redirect, frame, image, fetch, socket,
+  WebRTC) is refused inside the browser and named in the answer, and a page that ends elsewhere
+  saves nothing.
 - UC-captures-5 (cargo, Docker) The browser runs in a container made for the call and removed after
-  it: no port opened, no folder of the computer in it, no profile, 1 GB and 45 s at most, two calls at
+  it: no port opened by it, no folder of the computer in it, no profile, 1 GB and 45 s at most, two calls at
   once.
 - UC-captures-6 (cargo) The image (Microsoft's Playwright, about 1 GB) is downloaded in the background
   when Nier starts with captures on and 4 GB are free, never during a call; turning them off removes

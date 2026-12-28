@@ -150,12 +150,33 @@ pub fn describe(agent_id: &str, jsonl: &Path) -> Option<SubAgentInfo> {
     read_agent(agent_id, jsonl).map(|(info, _)| info)
 }
 
-/// When Claude Code last reported each agent over, and whether it reported a failure.
-type Ended = std::collections::HashMap<String, (i64, bool)>;
+/// When Claude Code last reported each agent over, and how.
+type Ended = std::collections::HashMap<String, (i64, End)>;
 
-/// Whether the status of a task notification says that the task did not finish its work.
-pub fn failed_status(status: &str) -> bool {
-    matches!(status, "failed" | "killed" | "stopped")
+/// How Claude Code says a task ended; of two ends told at the same time the later variant wins.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub enum End {
+    Done,
+    Stopped,
+    Failed,
+}
+
+impl End {
+    pub fn of(status: &str) -> Self {
+        match status {
+            "failed" => Self::Failed,
+            "killed" | "stopped" => Self::Stopped,
+            _ => Self::Done,
+        }
+    }
+
+    pub fn state(self) -> &'static str {
+        match self {
+            Self::Done => "done",
+            Self::Stopped => "stopped",
+            Self::Failed => "failed",
+        }
+    }
 }
 
 /// Claude Code sends status completed for an agent that stopped to wait for a command it left in the background; it goes on by itself later.
@@ -283,7 +304,7 @@ impl Notices {
             && status != "running"
             && !line.contains(WAITING_MARK)
         {
-            let told = (ts, failed_status(status));
+            let told = (ts, End::of(status));
             let kept = self.ended.entry(id.to_string()).or_insert(told);
             if ts >= kept.0 {
                 *kept = told;
@@ -336,8 +357,8 @@ pub fn list_in(dir: &Path) -> Vec<SubAgentInfo> {
         let by_parent = info.parent.as_ref().and_then(|p| told.get(p)).and_then(|t| t.get(&info.agent_id));
         let since = info.last_active.max(info.asked);
         match main.get(&info.agent_id).into_iter().chain(by_parent).max().filter(|t| t.0 >= since) {
-            Some(&(at, failed)) if failed || info.state == "running" => {
-                info.state = if failed { "failed" } else { "done" }.into();
+            Some(&(at, end)) if end != End::Done || info.state == "running" => {
+                info.state = end.state().into();
                 info.ended = Some(at);
             }
             None if info.errored.is_some() => {
@@ -520,7 +541,7 @@ mod tests {
     }
 
     #[test]
-    fn a_sub_agent_claude_code_reports_killed_is_not_done() {
+    fn a_sub_agent_claude_code_reports_killed_is_stopped() {
         // Recorded from Claude Code 2.1.358: a background agent stopped with TaskStop.
         let dir = tempfile::tempdir().unwrap();
         let sub = dir.path().join("sess").join("subagents");
@@ -528,7 +549,7 @@ mod tests {
         std::fs::write(sub.join("agent-a56f050ee90df74dc.jsonl"), include_str!("../../../tests/fixtures/background-ends/agent.jsonl")).unwrap();
         std::fs::write(sub.join("agent-a56f050ee90df74dc.meta.json"), include_str!("../../../tests/fixtures/background-ends/agent.meta.json")).unwrap();
         std::fs::write(dir.path().join("sess.jsonl"), include_str!("../../../tests/fixtures/background-ends/session.jsonl")).unwrap();
-        assert_eq!(list_in(&sub)[0].state, "failed");
+        assert_eq!(list_in(&sub)[0].state, "stopped");
     }
 
     #[test]
@@ -597,7 +618,7 @@ mod tests {
         assert_eq!(list_in(&sub)[0].state, "running");
         nested(&sub, "p", json!({}), &[go, told("30T10:00:07", "c")]);
         let child = &list_in(&sub)[0];
-        assert_eq!((child.state.as_str(), child.ended), ("failed", Some(child.started + 7000)));
+        assert_eq!((child.state.as_str(), child.ended), ("stopped", Some(child.started + 7000)));
     }
 
     #[test]
@@ -609,7 +630,7 @@ mod tests {
         let lines = [at("user", "30T10:00:00", json!("Review target")), at("user", "30T10:00:02", json!([{"type": "text", "text": "[Request interrupted by user]"}]))];
         nested(&sub, "f", json!({"name": "code-review", "description": "/code-review", "parentAgentId": "p", "spawnDepth": 2, "model": "sol"}), &lines);
         let fork = &list_in(&sub)[0];
-        assert_eq!((fork.agent_id.as_str(), fork.state.as_str(), fork.active_ms, fork.last_active), ("f", "failed", 2000, 0));
+        assert_eq!((fork.agent_id.as_str(), fork.state.as_str(), fork.active_ms, fork.last_active), ("f", "stopped", 2000, 0));
     }
 
     #[test]
@@ -642,7 +663,7 @@ mod tests {
         let parent = dir.path().join("sess.jsonl");
         std::fs::write(&parent, [blob_line(), request_line("2026-11-30T10:00:20.000Z")].join("\n")).unwrap();
         let info = &list_in(&sub)[0];
-        assert_eq!(info.state, "failed");
+        assert_eq!(info.state, "stopped");
         assert_eq!(info.ended, Some(info.started + 20_000));
     }
 

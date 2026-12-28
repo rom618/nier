@@ -26,13 +26,15 @@ export function Header() {
         Nier
       </button>
       {!mobile && <SlotBar />}
-      <UsageMeter usage={usage} engine={engine} provider={provider} active={current} mark={mark} />
+      {!usage.off && <UsageMeter usage={usage} engine={engine} provider={provider} active={current} mark={mark} />}
       <IconBtn id="roadmapBtn" aria-label="Road map" title="Road map" aria-pressed={view === "roadmap"} onClick={() => showRoadmap(view !== "roadmap")}>
         <IconRoad />
       </IconBtn>
-      <IconBtn id="statsBtn" aria-label="Stats" aria-pressed={view === "stats"} onClick={() => showStats(view !== "stats")}>
-        <IconStats />
-      </IconBtn>
+      {!usage.off && (
+        <IconBtn id="statsBtn" aria-label="Stats" aria-pressed={view === "stats"} onClick={() => showStats(view !== "stats")}>
+          <IconStats />
+        </IconBtn>
+      )}
       <IconBtn id="gear" aria-label="Settings" aria-pressed={view === "settings"} onClick={() => showSettings(view !== "settings")}>
         <IconGear />
       </IconBtn>

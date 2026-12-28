@@ -21,3 +21,10 @@ test("the dot of the phone bottom bar is whole, inside its slot", async ({ page 
     expect(out, name).toEqual({ pastBar: 0, pastPill: 0 });
   }
 });
+
+test("the phone bottom bar goes from one margin to the other", async ({ page }) => {
+  await start(page);
+  test.skip(!isPhone(page), "the bottom bar is the phone layout");
+  const free = await page.locator("#slotbar").evaluate((el) => document.documentElement.clientWidth - el.getBoundingClientRect().right);
+  expect(free).toBe(8);
+});

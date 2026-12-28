@@ -556,3 +556,23 @@ async fn a_question_in_another_language_is_asked_again_and_the_second_answer_mak
     classifier_done(&env, &second).await;
     assert_eq!((list.len(), list[0]["text"].as_str()), (1, Some("Deploy to prod now?")));
 }
+
+#[tokio::test]
+async fn automatic_items_switched_off_in_the_options_check_no_reply() {
+    let env = auto_env().await;
+    let put = async |ticked: bool| env.call("PUT", "/api/options/auto-items", Some(json!({"ticked": ticked}))).await.0.as_u16();
+    assert_eq!(put(false).await, 200);
+    let (t, worker) = busy(&env, "job").await;
+    let (_, v) = env.call("POST", &format!("/api/threads/{t}/command"), Some(json!({"name": "auto-items"}))).await;
+    assert!(v["note"].as_str().unwrap().contains("switched off in Settings"), "{v}");
+    end_turn(&env, &worker, REPLY);
+    env.settle(t).await;
+    tokio::time::sleep(Duration::from_millis(200)).await;
+    assert_eq!(classifiers(&env), Vec::<String>::new());
+
+    assert_eq!(put(true).await, 200);
+    let (_, sent) = env.call("POST", &format!("/api/threads/{t}/messages"), Some(json!({"text": "fix the export"}))).await;
+    env.wait_delivery(t, sent["event_id"].as_i64().unwrap(), "delivered").await;
+    end_turn(&env, &worker, REPLY);
+    classifier(&env, 1).await;
+}

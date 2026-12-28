@@ -15,7 +15,7 @@ pub async fn read(pool: &Pool, engine: &str) -> Result<Vec<LimitRow>, DbError> {
 }
 
 pub async fn save(pool: &Pool, engine: &str, window_key: &str, used_pct: f64, resets_at: Option<i64>, read_at: i64) -> Result<(), DbError> {
-    sqlx::query("INSERT INTO limit_readings (engine, window_key, used_pct, resets_at, read_at) VALUES (?, ?, ?, ?, ?) ON CONFLICT (engine, window_key) DO UPDATE SET used_pct = excluded.used_pct, resets_at = excluded.resets_at, read_at = excluded.read_at")
+    sqlx::query("INSERT INTO limit_readings (engine, window_key, used_pct, resets_at, read_at) VALUES (?, ?, ?, ?, ?) ON CONFLICT (engine, window_key) DO UPDATE SET used_pct = excluded.used_pct, resets_at = excluded.resets_at, read_at = excluded.read_at WHERE excluded.read_at >= limit_readings.read_at")
         .bind(engine)
         .bind(window_key)
         .bind(used_pct)

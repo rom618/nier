@@ -218,3 +218,25 @@ async fn an_engine_of_the_usage_service_is_never_also_read_from_the_sign_in() {
         }
     }
 }
+
+#[tokio::test]
+async fn a_limit_is_dated_by_its_model_call_and_an_older_one_does_not_replace_it() {
+    let (env, _tools) = env_with_claude(SIGNED_IN).await;
+    let caller = status_line(&env).await;
+    let week = nier::db::now_ms() / 1000 + 4 * 86_400;
+    let send = |used: i64, called: i64| {
+        let caller = &caller;
+        async move {
+            let body = json!({"model_id": "claude-opus-5-5", "model_name": "Opus", "effort": "", "ctx_used": 10, "ctx_size": 100, "ctx_pct": 10.0, "cache_warm": true, "cache_expires_at": called + 3_600_000, "cache_ttl_ms": 3_600_000, "answered": true, "rate_limits": {"seven_day": {"used_percentage": used, "resets_at": week}}});
+            let (s, v) = caller.call("POST", "/internal/status", Some(body)).await.unwrap();
+            assert_eq!(s, 200, "{v}");
+        }
+    };
+    let now = nier::db::now_ms();
+    send(50, now - 10 * 60_000).await;
+    let account = read(&env).await["accounts"][0].clone();
+    assert_eq!(account["read_at"].as_i64(), Some(now - 10 * 60_000), "{account}");
+    send(20, now - 30 * 60_000).await;
+    let claude = read(&env).await;
+    assert_eq!((claude["left_pct"].as_f64(), claude["accounts"][0]["read_at"].as_i64()), (Some(50.0), Some(now - 10 * 60_000)), "{claude}");
+}

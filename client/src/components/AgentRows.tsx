@@ -5,7 +5,9 @@ import { agentTokensTitle, fmtS, tok } from "../logic/format";
 import { set } from "../store/store";
 import { Ind } from "./Primitives";
 
-export const markOf = (a: SubAgent) => (a.state === "running" ? "working" : a.state === "failed" ? "fail" : "ok");
+const MARKS = { running: "working", done: "ok", failed: "fail", stopped: "stop" } as const;
+
+export const markOf = (a: SubAgent) => MARKS[a.state];
 
 export const openAgent = (id: string) => set({ agSel: id, agPhone: false });
 
@@ -20,6 +22,7 @@ function Tokens({ a }: { a: SubAgent }) {
 export function AgentMeta({ a, now }: { a: SubAgent; now: number }) {
   return (
     <>
+      {(a.state === "failed" || a.state === "stopped") && `${a.state} \u00b7 `}
       {a.model} {"\u00b7"} active {fmtS(activeOf(a, now))}
       {a.tokens ? (
         <>
@@ -117,6 +120,7 @@ function AgentLine({ node, now }: { node: AgentNode; now: number }) {
           <span role="img" aria-label={a.state} title={a.state}>
             <Ind mark={markOf(a)} />
           </span>
+          {(a.state === "failed" || a.state === "stopped") && <span className="agword">{a.state}</span>}
         </td>
         <td>
           <Tokens a={a} />

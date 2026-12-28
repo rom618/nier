@@ -9,11 +9,12 @@ let timer: Timer | undefined
 let busy = false
 let handled = -1
 
-// Why no fork may be sent now: someone else just warmed the cache, or the plan limits Nier asks to respect are not met.
+// Why no fork may be sent now: the cache is cold, someone else just warmed it, or the plan limits Nier asks to respect are not met.
 async function refusal($: Api, maxUsed: number | undefined) {
   const { promptCache, rateLimits } = await $.session.usage()
   const now = await $.clock.now()
   const until = promptCache?.expiresAt
+  if (until !== undefined && until <= now) return { reason: 'cache cold' }
   if (until !== undefined && until - now > WARM_ENOUGH_MS) return { reason: 'already warm', expires_at: until }
   if (maxUsed === undefined) return undefined
   const used = rateLimits

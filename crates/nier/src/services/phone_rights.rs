@@ -4,7 +4,7 @@ use crate::error::{ServiceError, ServiceResult};
 use crate::services::auth::Person;
 use crate::services::items::ItemAnswer;
 use crate::services::pending::{ALLOW_ALWAYS, AnswerIn};
-use crate::services::{form_view, held, proposals, scratch_sweep};
+use crate::services::{form_view, held, proposals, scratch_sweep, topic_files};
 use serde_json::Value;
 
 /// Every route a limited phone may call, for what stops when the phone is removed; a route that is not here is refused.
@@ -110,9 +110,15 @@ pub fn upload(person: &Person, name: &str, replace: bool) -> ServiceResult<()> {
     refuse_if(person, replace || name.chars().any(char::is_control))
 }
 
-/// The file list hides dot files: a phone does not read one by its address either.
-pub fn file(person: &Person, path: &str) -> ServiceResult<()> {
-    refuse_if(person, path.split(['/', '\\']).any(|part| part.starts_with('.')))
+/// The file list hides dot files: a phone does not read one by its address either, nor by a link that leads to one.
+pub async fn file(state: &AppState, person: &Person, topic_id: i64, path: &str) -> ServiceResult<()> {
+    let hidden = |part: &str| part.starts_with('.');
+    refuse_if(person, path.split(['/', '\\']).any(hidden))?;
+    if !person.limited {
+        return Ok(());
+    }
+    let led = topic_files::below(&topic_files::areas_of(state, topic_id).await?, path)?;
+    refuse_if(person, led.components().any(|part| hidden(&part.as_os_str().to_string_lossy())))
 }
 
 /// Allow once and Deny only: no saved rule, and a plan is approved without changing the permission mode.

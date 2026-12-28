@@ -24,6 +24,8 @@ pub fn transcript_parser(engine: &str) -> Option<Box<dyn parse::LineParser + Sen
 
 pub const INTERNAL_MARKER: &str = "[nier-internal]";
 pub const STOP_CUT: &str = "connection_cut";
+/// What Claude Code writes when the person stops it.
+pub const INTERRUPT_NOTICE: &str = "[Request interrupted by user";
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Cut {

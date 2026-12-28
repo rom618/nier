@@ -2,6 +2,7 @@ use crate::engine::common::fifo::Fifo;
 use crate::engine::common::jsonrpc::{ERR_LOG_TAIL, FOLLOWED, INITIALIZE_ID, START_ID, first_id};
 use crate::engine::common::rt::{Feed, Workers};
 use crate::util::sync::lock;
+use super::instructions;
 use super::wire::{self, Link};
 use crate::engine::claude_code::tmux::{self, TmuxRunner, shell_quote};
 use crate::engine::claude_code::transcript::Tailer;
@@ -54,6 +55,8 @@ pub struct CodexEngine {
     workers: Workers<Rt>,
 }
 
+const INJECT_ID: i64 = START_ID + 1;
+
 fn toml_string(s: &str) -> String {
     serde_json::to_string(s).expect("a string is JSON")
 }
@@ -76,12 +79,12 @@ fn request(id: i64, method: &str, params: Value) -> Value {
     json!({"id": id, "method": method, "params": params})
 }
 
-fn thread_params(spec: &WorkerSpec) -> Value {
+fn thread_params(spec: &WorkerSpec, rules: Option<&str>) -> Value {
     let mut params = json!({"cwd": spec.cwd.to_string_lossy(), "approvalPolicy": "never", "sandbox": "danger-full-access"});
     if !spec.model.is_empty() {
         params["model"] = json!(spec.model);
     }
-    if let Some(rules) = &spec.rules {
+    if let Some(rules) = rules {
         params["developerInstructions"] = json!(rules);
     }
     params
@@ -224,6 +227,25 @@ impl CodexEngine {
         }
     }
 
+    /// Adds `rules` to a resumed thread whose history does not end with them.
+    async fn restate(&self, name: &str, dir: &Path, fifo: &Fifo, resumed: &Value, rules: &str, deadline: Instant) -> EngineResult<()> {
+        let thread = &resumed["result"]["thread"];
+        let history = match thread["path"].as_str() {
+            Some(path) => std::fs::read_to_string(path).map_err(|e| EngineError::Failed(format!("{path}: {e}")))?,
+            None => String::new(),
+        };
+        if instructions::holds(&history, rules) {
+            return Ok(());
+        }
+        fifo.write(&request(INJECT_ID, "thread/inject_items", json!({"threadId": thread["id"], "items": [instructions::item(rules)]}))).await?;
+        let response = self.wait_for_response(name, dir, INJECT_ID, deadline).await?;
+        if let Some(error) = response.get("error") {
+            let _ = self.kill(name).await;
+            return Err(EngineError::Failed(format!("codex refused thread/inject_items: {}", error["message"].as_str().unwrap_or(""))));
+        }
+        Ok(())
+    }
+
     async fn alive_name(&self, name: &str) -> bool {
         self.run(tmux::has_session(name)).await.map(|o| o.success).unwrap_or(false)
     }
@@ -251,6 +273,7 @@ impl Engine for CodexEngine {
                 Err(e) => return Err(EngineError::Failed(format!("{}: {e}", dir.join(file).display()))),
             }
         }
+        let rules = instructions::of(&self.cfg, &spec).await?;
         let mut env = spec.env.clone();
         env.push(("NIER_SOCKET".into(), self.cfg.socket.to_string_lossy().into_owned()));
         let command = ["sh".to_string(), "-c".to_string(), server_script(&self.cfg, &dir)];
@@ -264,12 +287,12 @@ impl Engine for CodexEngine {
         fifo.write(&json!({"method": "initialized"})).await?;
         let first = match &spec.resume {
             Some(r) => request(START_ID, "thread/resume", {
-                let mut p = thread_params(&spec);
+                let mut p = thread_params(&spec, rules.as_deref());
                 p["threadId"] = json!(r.session);
                 p
             }),
             None => {
-                let mut p = thread_params(&spec);
+                let mut p = thread_params(&spec, rules.as_deref());
                 p["ephemeral"] = json!(false);
                 request(START_ID, "thread/start", p)
             }
@@ -285,6 +308,11 @@ impl Engine for CodexEngine {
             let _ = self.kill(&spec.name).await;
             return Err(EngineError::Failed("codex answered thread/start without a thread id".into()));
         };
+        if spec.resume.is_some()
+            && let Some(rules) = &rules
+        {
+            self.restate(&spec.name, &dir, &fifo, &response, rules, deadline).await?;
+        }
         let rt = self.new_rt(session.to_string(), spec.model.clone(), spec.effort.clone(), &dir);
         self.workers.insert(&spec.name, rt.clone());
         self.spawn_tail(&rt, &spec.name, &dir, 0);

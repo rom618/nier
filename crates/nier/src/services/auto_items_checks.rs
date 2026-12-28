@@ -14,7 +14,7 @@ impl crate::services::ports::TurnHooks for AppState {
 
 /// Called at the end of a worker turn: classifies the final reply in the background when the turn made no item for the person.
 fn after_turn(state: &AppState, thread_id: i64, reply: TurnReply) {
-    if !state.config.auto_items || reply.asked || reply.text.trim().is_empty() {
+    if !crate::services::options::auto_items_on(state) || reply.asked || reply.text.trim().is_empty() {
         return;
     }
     let Some(event_id) = reply.event_id else { return };
@@ -31,7 +31,7 @@ fn after_turn(state: &AppState, thread_id: i64, reply: TurnReply) {
 
 /// The checks a restart cut off. Read before the workers are rebuilt: their catch-up saves new ones, already running.
 pub async fn cut_off(state: &AppState) -> ServiceResult<Vec<Check>> {
-    if !state.config.auto_items {
+    if !crate::services::options::auto_items_on(state) {
         return Ok(Vec::new());
     }
     Ok(checks_q::all(&state.pool).await?)

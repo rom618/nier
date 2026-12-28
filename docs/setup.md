@@ -118,8 +118,12 @@ nier update check
 nier update apply
 ```
 
-The update is checked by sha256. If the new version does not answer within a minute, the previous one is put back. The three
-newest releases are kept in `~/.local/lib/nier/releases`. Updates come from the address in `NIER_UPDATE_URL`.
+The update is checked by sha256. If the new version does not come up (it does not answer within a minute, crashes or stays
+unhealthy), the previous one is put back, unless the new one has already begun a database step: then it is kept, the update
+ends as failed, and Settings says why. Before a new version changes the database, Nier copies it next to it, as
+`~/.local/share/nier/nier.db.before-<schema version>-<time>`; the two newest copies are kept.
+
+The three newest releases are kept in `~/.local/lib/nier/releases`. Updates come from the address in `NIER_UPDATE_URL`.
 
 Recognising Claude Code's forms depends on its version. When yours is newer than the one this build was checked with,
 Settings says so, and Nier adds an item once a newer build is published.

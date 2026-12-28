@@ -27,9 +27,9 @@ right topic only when I agree.
   three most recent thread titles when there is none, and where the topic stands: waiting for you,
   working or quiet. A private topic's line adds neither.
 - UC-chat-12 (unit, live) Chat cannot do a topic's work itself: its worker is refused file writes
-  outside its own folders, changes to a repository, builds, installs, deploys and the tools that
-  start agents, and its start text does not say how to work on a repository. A topic's worker
-  starts as before. This holds for a
+  outside its own folders, changes to a repository, builds, installs, deploys, the capture tool and
+  the tools that start agents, and its start text does not say how to work on a repository. A topic's
+  worker starts as before. This holds for a
   Claude Code worker only, and a script or inline code that writes elsewhere is not caught.
 - Failure: Not now sends nothing; propose-route from a non-Chat worker is 400; Chat never takes a
   slot and is hidden from the switcher.

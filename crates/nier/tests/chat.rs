@@ -99,7 +99,7 @@ async fn uc_chat_12_chat_is_held_to_its_folders() {
     assert_eq!(held.extra_dirs.len(), 1, "no shared repositories");
     let rules = held.confine.unwrap();
     let edit = |dir: &std::path::Path| format!("Edit(/{}/**)", dir.to_string_lossy());
-    for rule in ["Agent", "Workflow", "mcp__helpers__spawn", "Bash(git commit *)", "Bash(git -C * push)", "PowerShell(cargo test *)", &edit(&repos), &edit(&topic.cwd), &edit(&topic.extra_dirs[0])] {
+    for rule in ["Agent", "Workflow", "mcp__nier__capture", "mcp__helpers__spawn", "Bash(git commit *)", "Bash(git -C * push)", "PowerShell(cargo test *)", &edit(&repos), &edit(&topic.cwd), &edit(&topic.extra_dirs[0])] {
         assert!(rules.iter().any(|r| r == rule), "{rule}: {rules:?}");
     }
     assert!(!rules.contains(&edit(&held.cwd)) && !rules.contains(&edit(&held.extra_dirs[0])));

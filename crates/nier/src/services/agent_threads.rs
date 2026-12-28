@@ -35,7 +35,11 @@ pub async fn thread_engine(state: &AppState, caller_thread: Option<i64>, thread_
     if !topic_ops::is_engine(engine) {
         return Err(ServiceError::BadRequest(format!("engine must be one of {}", topic_ops::engine_ids().join(", "))));
     }
-    topic_ops::check_offered(&state.config, engine)?;
+    if target.engine == engine {
+        topic_ops::check_offered(&state.config, engine)?;
+    } else {
+        topic_ops::check_new(state, engine)?;
+    }
     if !target.title.ends_with(SCRATCH_SUFFIX) && !engine_checks_commands(state, engine) {
         return Err(ServiceError::Forbidden(format!("switching a thread to {} runs it without command checks; only the person does that", topic_ops::engine_label(engine))));
     }
@@ -127,12 +131,12 @@ pub async fn thread_create(state: &AppState, caller_thread: Option<i64>, name: &
     }
     let caller = tq::get_thread(&state.pool, caller_id).await?.ok_or(ServiceError::NotFound)?;
     let topic = tq::get_topic(&state.pool, caller.topic_id).await?.ok_or(ServiceError::NotFound)?;
-    let engine = engine.unwrap_or(&topic.default_engine).to_string();
+    let engine = engine.unwrap_or_else(|| crate::services::topic_ops::for_new_thread(state, &topic.default_engine)).to_string();
     if dry_run {
         if !crate::services::topic_ops::is_engine(&engine) {
             return Err(ServiceError::BadRequest(format!("unknown engine {engine}")));
         }
-        crate::services::topic_ops::check_offered(&state.config, &engine)?;
+        crate::services::topic_ops::check_new(state, &engine)?;
         if topic.kind != TopicKind::Area.as_str() {
             return Err(ServiceError::BadRequest("threads are added to area topics only".into()));
         }

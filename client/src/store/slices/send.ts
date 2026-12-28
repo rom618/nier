@@ -1,5 +1,5 @@
 import { type Held, type RewindOut } from "../../api/types";
-import { type FormHeld, isForm, released } from "../../logic/formHold";
+import { type FormHeld, isForm } from "../../logic/formHold";
 import { findThread } from "../../logic/threads";
 import * as api from "../../api/client";
 import { routeFor } from "../../logic/commands";
@@ -13,7 +13,7 @@ import { isPendingId } from "../../logic/pending";
 import { currentCaps, currentThread } from "../selectors";
 import { rt } from "../runtime";
 import { getState, set } from "../store";
-import { setSending } from "./items";
+import { setSending, releaseHeldForms } from "./items";
 import { applyEvent, fail, loadThread, localEvent, patchDelivery, toast } from "./nav";
 import { askSide, openAgents } from "./side";
 import { PERM_MODES, applyMode, openPerms } from "./perms";
@@ -45,16 +45,6 @@ export function noteTyping(thread: number | null, text: string) {
     else delete typedAt[thread];
     return { typedAt };
   });
-}
-
-export function releaseHeldForms() {
-  const s = getState();
-  const open = new Set(s.items.filter(isForm).map((i) => i.id));
-  const ids = released(s.formHold, s.typedAt, Date.now());
-  const gone = Object.keys(s.formHold).map(Number).filter((id) => !open.has(id));
-  const drop = new Set([...ids, ...gone]);
-  if (!drop.size) return;
-  set((st) => ({ formHold: Object.fromEntries(Object.entries(st.formHold).filter(([id]) => !drop.has(Number(id)))) }));
 }
 
 export function hideForms(thread: number): number[] {

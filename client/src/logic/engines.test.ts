@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import type { CommandView, EngineView } from "../api/types";
 import { adaptEvent } from "../api/adapt";
-import { engineAtDigit, initialEngine, pickable, stepEngine, allowedCommands, autoNotice, canResume, engineBadge, engineLabel, engineTags, isAuto, capsOf, commandAllowed, enginesMap, lastSwapKey, metaShown, providerOf, resumeLabel, swapLine } from "./engines";
+import { newThreadEngine, offeredEngines, engineAtDigit, initialEngine, pickable, stepEngine, allowedCommands, autoNotice, canResume, engineBadge, engineLabel, engineTags, isAuto, capsOf, commandAllowed, enginesMap, lastSwapKey, metaShown, providerOf, resumeLabel, swapLine } from "./engines";
 import { groupEvents } from "./events";
 
 const CLAUDE = ["resume", "fork", "compact", "background", "tasks", "forms", "statusline", "permission_hold", "permission_modes", "warming", "models", "effort", "session_id"];
@@ -126,5 +126,18 @@ describe("engine choice", () => {
     expect(engineAtDigit(list, "2")).toBe("pi");
     expect(engineAtDigit(list, "3")).toBeNull();
     expect(engineAtDigit(list, "9")).toBeNull();
+  });
+});
+
+describe("an engine unticked in the options", () => {
+  const list = enginesMap([view("claude-code", CLAUDE), { ...view("codex", []), switched_off: true }, view("pi", [])]);
+  it("is not offered for a new conversation", () => {
+    expect(pickable(list).map((p) => p.name)).toEqual(["claude-code", "pi"]);
+    expect(initialEngine(pickable(list), "codex")).toBe("claude-code");
+  });
+  it("stays in the menu of a thread that runs on it, and a topic default that is off reads as Claude Code", () => {
+    expect(offeredEngines(list, "codex").map((e) => e.name)).toEqual(["claude-code", "codex", "pi"]);
+    expect(offeredEngines(list).map((e) => e.name)).toEqual(["claude-code", "pi"]);
+    expect([newThreadEngine(list, "codex"), newThreadEngine(list, "pi")]).toEqual(["claude-code", "pi"]);
   });
 });

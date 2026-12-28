@@ -43,6 +43,7 @@ pub async fn send(state: &AppState, item: &ItemRow, to: Option<i64>, edited: Opt
         (None, Some(name)) => (topics::create(state, name, TopicKind::Task, None).await?.topic, true),
         (None, None) => return Err(ServiceError::BadRequest("the route card has no target".into())),
     };
+    crate::services::topic_roles::ensure_not_update(state, topic.id).await?;
     let mut threads = tq::threads_of_topic(&state.pool, topic.id).await?;
     threads.retain(|t| t.state != "paused");
     let thread_id = topic_messages::pick_thread(&threads, &tq::thread_activity(&state.pool, topic.id).await?, None)?;

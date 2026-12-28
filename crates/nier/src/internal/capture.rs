@@ -48,9 +48,13 @@ fn reported(taken: &Taken) -> String {
     let report = &taken.report;
     let errors: Vec<String> = report.errors.iter().map(|e| format!("\"{e}\"")).collect();
     let mut said = vec![format!("Final address: {}.", report.address)];
+    said.extend(listed(&report.blocked, "address outside this computer refused", "addresses outside this computer refused", ", "));
     said.extend(listed(&errors, "error reported by the page", "errors reported by the page", ", "));
     said.extend(listed(&report.failed, "request failed", "requests failed", ", "));
     said.extend(listed(&report.dialogs, "dialog opened and closed", "dialogs opened and closed", ", "));
+    if report.cut {
+        said.push("The page said more than Nier keeps, so these lists are cut.".into());
+    }
     if report.busy {
         said.push("The network never went quiet: the page may still have been loading.".into());
     }

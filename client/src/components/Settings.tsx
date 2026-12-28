@@ -37,6 +37,10 @@ export function updateLine(st: UpdateStatus): string | null {
   return `${s.state === "rolled_back" ? "Update rolled back" : "Update failed"}: ${s.error ?? s.step}`;
 }
 
+export function checkLine(st: UpdateStatus): string | null {
+  return st.check_error ? `Could not check for updates: ${st.check_error}` : null;
+}
+
 export function claudeLine(st: UpdateStatus): string | null {
   if (!st.claude_newer || !st.claude_version) return null;
   return `Claude Code ${st.claude_version} is newer than the version this Nier was checked with (${st.checked_with}). Forms may look different until Nier updates.`;
@@ -72,7 +76,7 @@ function UpdateRow() {
       setStarting(false);
     }
   };
-  const line = [err ?? updateLine(st), claudeLine(st)].filter(Boolean).join(" ") || null;
+  const line = [err ?? updateLine(st), checkLine(st), claudeLine(st)].filter(Boolean).join(" ") || null;
   return (
     <Row title={`Version ${st.current}`} hint={line ?? undefined}>
       {(st.available || running) && (
@@ -88,6 +92,7 @@ export function Settings() {
   const theme = useStore((s) => s.theme);
   const prefs = useStore((s) => s.prefs);
   const readOnly = useStore((s) => s.readOnly);
+  const phone = useStore((s) => s.phone);
   const [server, setServer] = useState<string>("checking");
   useEffect(() => {
     health()
@@ -196,7 +201,7 @@ export function Settings() {
         )}
 
         <h3 className="seth">Tools</h3>
-        {!readOnly && (
+        {!readOnly && !phone && (
           <Row title="Options" hint="The optional parts of Nier">
             <button className="btn" id="optionsBtn" onClick={() => setModal("options")}>
               Choose

@@ -24,8 +24,9 @@ export const NOTIFICATIONS = "notifications";
 
 function lockOf(o: OptionView, app: AppFacts): OptionRow["locked"] {
   if (o.unavailable) return { tag: "not here", why: o.unavailable };
+  if (o.set_by) return { tag: "set by configuration", why: `Set by the configuration (${o.set_by})` };
   if (o.id === NOTIFICATIONS) return app.desktop ? null : { tag: "desktop app only", why: "Choose it in the desktop app" };
-  return o.applies ? null : { tag: "not yet", why: "It cannot be switched from here yet: it stays as it is" };
+  return null;
 }
 
 export const firstForm = (options: OptionView[]) => options.every((o) => !o.shown);
@@ -39,6 +40,9 @@ export function optionRows(options: OptionView[], app: AppFacts): OptionRow[] {
     return { id: o.id, group: o.group, name: o.name, description: o.description, isNew: !first && !o.shown, shown: o.shown, current, initial: o.default, locked: lockOf(o, app) };
   });
 }
+
+/** A form with a single box to tick is not worth opening by itself. */
+export const worthAsking = (rows: OptionRow[]) => rows.filter((r) => !r.locked).length >= 2;
 
 export function sections(rows: OptionRow[]): { title: string; rows: OptionRow[] }[] {
   const out: { title: string; rows: OptionRow[] }[] = [];

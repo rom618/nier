@@ -392,6 +392,7 @@ export interface EngineView {
   models: ModelChoice[];
   models_error?: string | null;
   name: string;
+  switched_off?: boolean;
 }
 
 export interface EventView {
@@ -718,12 +719,12 @@ export interface OptionIn {
 }
 
 export interface OptionView {
-  applies: boolean;
   default: boolean;
   description: string;
   group: string;
   id: string;
   name: string;
+  set_by?: string | null;
   shown: boolean;
   ticked?: boolean | null;
   unavailable?: string | null;
@@ -1191,6 +1192,7 @@ export type StatsView = { model: "stats"; page: StatsPage };
 
 export interface StatusView {
   available: boolean;
+  check_error?: string | null;
   checked_with: string;
   claude_newer: boolean;
   claude_version?: string | null;
@@ -1429,6 +1431,7 @@ export type UsageFrom = "pool" | "proxy" | "sign_in";
 
 export interface UsageView {
   engines: EngineUsage[];
+  off?: boolean;
 }
 
 export interface WaitView {

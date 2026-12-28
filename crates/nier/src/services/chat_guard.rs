@@ -7,7 +7,7 @@ use crate::error::ServiceResult;
 use crate::services::topic_files::Areas;
 use std::path::PathBuf;
 
-pub const REMOVED_TOOLS: &[&str] = &["Agent", "Agent(web-fetch)", "Workflow", "NotebookEdit", "EnterWorktree", "Monitor", "CronCreate", "RemoteTrigger", "mcp__nier__message_topic"];
+pub const REMOVED_TOOLS: &[&str] = &["Agent", "Agent(web-fetch)", "Workflow", "NotebookEdit", "EnterWorktree", "Monitor", "CronCreate", "RemoteTrigger", "mcp__nier__message_topic", "mcp__nier__capture"];
 const GIT: &[&str] = &["add", "am", "apply", "checkout", "cherry-pick", "commit", "merge", "mv", "pull", "push", "rebase", "reset", "restore", "revert", "rm", "switch", "worktree add"];
 const WORK: &[&str] = &[
     "cargo build", "cargo install", "cargo nextest", "cargo run", "cargo test", "npm ci", "npm install", "npm run", "npm start", "npm test",

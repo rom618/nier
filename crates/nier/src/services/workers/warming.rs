@@ -50,17 +50,13 @@ pub fn warm_window_ms(state: &AppState, context_tokens: i64) -> i64 {
 /// The window promised in the cache view: none where no warm-up can happen. `ttl_ms` is a lifetime being reported right now.
 pub fn allowed_window_ms(state: &AppState, running: &Running, context_tokens: i64, ttl_ms: Option<i64>, guards: bool) -> i64 {
     let known = has_source(state) || ttl_ms.is_some() || running.read(|s| s.cache_ttl_ms.is_some());
-    if guards && known && warming_on(state) && crate::services::workers::can(state, running, "warming") { warm_window_ms(state, context_tokens) } else { 0 }
-}
-
-fn warming_on(state: &AppState) -> bool {
-    !state.accounts.warming_off.load(Ordering::Relaxed)
+    if guards && known && crate::services::options::warming_on(state) && crate::services::workers::can(state, running, "warming") { warm_window_ms(state, context_tokens) } else { 0 }
 }
 
 /// True when this conversation would be kept warm if only its plan limits were known.
 pub fn warm_unknown(state: &AppState, running: &Running, context_tokens: i64, ttl_ms: Option<i64>, now_ms: i64) -> bool {
     let ttl = ttl_ms.or_else(|| running.read(|s| s.cache_ttl_ms));
-    warming_on(state) && crate::services::workers::can(state, running, "warming") && warm_window_ms(state, context_tokens) > 0 && ttl.map_or(has_source(state), |t| t >= CACHE_TTL_MS) && limits_verdict(state, now_ms).is_none()
+    crate::services::options::warming_on(state) && crate::services::workers::can(state, running, "warming") && warm_window_ms(state, context_tokens) > 0 && ttl.map_or(has_source(state), |t| t >= CACHE_TTL_MS) && limits_verdict(state, now_ms).is_none()
 }
 
 pub fn should_warm(context_tokens: i64, idle_ms: i64, since_last_call_ms: i64) -> bool {
@@ -110,15 +106,20 @@ pub fn idle_act(i: &IdleInput) -> IdleAct {
 }
 
 /// Whether this conversation may be kept warm, timing apart: the warmer and the sweeper both ask here.
-fn may_warm(state: &AppState, running: &Running, guards: bool) -> bool {
+fn may_warm(state: &AppState, running: &Running, guards: bool, now: i64) -> bool {
     let sourced = has_source(state);
-    guards && warming_on(state) && crate::services::workers::can(state, running, "warming") && running.read(|s| s.session_id.is_some() && !s.warm_paused && !s.warm_failed_since_activity() && s.ttl_ms() >= CACHE_TTL_MS && (sourced || s.cache_ttl_ms.is_some()))
+    guards && crate::services::options::warming_on(state) && crate::services::workers::can(state, running, "warming") && running.read(|s| s.session_id.is_some() && now < s.cache_expiry() && !s.warm_paused && !s.warm_failed_since_activity() && s.ttl_ms() >= CACHE_TTL_MS && (sourced || s.cache_ttl_ms.is_some()))
 }
 
 pub fn idle_act_of(state: &AppState, running: &Running, context_tokens: i64, guards: bool, now: i64) -> IdleAct {
-    let window_ms = if crate::services::workers::can(state, running, "warming") { warm_window_ms(state, context_tokens) } else { 0 };
-    let may_warm = may_warm(state, running, guards);
-    running.read(|s| idle_act(&IdleInput { now_ms: now, last_activity: s.last_activity, last_warm: s.last_warm, warm_ok_at: s.warm_ok_at, expires_at: s.cache_expiry(), ttl_ms: s.ttl_ms(), quiet_ms: state.config.idle_swap_secs * 1000, window_ms, may_warm }))
+    // Only an engine that can be warmed tells about its cache: no other loses a summary to a lifetime it never gave.
+    let cached = crate::services::workers::can(state, running, "warming");
+    let window_ms = if cached { warm_window_ms(state, context_tokens) } else { 0 };
+    let may_warm = may_warm(state, running, guards, now);
+    running.read(|s| {
+        let (expires_at, ttl_ms) = if cached { (s.cache_expiry(), s.ttl_ms()) } else { (i64::MAX, 0) };
+        idle_act(&IdleInput { now_ms: now, last_activity: s.last_activity, last_warm: s.last_warm, warm_ok_at: s.warm_ok_at, expires_at, ttl_ms, quiet_ms: state.config.idle_swap_secs * 1000, window_ms, may_warm })
+    })
 }
 
 pub const RESUME_MAX_CONTEXT_PERCENT: f64 = 80.0;
@@ -240,12 +241,26 @@ async fn refresh_share(state: &AppState, now_ms: i64) {
     state.accounts.warm_within_share.store(within, Ordering::Relaxed);
 }
 
+async fn any_warmable(state: &AppState) -> bool {
+    if !crate::services::options::warming_on(state) {
+        return false;
+    }
+    for running in state.workers.all() {
+        if crate::services::workers::can(state, &running, "warming") && running.read(|s| s.session_id.is_some()) && warm_window_ms(state, crate::services::live::context_tokens(state, &running).await) > 0 {
+            return true;
+        }
+    }
+    false
+}
+
 /// Reads what the guard decides on: the warming choice, then the source's limits or the share warm-ups have used.
 pub async fn refresh_limits(state: &AppState, now_ms: i64) {
-    crate::services::options::load_warming(state).await;
+    crate::services::options::load(state).await;
     let source = state.usage.clone();
     if source.name() == "none" {
-        refresh_share(state, now_ms).await;
+        if any_warmable(state).await {
+            refresh_share(state, now_ms).await;
+        }
         return;
     }
     let fresh = state.accounts.limits.lock().unwrap().as_ref().is_some_and(|(at, _)| now_ms - at < LIMITS_EVERY_MS);
@@ -413,7 +428,7 @@ pub async fn tick(state: &AppState, now: i64) -> usize {
             (now - s.last_activity, since, s.session_id.clone(), s.working || s.stopping || !s.open_tools.is_empty())
         });
         let Some(session) = session else { continue };
-        if blocked || !may_warm(state, &running, guards_ok(state, now)) {
+        if blocked || !may_warm(state, &running, guards_ok(state, now), now) {
             continue;
         }
         let ctx = crate::services::live::context_tokens(state, &running).await;

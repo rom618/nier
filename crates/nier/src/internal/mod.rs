@@ -139,10 +139,10 @@ async fn status(State(state): State<AppState>, headers: HeaderMap, Json(StatusIn
     let worker = worker_of(&state, &headers).await?;
     if crate::engine::profile::usage_family(&worker.engine) == claude_limits::ENGINE {
         let now = crate::db::now_ms();
-        claude_limits::record(&state, rate_limits.as_ref(), answered, now).await?;
+        let called = meta.cache_expires_at.zip(cache_ttl_ms).map_or(now, |(until, ttl)| (until - ttl).min(now));
+        claude_limits::record(&state, rate_limits.as_ref(), answered, called).await?;
         let reported = rate_limits.map(serde_json::from_value::<crate::services::model::worker::RateLimits>).transpose().map_err(|_| ServiceError::BadRequest("rate_limits cannot be read".into()))?;
         if let Some(limits) = reported {
-            let called = meta.cache_expires_at.zip(cache_ttl_ms).map_or(now, |(until, ttl)| (until - ttl).min(now));
             crate::services::warming::note_reported_limits(&state, limits, called);
         }
     }

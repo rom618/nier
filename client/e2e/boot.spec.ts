@@ -44,3 +44,16 @@ for (const theme of ["light", "dark"] as const) {
     });
   });
 }
+
+test("UC-boot-3: a window opened before the server answers loads by itself, and its box waits until then", async ({ page }) => {
+  await post(page, "/dev/reset", {});
+  await post(page, "/dev/no-topics", {});
+  await page.route("**/api/**", (r) => r.abort());
+  await page.goto("/");
+  await expect(page.locator("#offline")).toBeVisible();
+  await expect(page.locator("#thread")).toContainText("Cannot reach the backend");
+  await expect(page.locator("#msgbox")).toBeDisabled();
+  await page.unroute("**/api/**");
+  await expect(page.locator("#firstTopic")).toBeVisible({ timeout: 20000 });
+  await expect(page.locator("#offline")).toHaveCount(0);
+});

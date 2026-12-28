@@ -117,9 +117,10 @@ fn http(timeout: Duration) -> anyhow::Result<reqwest::Client> {
     Ok(reqwest::Client::builder().timeout(timeout).build()?)
 }
 
+/// The errors leave out the address, which may hold a key.
 pub async fn fetch_latest(url: &str) -> anyhow::Result<Latest> {
-    let res = http(Duration::from_secs(10))?.get(format!("{}/{MANIFEST}", url.trim_end_matches('/'))).send().await?.error_for_status()?;
-    Ok(res.json::<Latest>().await?)
+    let res = http(Duration::from_secs(10))?.get(format!("{}/{MANIFEST}", url.trim_end_matches('/'))).send().await.and_then(reqwest::Response::error_for_status).map_err(reqwest::Error::without_url)?;
+    Ok(res.json::<Latest>().await.map_err(reqwest::Error::without_url)?)
 }
 
 pub async fn check(url: &str, current: &str, current_time: i64) -> anyhow::Result<Check> {
@@ -374,7 +375,7 @@ async fn fetch_verified(o: &Options, first: Latest, tarball: &Path, log: &dyn Fn
 }
 
 fn fail_state(o: &Options, build: &str, step: &str, e: anyhow::Error) -> anyhow::Error {
-    let msg = format!("{step}: {e}");
+    let msg = format!("{step}: {e:#}");
     write_state(&o.dir, Phase::Failed, build, step, Some(msg.clone()));
     anyhow::anyhow!(msg)
 }
@@ -436,7 +437,7 @@ async fn restart_stopped(bin: &str) -> anyhow::Result<()> {
 }
 
 pub async fn apply(o: &Options, log: &dyn Fn(&str)) -> anyhow::Result<Outcome> {
-    let latest = fetch_latest(&o.url).await?;
+    let latest = fetch_latest(&o.url).await.map_err(|e| fail_state(o, "", "check", e))?;
     if !is_newer(&o.current_build, o.current_time, &latest) {
         if read_state(&o.dir).is_some_and(|s| s.state == Phase::Running) {
             write_state(&o.dir, Phase::Done, &o.current_build, "current", None);
@@ -536,6 +537,8 @@ pub struct StatusView {
     pub claude_version: Option<String>,
     pub checked_with: String,
     pub claude_newer: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub check_error: Option<String>,
 }
 
 fn running(state: &UpdateState, at: i64) -> bool {
@@ -546,25 +549,22 @@ pub fn in_progress(dir: &Path) -> bool {
     read_state(dir).is_some_and(|s| running(&s, now()))
 }
 
-pub async fn latest(url: &str, cache: &Cache) -> Option<Latest> {
-    match cache.fresh() {
-        Some(l) => Some(l),
-        None => match fetch_latest(url).await {
-            Ok(l) => {
-                cache.put(l.clone());
-                Some(l)
-            }
-            Err(_) => cache.stale(),
-        },
+pub async fn latest(url: &str, cache: &Cache) -> (Option<Latest>, Option<String>) {
+    if let Some(l) = cache.fresh() {
+        return (Some(l), None);
+    }
+    match fetch_latest(url).await.inspect(|l| cache.put(l.clone())) {
+        Ok(l) => (Some(l), None),
+        Err(e) => (cache.stale(), Some(format!("{e:#}"))),
     }
 }
 
 pub async fn status(config: &Config, cache: &Cache) -> StatusView {
     let current = crate::BUILD_ID.to_string();
     let Some(url) = config.update_url.as_deref() else {
-        return StatusView { enabled: false, current, latest: None, available: false, state: None, claude_version: None, checked_with: String::new(), claude_newer: false };
+        return StatusView { enabled: false, current, latest: None, available: false, state: None, claude_version: None, checked_with: String::new(), claude_newer: false, check_error: None };
     };
-    let latest = latest(url, cache).await;
+    let (latest, check_error) = latest(url, cache).await;
     let available = latest.as_ref().is_some_and(|l| is_newer(&current, crate::build_time(), l));
     let mut state = read_state(&config.update_dir);
     if let Some(s) = state.as_mut() {
@@ -573,7 +573,7 @@ pub async fn status(config: &Config, cache: &Cache) -> StatusView {
             s.error = Some("the update stopped without finishing".into());
         }
     }
-    StatusView { enabled: true, current, latest: latest.map(|l| l.build), available, state, claude_version: None, checked_with: String::new(), claude_newer: false }
+    StatusView { enabled: true, current, latest: latest.map(|l| l.build), available, state, claude_version: None, checked_with: String::new(), claude_newer: false, check_error }
 }
 
 pub async fn start(config: &Config) -> ServiceResult<()> {

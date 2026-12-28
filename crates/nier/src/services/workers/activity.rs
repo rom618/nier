@@ -1,7 +1,7 @@
 use crate::AppState;
 use crate::util::text::clip_chars;
 use crate::db::events as events_q;
-use crate::engine::claude_code::subagents::failed_status;
+use crate::engine::claude_code::subagents::End;
 use crate::error::{ServiceError, ServiceResult};
 use crate::services::model::turn::is_shell;
 use crate::services::stream::StreamMsg;
@@ -45,8 +45,8 @@ pub fn notification_drift(text: &str) -> bool {
     t.starts_with("<task-notification>") && t.contains("</task-notification>") && !(t.contains("<task-id>") && (t.contains("<status>") || t.contains("<event>") || t.contains(" is working again: ")))
 }
 
-/// The task a notification says is over, and whether it failed or was stopped.
-pub fn notification_done(text: &str) -> Option<(String, bool)> {
+/// The task a notification says is over, and how it ended.
+pub fn notification_done(text: &str) -> Option<(String, End)> {
     let t = text.trim();
     if !t.starts_with("<task-notification>") {
         return None;
@@ -58,10 +58,10 @@ pub fn notification_done(text: &str) -> Option<(String, bool)> {
         Some(t[start..end].trim().to_string())
     };
     if let Some(status) = tag("status") {
-        return (status != "running").then(|| tag("task-id")).flatten().map(|id| (id, failed_status(&status)));
+        return (status != "running").then(|| tag("task-id")).flatten().map(|id| (id, End::of(&status)));
     }
     let event = tag("event")?;
-    event.starts_with("[Monitor expired").then(|| tag("task-id")).flatten().map(|id| (id, false))
+    event.starts_with("[Monitor expired").then(|| tag("task-id")).flatten().map(|id| (id, End::Done))
 }
 
 #[derive(Clone, Debug, Default)]
@@ -227,7 +227,7 @@ mod tests {
         assert!(!notification_drift(ev));
         assert_eq!(notification_done(ev), None);
         let expired = "<task-notification>\n<task-id>b8</task-id>\n<summary>Monitor event: \"x\"</summary>\n<event>[Monitor expired after 30m with 2 events delivered. Re-arm it if you still need the watch.]</event>\n</task-notification>";
-        assert_eq!(notification_done(expired), Some(("b8".into(), false)));
+        assert_eq!(notification_done(expired), Some(("b8".into(), End::Done)));
         let done = "<task-notification><task-id>b6</task-id><status>completed</status></task-notification>";
         assert!(!notification_drift(done));
         assert!(notification_drift("<task-notification><summary>x</summary><event>y</event></task-notification>"));

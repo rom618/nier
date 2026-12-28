@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import type { OptionView } from "../api/types";
 import { changeLine, formTitle, hasUnseen, optionRows, savesOf, sections, setEvery } from "./options";
 
-const option = (id: string, over: Partial<OptionView> = {}): OptionView => ({ id, group: "Engines", name: id, description: id, default: true, ticked: true, shown: true, unavailable: null, applies: true, ...over });
+const option = (id: string, over: Partial<OptionView> = {}): OptionView => ({ id, group: "Engines", name: id, description: id, default: true, ticked: true, shown: true, unavailable: null, set_by: null, ...over });
 const web = { desktop: false, notify: true };
 const rows = (options: OptionView[], app = web) => optionRows(options, app);
 
@@ -25,24 +25,27 @@ describe("when the form opens", () => {
 });
 
 describe("what a row shows", () => {
-  it("locks what cannot be switched, and says why", () => {
-    const [here, later] = rows([option("a", { ticked: false, unavailable: "Windows runs Claude Code only" }), option("b", { applies: false })]);
-    expect(here.locked).toEqual({ tag: "not here", why: "Windows runs Claude Code only" });
-    expect(later.locked?.tag).toBe("not yet");
-    expect(later.current).toBe(true);
-    const unsent = { ...option("c"), applies: undefined as unknown as boolean };
-    expect(rows([unsent])[0].locked?.tag).toBe("not yet");
+  it("locks only what is not installed, and says why", () => {
+    const [here, free] = rows([option("a", { ticked: false, unavailable: "pi is not installed on this computer" }), option("b")]);
+    expect(here.locked).toEqual({ tag: "not here", why: "pi is not installed on this computer" });
+    expect(free.locked).toBeNull();
+  });
+
+  it("locks what a setting of the configuration decides, and names it", () => {
+    const [row] = rows([option("usage", { set_by: "NIER_USAGE" })]);
+    expect(row.locked).toEqual({ tag: "set by configuration", why: "Set by the configuration (NIER_USAGE)" });
+    expect(row.current).toBe(true);
   });
 
   it("takes notifications from the desktop app itself, and locks them elsewhere", () => {
-    const list = [option("notifications", { ticked: null, applies: false })];
+    const list = [option("notifications", { ticked: null })];
     expect(rows(list, { desktop: true, notify: false })[0]).toMatchObject({ current: false, locked: null });
     expect(rows(list)[0].locked?.tag).toBe("desktop app only");
   });
 });
 
 describe("what confirming sends", () => {
-  const list = rows([option("seen"), option("changed"), option("unseen", { shown: false }), option("fixed", { shown: false, applies: false }), option("old-fixed", { applies: false })]);
+  const list = rows([option("seen"), option("changed"), option("unseen", { shown: false }), option("fixed", { shown: false, set_by: "NIER_USAGE" }), option("old-fixed", { set_by: "NIER_USAGE" })]);
 
   it("sends the unseen and the changed, and only marks what is locked", () => {
     expect(savesOf(list, { changed: false })).toEqual([

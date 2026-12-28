@@ -1,8 +1,7 @@
 import { type KeyboardEvent, useEffect, useRef, useState } from "react";
 import { type OptionRow, type Ticks, changeLine, formTitle, optionRows, savesOf, sections, setEvery, tickOf } from "../logic/options";
 import type { OptionView } from "../api/types";
-import { desktopApp, loadOptions, offerOptions, saveOptions } from "../store/options";
-import { setModal } from "../store/actions";
+import { closeOptions, desktopApp, loadOptions, offerOptions, openedByItself, saveOptions } from "../store/options";
 import { useStore } from "../store/store";
 import { Btn } from "./Primitives";
 
@@ -58,13 +57,15 @@ function OptionsForm() {
   const [ticks, setTicks] = useState<Ticks>({});
   const [at, setAt] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
+  // Opened by itself, a letter may be one meant for the message box: letters act only after a click in the window.
+  const [armed, setArmed] = useState(() => !openedByItself());
   const dialog = useRef<HTMLDialogElement>(null);
   useEffect(() => dialog.current?.showModal(), []);
   const loaded = rows !== null;
   useEffect(() => dialog.current?.querySelector<HTMLElement>("[data-option]")?.focus(), [loaded]);
   const leave = () => {
     dialog.current?.close();
-    setModal(null);
+    closeOptions();
   };
   const confirm = async () => {
     if (!rows || busy) return;
@@ -85,14 +86,15 @@ function OptionsForm() {
   const keys = (e: KeyboardEvent) => {
     e.stopPropagation();
     if (e.ctrlKey || e.metaKey || e.altKey) return;
-    const run: Record<string, () => unknown> = { Escape: leave, q: leave, a: all, n: none, d: defaults, i: confirm, ArrowDown: () => moveFocus(e.target, 1), ArrowUp: () => moveFocus(e.target, -1) };
+    const letters: Record<string, () => unknown> = armed ? { q: leave, a: all, n: none, d: defaults, i: confirm } : {};
+    const run: Record<string, () => unknown> = { ...letters, Escape: leave, ArrowDown: () => moveFocus(e.target, 1), ArrowUp: () => moveFocus(e.target, -1) };
     if (!Object.hasOwn(run, e.key)) return;
     e.preventDefault();
     run[e.key]();
   };
   const current = rows?.find((r) => r.id === at);
   return (
-    <dialog className="optwin" id="options" ref={dialog} aria-labelledby="optTitle" onKeyDown={keys} onCancel={(e) => e.preventDefault()}>
+    <dialog className="optwin" id="options" ref={dialog} aria-labelledby="optTitle" onKeyDown={keys} onPointerDown={() => setArmed(true)} onCancel={(e) => e.preventDefault()}>
       <div className="page">
         <div className="pin">
           <div className="phead">
@@ -138,7 +140,7 @@ function OptionsForm() {
               )}
             </div>
           </div>
-          <p className="optkeys">↑↓ move · Space tick · a all · n none · d defaults · i install · q leave</p>
+          <p className="optkeys">↑↓ move · Space tick{armed && " · a all · n none · d defaults · i install · q leave"}</p>
         </div>
       </div>
     </dialog>

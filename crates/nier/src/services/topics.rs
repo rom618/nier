@@ -312,7 +312,7 @@ async fn create_any(state: &AppState, name: &str, kind: TopicKind, parent_topic:
     if let Some(e) = engine.filter(|e| !crate::services::topic_ops::is_engine(e)) {
         return Err(ServiceError::BadRequest(format!("unknown engine {e}")));
     }
-    crate::services::topic_ops::check_offered(&state.config, engine.unwrap_or_default())?;
+    crate::services::topic_ops::check_new(state, engine.unwrap_or_default())?;
     let now = now_ms();
     if let Some(parent_id) = parent_topic {
         let parent = q::get_topic(&state.pool, parent_id).await?.ok_or(ServiceError::NotFound)?;
@@ -323,7 +323,7 @@ async fn create_any(state: &AppState, name: &str, kind: TopicKind, parent_topic:
         if existing.iter().any(|t| t.title == name) {
             return Err(ServiceError::Conflict("thread exists".into()));
         }
-        q::insert_thread(&state.pool, parent.id, None, &name, 0, engine.unwrap_or(&parent.default_engine), now).await?;
+        q::insert_thread(&state.pool, parent.id, None, &name, 0, engine.unwrap_or_else(|| crate::services::topic_ops::for_new_thread(state, &parent.default_engine)), now).await?;
         q::touch_topic(&state.pool, parent.id, now).await?;
         let parent = q::get_topic(&state.pool, parent.id).await?.ok_or(ServiceError::NotFound)?;
         state.bus.send(crate::services::stream::StreamMsg::Topics);

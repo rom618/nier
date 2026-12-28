@@ -1,6 +1,7 @@
 //! Pictures of a page, taken by a browser in a container made for the call and removed after it.
 pub mod container;
 pub mod files;
+pub mod guard;
 pub mod image;
 pub mod page;
 pub mod pipe;
@@ -11,6 +12,7 @@ use crate::AppState;
 use crate::error::{ServiceError, ServiceResult};
 use crate::services::topic_files::Areas;
 use container::{Container, Ended, Launch};
+use guard::Refused;
 use pipe::PipeError;
 use request::{Page, Request, Size, Theme, When};
 use std::time::Duration;
@@ -52,6 +54,7 @@ fn explain(fault: Fault, ended: &Ended) -> ServiceError {
         Fault::Said(text) => text,
         Fault::Pipe(PipeError::Refused(why)) => format!("The browser refused: {why}"),
         Fault::Pipe(PipeError::Crashed) => OUT_OF_MEMORY.into(),
+        Fault::Pipe(PipeError::TooBig) => format!("The browser sent more than {} MB in one answer, so nothing was saved. Take a smaller size, or crop to an element.", pipe::MESSAGE_MAX >> 20),
         Fault::Pipe(PipeError::Closed) => match ended.code {
             // 128 + SIGKILL: what the kernel sends at the memory ceiling.
             Some(137) => OUT_OF_MEMORY.into(),
@@ -69,6 +72,20 @@ pub async fn settle<T>(container: Container, done: Result<Result<T, Fault>, toki
         Ok(Ok(value)) => Ok(value),
         Ok(Err(fault)) => Err(explain(fault, &ended)),
         Err(_) => Err(ServiceError::Timeout(format!("Stopped after {} s, {doing}.", limit.as_secs()))),
+    }
+}
+
+/// A call that failed still says what was refused: it is often why.
+fn with_refused(error: ServiceError, refused: &Refused) -> ServiceError {
+    let (names, _) = refused.names();
+    if names.is_empty() {
+        return error;
+    }
+    let also = format!(" Refused, outside this computer: {}.", names.join(", "));
+    match error {
+        ServiceError::Conflict(text) => ServiceError::Conflict(text + &also),
+        ServiceError::Timeout(text) => ServiceError::Timeout(text + &also),
+        other => other,
     }
 }
 
@@ -131,8 +148,12 @@ pub async fn take(state: &AppState, areas: &Areas, request: Request) -> ServiceR
     let launch = Launch { program, image, instance: container::instance(&state.config.db_path), profile: container::profile() };
     let mut container = Container::start(&launch).map_err(|e| ServiceError::Conflict(format!("Docker did not start: {e}")))?;
     let mut doing = String::new();
+    let refused = container.guard.refused.clone();
     let done = timeout_at(until, page::take(&mut container.pipe, &url, &request, &mut doing)).await;
-    let mut seen = settle(container, done, DEADLINE, &doing).await?;
+    let mut seen = settle(container, done, DEADLINE, &doing).await.map_err(|e| with_refused(e, &refused))?;
+    let (blocked, more) = refused.names();
+    seen.report.blocked = blocked;
+    seen.report.cut |= more;
     if let Some(served) = &served {
         let origin = format!("http://127.0.0.1:{}", served.port);
         seen.report.address = seen.report.address.replacen(&origin, "", 1);

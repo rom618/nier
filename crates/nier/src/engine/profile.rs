@@ -12,8 +12,8 @@ pub struct EngineProfile {
     pub kind: EngineKind,
     pub id: &'static str,
     pub label: &'static str,
-    /// The name the person is told when the program is not there.
-    pub shown: &'static str,
+    /// Where to get the program.
+    pub install: &'static str,
     pub setting: &'static str,
     pub program: for<'a> fn(&'a Config) -> &'a str,
     pub name_prefix: &'static str,
@@ -31,6 +31,8 @@ pub struct EngineProfile {
     pub trust_dialog: bool,
     pub bare_uuids: bool,
     pub reads_context: bool,
+    /// The engine hands Nier its own context figure: a turn's token totals never stand for it.
+    pub hands_over_context: bool,
     pub mirrors_history: bool,
     pub records_sessions: bool,
     pub guarded: fn(&Config) -> bool,
@@ -118,7 +120,7 @@ static PROFILES: [EngineProfile; 4] = [
         kind: EngineKind::ClaudeCode,
         id: "claude-code",
         label: "Claude Code",
-        shown: "Claude Code",
+        install: "https://code.claude.com/docs/en/setup",
         setting: "NIER_CLAUDE_BIN",
         program: |c| &c.claude_bin,
         name_prefix: FALLBACK_PREFIX,
@@ -136,6 +138,7 @@ static PROFILES: [EngineProfile; 4] = [
         trust_dialog: true,
         bare_uuids: true,
         reads_context: true,
+        hands_over_context: false,
         mirrors_history: true,
         records_sessions: true,
         guarded: unguarded,
@@ -145,7 +148,7 @@ static PROFILES: [EngineProfile; 4] = [
         kind: EngineKind::Pi,
         id: "pi",
         label: "pi",
-        shown: "pi",
+        install: "https://pi.dev",
         setting: "NIER_PI_BIN",
         program: |c| &c.pi_bin,
         name_prefix: "nier-pi-",
@@ -163,6 +166,7 @@ static PROFILES: [EngineProfile; 4] = [
         trust_dialog: false,
         bare_uuids: false,
         reads_context: false,
+        hands_over_context: true,
         mirrors_history: true,
         records_sessions: true,
         guarded: unguarded,
@@ -172,7 +176,7 @@ static PROFILES: [EngineProfile; 4] = [
         kind: EngineKind::Codex,
         id: "codex",
         label: "Codex",
-        shown: "OpenAI",
+        install: "https://github.com/openai/codex",
         setting: "NIER_CODEX_BIN",
         program: |c| &c.codex_bin,
         name_prefix: super::codex::app::NAME_PREFIX,
@@ -190,6 +194,7 @@ static PROFILES: [EngineProfile; 4] = [
         trust_dialog: false,
         bare_uuids: false,
         reads_context: false,
+        hands_over_context: false,
         mirrors_history: false,
         records_sessions: true,
         guarded: unguarded,
@@ -199,7 +204,7 @@ static PROFILES: [EngineProfile; 4] = [
         kind: EngineKind::Agy,
         id: "agy",
         label: "Antigravity",
-        shown: "Antigravity",
+        install: "https://antigravity.google/docs/cli-install",
         setting: "NIER_AGY_BIN",
         program: |c| &c.agy_bin,
         name_prefix: super::agy::app::NAME_PREFIX,
@@ -217,6 +222,7 @@ static PROFILES: [EngineProfile; 4] = [
         trust_dialog: false,
         bare_uuids: false,
         reads_context: false,
+        hands_over_context: false,
         mirrors_history: false,
         records_sessions: false,
         guarded: |c| c.agy_guard.is_some(),
@@ -274,7 +280,7 @@ pub fn refusal(config: &Config, engine: &str) -> Option<String> {
     if !available(config, p.kind) {
         return Some(format!("{} is not available in Nier on Windows yet", p.label));
     }
-    (!found((p.program)(config))).then(|| format!("{} is not installed on this computer: install it, or set {} to its path", p.shown, p.setting))
+    (!found((p.program)(config))).then(|| format!("{} is not installed on this computer: install it from {}, or set {} to its path", p.label, p.install, p.setting))
 }
 
 #[cfg(test)]
@@ -330,6 +336,7 @@ mod tests {
         assert_eq!(flags(|p| p.trust_dialog), [true, false, false, false]);
         assert_eq!(flags(|p| p.bare_uuids), [true, false, false, false]);
         assert_eq!(flags(|p| p.reads_context), [true, false, false, false]);
+        assert_eq!(flags(|p| p.hands_over_context), [false, true, false, false]);
         assert_eq!(flags(|p| p.mirrors_history), [true, true, false, false]);
         assert_eq!(flags(|p| p.records_sessions), [true, true, true, false]);
         assert!(profile_of("nope").is_none());

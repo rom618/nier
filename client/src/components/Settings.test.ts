@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { claudeLine, updateLine } from "./Settings";
+import { checkLine, claudeLine, updateLine } from "./Settings";
 
 const base = { enabled: true, current: "a", latest: "b", available: true, checked_with: "2.1.350", claude_newer: false };
 
@@ -26,5 +26,12 @@ describe("claudeLine", () => {
     expect(claudeLine({ ...base, claude_newer: true, claude_version: "2.2.0" })).toBe(
       "Claude Code 2.2.0 is newer than the version this Nier was checked with (2.1.350). Forms may look different until Nier updates.",
     );
+  });
+});
+
+describe("checkLine", () => {
+  it("says why the check for updates failed", () => {
+    expect(checkLine(base)).toBeNull();
+    expect(checkLine({ ...base, check_error: "404 Not Found" })).toBe("Could not check for updates: 404 Not Found");
   });
 });

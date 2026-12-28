@@ -166,6 +166,9 @@ async fn a_server_that_answers_nier_but_not_the_agent_gets_three_tries_then_the_
     common::wait_for("the stop notice", async || stopped_notices(&env, thread).await == 1).await;
     a_little().await;
     assert_eq!((woken(&env, thread).await, told(&env, thread).await), (1, 2));
+    cut_answer::resume(&env.state).await.unwrap();
+    a_little().await;
+    assert_eq!(stopped_notices(&env, thread).await, 1, "after a restart the notice is not repeated");
 }
 
 #[tokio::test]
@@ -409,4 +412,98 @@ async fn agy_sent_through_the_meter_is_waited_for_at_the_meters_address() {
     common::wait_for("told", async || woken(&env, thread).await == 1).await;
     let asked: Vec<String> = net.asked().iter().map(|(_, address)| address.to_line()).collect();
     assert!(!asked.is_empty() && asked.iter().all(|line| line == "meter.invalid:80"), "{asked:?}");
+}
+
+fn never_waking() -> Arc<Held> {
+    Arc::new(Held { net: Arc::default(), go: Semaphore::new(0) })
+}
+
+/// A cut in the middle of an answer whose try is never reached, so that the test alone decides what happens to it.
+async fn cut_and_forgotten(env: &mut common::Env, topic: &str) -> (i64, String, i64) {
+    env.state.network = Arc::new(Watch::new(never_waking()));
+    let (thread, name) = named_thread(env, topic).await;
+    let at = cut(env, thread, &name).await;
+    (thread, name, at)
+}
+
+async fn restarted(env: &mut common::Env) {
+    env.state.network = Arc::new(Watch::new(Arc::new(FakeNetwork::default())));
+    cut_answer::resume(&env.state).await.unwrap();
+    cut_answer::resume(&env.state).await.unwrap();
+}
+
+#[tokio::test]
+async fn a_cleared_or_rewound_conversation_is_not_told_to_carry_on() {
+    let mut env = common::env().await;
+    let (cleared, _, at_cleared) = cut_and_forgotten(&mut env, "cleared").await;
+    env.state.clear_context(cleared).await.unwrap();
+    let (rewound, _, at_rewound) = cut_and_forgotten(&mut env, "rewound").await;
+    let first = env.events(rewound).await.iter().find(|e| e["kind"] == "user_text").unwrap()["id"].as_i64().unwrap();
+    nier::services::conversation::rewind(&env.state, rewound, first, false).await.unwrap();
+    assert!(!cut_answer::carry_on(&env.state, cleared, at_cleared).await.unwrap(), "cleared");
+    assert!(!cut_answer::carry_on(&env.state, rewound, at_rewound).await.unwrap(), "rewound");
+    restarted(&mut env).await;
+    a_little().await;
+    assert_eq!((told(&env, cleared).await, told(&env, rewound).await), (0, 0));
+}
+
+#[tokio::test]
+async fn a_conversation_the_person_stopped_or_archived_is_not_told_to_carry_on() {
+    let mut env = common::env().await;
+    let (stopped, name, at_stopped) = cut_and_forgotten(&mut env, "stopped").await;
+    env.engine.push(&name, EngineEventKind::UserText { text: "[Request interrupted by user]".into() });
+    common::wait_for("the stop", async || env.events(stopped).await.iter().any(|e| e["body"]["text"] == "[Request interrupted by user]")).await;
+    let (archived, _, at_archived) = cut_and_forgotten(&mut env, "archived").await;
+    let (_, topics) = env.call("GET", "/api/topics", None).await;
+    let topic = topics.as_array().unwrap().iter().find(|t| t["name"] == "archived").unwrap()["id"].as_i64().unwrap();
+    let (status, body) = env.call("POST", &format!("/api/topics/{topic}/archive"), None).await;
+    assert_eq!(status, 200, "{body}");
+    assert!(!cut_answer::carry_on(&env.state, stopped, at_stopped).await.unwrap(), "stopped");
+    assert!(!cut_answer::carry_on(&env.state, archived, at_archived).await.unwrap(), "archived");
+    restarted(&mut env).await;
+    a_little().await;
+    assert_eq!((told(&env, stopped).await, told(&env, archived).await), (0, 0));
+}
+
+#[tokio::test]
+async fn a_sub_agent_stopped_before_a_clear_is_not_woken_after_it() {
+    let (env, net) = offline().await;
+    net.set_up(true);
+    let (thread, name) = warm_thread(&env).await;
+    know_address(&env, thread, "api.invalid:443").await;
+    sub_agent(&env, thread, &name, "a1", "Fix the parser", OUT_OF_REACH).await;
+    env.state.clear_context(thread).await.unwrap();
+    cut_answer::after_subagent_cut(&env.state, thread).await.unwrap();
+    a_little().await;
+    assert_eq!((woken(&env, thread).await, notices(&env, thread).await), (0, 0));
+}
+
+#[tokio::test]
+async fn after_a_restart_a_cut_in_the_middle_of_an_answer_gets_its_try_once() {
+    let mut env = common::env().await;
+    let (thread, _, _) = cut_and_forgotten(&mut env, "job").await;
+    let (late, _, at_late) = cut_and_forgotten(&mut env, "late").await;
+    sqlx::query("UPDATE events SET ts = ts - ? WHERE id = ?").bind(cut_answer::WINDOW_MS + 1000).bind(at_late).execute(&env.state.pool).await.unwrap();
+    restarted(&mut env).await;
+    common::wait_for("told", async || told(&env, thread).await == 1).await;
+    a_little().await;
+    assert_eq!((told(&env, thread).await, told(&env, late).await), (1, 0));
+}
+
+#[tokio::test]
+async fn a_sub_agent_stopped_on_purpose_is_never_woken() {
+    let (env, net) = offline().await;
+    let (thread, name) = warm_thread(&env).await;
+    know_address(&env, thread, "api.invalid:443").await;
+    sub_agent(&env, thread, &name, "a1", "Fix the parser", OUT_OF_REACH).await;
+    sub_agent(&env, thread, &name, "a2", "Read the docs", OUT_OF_REACH).await;
+    let folder = env.topic_folder("job").await;
+    let session = nier::engine::claude_code::subagents::subagents_dir(&env.state.config.claude_projects_dir, &folder, &format!("session-{name}")).parent().unwrap().with_extension("jsonl");
+    let killed = json!({"type": "queue-operation", "timestamp": "2099-01-01T00:00:00.000Z", "content": "<task-notification>\n<task-id>a1</task-id>\n<status>killed</status>\n</task-notification>"});
+    std::fs::write(session, format!("{killed}\n")).unwrap();
+    cut_by(&env, thread, &name, OUT_OF_REACH).await;
+    net.set_up(true);
+    common::wait_for("told", async || woken(&env, thread).await == 1).await;
+    let text = wake_text(&env, thread).await;
+    assert!(text.ends_with("never start a duplicate:\n- a2: Read the docs"), "{text}");
 }

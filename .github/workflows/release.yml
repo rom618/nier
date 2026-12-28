@@ -70,15 +70,33 @@ jobs:
       - name: Publish
         env:
           GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
         run: |
           set -euo pipefail
           cd dist-release
-          files="nier-linux-x86_64.tar.gz nier-linux-x86_64.tar.gz.sha256 latest.json install.sh"
+          # The manifest is last: it never names an archive that is not there yet.
+          files=(nier-linux-x86_64.tar.gz nier-linux-x86_64.tar.gz.sha256 install.sh latest.json)
           if [ "$GITHUB_REF_TYPE" = tag ]; then
-            gh release create "$GITHUB_REF_NAME" --verify-tag --title "$GITHUB_REF_NAME" --notes-file notes.txt $files
+            gh release create "$GITHUB_REF_NAME" --verify-tag --title "$GITHUB_REF_NAME" --notes-file notes.txt "${files[@]}"
+          elif ! gh release view latest >/dev/null 2>&1; then
+            gh release create latest --prerelease --target "$GITHUB_SHA" --title "latest" --notes-file notes.txt "${files[@]}"
           else
-            gh release delete latest --cleanup-tag --yes || true
-            gh release create latest --prerelease --target "$GITHUB_SHA" --title "latest" --notes-file notes.txt $files
+            asset() { gh api "repos/$GH_REPO/releases/tags/latest" --jq ".assets[] | select(.name == \"$1\") | .id"; }
+            drop() { if [ -n "$1" ]; then gh api -X DELETE "repos/$GH_REPO/releases/assets/$1"; fi; }
+            # The release stays, with the files other jobs put there: each one is uploaded under another name, then swapped.
+            mkdir new
+            for f in "${files[@]}"; do
+              drop "$(asset "$f.new")"
+              cp "$f" "new/$f.new"
+            done
+            gh release upload latest new/*.new
+            for f in "${files[@]}"; do
+              new=$(asset "$f.new")
+              drop "$(asset "$f")"
+              gh api -X PATCH "repos/$GH_REPO/releases/assets/$new" -f name="$f" --silent
+            done
+            gh api -X PATCH "repos/$GH_REPO/git/refs/tags/latest" -f sha="$GITHUB_SHA" -F force=true --silent
+            gh release edit latest --notes-file notes.txt
           fi
 
   arm64:
@@ -156,6 +174,18 @@ jobs:
               exit 0
             fi
           fi
-          gh release upload "$name" nier-linux-aarch64.tar.gz nier-linux-aarch64.tar.gz.sha256 --clobber
+          asset() { gh api "repos/$GH_REPO/releases/tags/$name" --jq ".assets[] | select(.name == \"$1\") | .id"; }
+          drop() { if [ -n "$1" ]; then gh api -X DELETE "repos/$GH_REPO/releases/assets/$1"; fi; }
           # The manifest is last: it never names an archive that is not there yet.
-          gh release upload "$name" latest-aarch64.json --clobber
+          files=(nier-linux-aarch64.tar.gz nier-linux-aarch64.tar.gz.sha256 latest-aarch64.json)
+          mkdir new
+          for f in "${files[@]}"; do
+            drop "$(asset "$f.new")"
+            cp "$f" "new/$f.new"
+          done
+          gh release upload "$name" new/*.new
+          for f in "${files[@]}"; do
+            new=$(asset "$f.new")
+            drop "$(asset "$f")"
+            gh api -X PATCH "repos/$GH_REPO/releases/assets/$new" -f name="$f" --silent
+          done

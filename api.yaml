@@ -5,7 +5,7 @@ info:
   license:
     name: MIT
     identifier: MIT
-  version: 0.1.0
+  version: 0.2.0
 paths:
   /api/accounts/threads:
     get:
@@ -1168,7 +1168,7 @@ paths:
       operationId: agent_usage
       responses:
         '200':
-          description: the same body as GET /api/usage
+          description: the usage as GET /api/usage gives it, also when the app does not show it
           content:
             application/json:
               schema:
@@ -4690,6 +4690,9 @@ components:
           - 'null'
         name:
           type: string
+        switched_off:
+          type: boolean
+          description: 'Unticked in the options: not offered for new conversations.'
     EventView:
       type: object
       required:
@@ -5637,11 +5640,7 @@ components:
       - description
       - default
       - shown
-      - applies
       properties:
-        applies:
-          type: boolean
-          description: The server reads the saved choice, so it can be switched; desktop notifications are applied by the app.
         default:
           type: boolean
           description: What a new install starts with.
@@ -5653,6 +5652,11 @@ components:
           type: string
         name:
           type: string
+        set_by:
+          type:
+          - string
+          - 'null'
+          description: The environment setting that decides it, whatever is saved.
         shown:
           type: boolean
           description: False until this computer's person has seen the option in a form.
@@ -7019,6 +7023,10 @@ components:
       properties:
         available:
           type: boolean
+        check_error:
+          type:
+          - string
+          - 'null'
         checked_with:
           type: string
         claude_newer:
@@ -8037,6 +8045,9 @@ components:
           type: array
           items:
             $ref: '#/components/schemas/EngineUsage'
+        off:
+          type: boolean
+          description: '"Usage bar and Stats" is unticked: the app shows neither.'
     WaitView:
       type: object
       required:

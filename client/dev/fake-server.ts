@@ -26,7 +26,7 @@ import type {
   WorkerMeta,
   WorkerState,
 } from "../src/api/types";
-import { fakeOptions, readOptions, resetOptions, saveFakeOption, setOptions } from "./fake-options";
+import { fakeOptions, unticked, readOptions, resetOptions, saveFakeOption, setOptions } from "./fake-options";
 
 const PORT = Number(process.env.PORT ?? 7341);
 const AUTO = process.env.FAKE_AUTO !== "0";
@@ -133,7 +133,7 @@ const ENGINE_NAMES = ["claude-code", "pi", "codex", "agy"];
 const hooks = { delay: 0, failDelivery: false, holdDelivery: false, holdRead: false, holdReply: false, hold: false, failPost: 0 };
 const clientEvents = new Map<string, number>();
 const update = { enabled: false, current: "fake", latest: null as string | null, available: false, state: null as null | { state: string; build: string; step: string; error?: string; at: number } };
-const me = { read_only: false, mirror: false, as_of: null as number | null, host_label: null as string | null };
+const me = { read_only: false, mirror: false, as_of: null as number | null, host_label: null as string | null, phone: false };
 
 interface FakeRow {
   family: string;
@@ -1184,6 +1184,7 @@ async function body(req: IncomingMessage): Promise<Record<string, unknown>> {
 }
 
 function usageView(): UsageView {
+  if (fakeOptions.list.some((o) => o.id === "usage" && o.ticked === false)) return { engines: [], off: true };
   const now = Date.now();
   if (db.usageModel === "tokens") {
     const windows = [{ key: "5h", used_pct: 23.5, resets_at: now + 130 * 60_000 }, { key: "7d", used_pct: 41.2, resets_at: now + 4 * 86_400_000 }];
@@ -1260,7 +1261,7 @@ async function handle(req: IncomingMessage, res: ServerResponse) {
       hooks.hold = false;
       Object.assign(diskState, { full: false, low: false, free_bytes: 50 * 1024 ** 3, path: "/" });
       Object.assign(update, { enabled: false, current: "fake", latest: null, available: false, state: null });
-      Object.assign(me, { read_only: false, mirror: false, as_of: null, host_label: null });
+      Object.assign(me, { read_only: false, mirror: false, as_of: null, host_label: null, phone: false });
       boot = null;
       resetOptions();
       held = [];
@@ -1544,12 +1545,13 @@ async function handle(req: IncomingMessage, res: ServerResponse) {
       choice("fable", "Fable 5.2", "main"),
       ...[["claude-opus-5-5", "Opus 5.5"], ["claude-opus-5", "Opus 5"], ["claude-opus-4-8", "Opus 4.8"], ["claude-sonnet-5-5", "Sonnet 5.5"], ["claude-sonnet-5", "Sonnet 5"], ["claude-sonnet-4-6", "Sonnet 4.6"], ["claude-haiku-4-5", "Haiku 4.5"], ["claude-fable-5-1", "Fable 5.1"]].map(([id, label]) => choice(id, label, "older")),
     ];
+    const offered = (e: { name: string }) => ({ ...e, switched_off: unticked(e.name === "agy" ? "antigravity" : e.name) });
     return json(res, 200, [
       { name: "claude-code", label: "Claude Code", capabilities: claude, models, efforts: ["low", "medium", "high", "xhigh", "max"], default_model: "opus", default_effort: "medium", models_error: null },
       { name: "pi", label: "pi", capabilities: ["session_id", "models", "effort", "jump"], models: [{ id: "ccflare-codex/astra", label: "GPT Astra (gpt-6.2-astra)", group: "main", provider: "ccflare-codex" }, { id: "ccflare-codex/gpt-6.2-astra", label: "gpt-6.2-astra", group: "older", provider: "ccflare-codex" }], efforts: ["off", "minimal", "low", "medium", "high", "xhigh", "max"], default_model: null, default_effort: null, models_error: null },
       { name: "codex", label: "Codex", capabilities: ["session_id", "resume", "compact", "models", "effort"], models: [{ id: "astra", label: "GPT Astra (gpt-6.2-astra)", group: "main", provider: "ccflare-codex" }], efforts: ["low", "medium", "high", "xhigh", "max", "ultra"], default_model: null, default_effort: null, models_error: null },
       { name: "agy", label: "Antigravity", capabilities: ["session_id", "models"], models: [{ id: "gemini-pro", label: "Gemini Pro", group: "main", provider: null }], efforts: [], default_model: null, default_effort: null, models_error: null },
-    ]);
+    ].map(offered));
   }
   if (path === "/api/health" && m === "GET") return json(res, diskState.full ? 503 : 200, { ok: !diskState.full, workers: 1, db: true, disk_full: diskState.full, disk_free: diskState.free_bytes, delivering: 0, build: "fake", api: 1, phase: "ready", pid: 1 });
   if (path === "/api/topics" && m === "GET") return json(res, 200, db.topics.map(topicView));

@@ -104,11 +104,12 @@ pub struct Watch {
     loops: Mutex<HashMap<Address, Vec<oneshot::Sender<()>>>>,
     held: Mutex<HashMap<i64, i64>>,
     caught: Mutex<HashSet<i64>>,
+    followed: Mutex<HashSet<i64>>,
 }
 
 impl Watch {
     pub fn new(net: Arc<dyn Network>) -> Self {
-        Self { net, loops: Mutex::default(), held: Mutex::default(), caught: Mutex::default() }
+        Self { net, loops: Mutex::default(), held: Mutex::default(), caught: Mutex::default(), followed: Mutex::default() }
     }
 
     pub fn caught(&self, thread_id: i64) {
@@ -117,6 +118,15 @@ impl Watch {
 
     pub fn take_caught(&self, thread_id: i64) -> bool {
         lock(&self.caught).remove(&thread_id)
+    }
+
+    /// False when this cut is already followed.
+    pub fn follow(&self, event_id: i64) -> bool {
+        lock(&self.followed).insert(event_id)
+    }
+
+    pub fn followed(&self, event_id: i64) {
+        lock(&self.followed).remove(&event_id);
     }
 
     /// Notes the conversation and its newest cut; false when it already waits.

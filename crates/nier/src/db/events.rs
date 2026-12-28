@@ -1,4 +1,5 @@
 use super::{DbError, Pool};
+use crate::engine::INTERRUPT_NOTICE;
 use serde::Serialize;
 use sqlx::FromRow;
 use utoipa::ToSchema;
@@ -333,10 +334,28 @@ pub async fn count_undelivered(pool: &Pool, thread_id: i64, older_than_ts: i64) 
         .await
 }
 
+/// A clear, a rewind or the person's stop.
+macro_rules! left {
+    ($at:literal) => {
+        concat!("((kind = 'marker' AND json_extract(body_json, '$.kind') IN ('clear', 'rewind')) OR (kind = 'notice' AND instr(json_extract(body_json, '$.text'), ", $at, ") = 1))")
+    };
+}
+
+/// Whether the conversation moved on from this message: more was said, or it was cleared, rewound or stopped by the person.
 pub async fn talked_after(pool: &Pool, thread_id: i64, event_id: i64) -> Result<bool, DbError> {
-    sqlx::query_scalar("SELECT EXISTS (SELECT 1 FROM events WHERE thread_id = ? AND id > ? AND internal = 0 AND kind IN ('user_text', 'assistant_text', 'tool_call'))")
+    sqlx::query_scalar(concat!("SELECT EXISTS (SELECT 1 FROM events WHERE id = ?2 AND rewound_at IS NOT NULL) OR EXISTS (SELECT 1 FROM events WHERE thread_id = ?1 AND id > ?2 AND internal = 0 AND (kind IN ('user_text', 'assistant_text', 'tool_call') OR ", left!("?3"), "))"))
         .bind(thread_id)
         .bind(event_id)
+        .bind(INTERRUPT_NOTICE)
+        .fetch_one(pool)
+        .await
+}
+
+/// When the person last left what came before: cleared, rewound or stopped.
+pub async fn left_at(pool: &Pool, thread_id: i64) -> Result<Option<i64>, DbError> {
+    sqlx::query_scalar(concat!("SELECT MAX(ts) FROM events WHERE thread_id = ?1 AND transcript_id IS NULL AND internal = 0 AND ", left!("?2")))
+        .bind(thread_id)
+        .bind(INTERRUPT_NOTICE)
         .fetch_one(pool)
         .await
 }
@@ -367,19 +386,22 @@ pub struct CutLast {
     pub text: String,
 }
 
-/// Open conversations whose last message is a cut answer not older than `since_ts`.
+/// Open conversations whose last message is a cut answer not older than `since_ts`, with no clear, rewind or stop since.
 pub async fn cut_last(pool: &Pool, thread_id: Option<i64>, since_ts: i64) -> Result<Vec<CutLast>, DbError> {
-    sqlx::query_as(
-        "SELECT e.thread_id, e.id, e.ts, json_extract(e.body_json, '$.text') AS text FROM threads t JOIN events e ON e.id = (SELECT id FROM events WHERE thread_id = t.id AND internal = 0 AND transcript_id IS NULL AND rewound_at IS NULL AND (kind IN ('user_text', 'assistant_text', 'tool_call', 'tool_result') OR json_extract(body_json, '$.cut') = 1) ORDER BY seq DESC LIMIT 1) WHERE t.archived = 0 AND t.state = 'active' AND (?1 IS NULL OR t.id = ?1) AND e.ts >= ?2 AND json_extract(e.body_json, '$.cut') = 1",
-    )
+    sqlx::query_as(concat!(
+        "SELECT e.thread_id, e.id, e.ts, json_extract(e.body_json, '$.text') AS text FROM threads t JOIN topics p ON p.id = t.topic_id JOIN events e ON e.id = (SELECT id FROM events WHERE thread_id = t.id AND internal = 0 AND transcript_id IS NULL AND rewound_at IS NULL AND (kind IN ('user_text', 'assistant_text', 'tool_call', 'tool_result') OR json_extract(body_json, '$.cut') = 1 OR ",
+        left!("?3"),
+        ") ORDER BY seq DESC LIMIT 1) WHERE t.archived = 0 AND t.state = 'active' AND p.state <> 'archived' AND (?1 IS NULL OR t.id = ?1) AND e.ts >= ?2 AND json_extract(e.body_json, '$.cut') = 1"
+    ))
     .bind(thread_id)
     .bind(since_ts)
+    .bind(INTERRUPT_NOTICE)
     .fetch_all(pool)
     .await
 }
 
 pub async fn is_cut(pool: &Pool, event_id: i64) -> Result<bool, DbError> {
-    sqlx::query_scalar("SELECT EXISTS (SELECT 1 FROM events WHERE id = ? AND json_extract(body_json, '$.cut') = 1)").bind(event_id).fetch_one(pool).await
+    sqlx::query_scalar("SELECT EXISTS (SELECT 1 FROM events WHERE id = ? AND rewound_at IS NULL AND json_extract(body_json, '$.cut') = 1)").bind(event_id).fetch_one(pool).await
 }
 
 pub async fn last_message_id(pool: &Pool, thread_id: i64) -> Result<Option<i64>, DbError> {

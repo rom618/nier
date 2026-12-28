@@ -67,6 +67,7 @@ const STATE_KEYS = [
   "noteOpenId",
   "obOpen",
   "openItemId",
+  "phone",
   "picks",
   "pickTarget",
   "pinned",

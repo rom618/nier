@@ -142,3 +142,62 @@ async fn a_change_is_pictured_before_and_after_and_names_never_repeat() {
     assert!(!std::fs::read_dir(folder(&rig).await.join("out/captures")).unwrap().any(|f| f.unwrap().file_name().to_string_lossy().starts_with("gone")));
     none_left(&container::instance(&rig.env.state.config.db_path)).await;
 }
+
+/// A `docker` whose container is a browser of a few lines: it asks its proxy for an outside address, then answers the control protocol.
+async fn small_browser(ends_at: Option<&str>, errors: usize) -> (tempfile::TempDir, Rig, Value) {
+    let dir = tempfile::tempdir().unwrap();
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let page = format!("http://{}/", listener.local_addr().unwrap());
+    std::mem::forget(listener);
+    let browser = r#"port=$(printf '%s' "$*" | sed -n 's/.*--proxy-server=http:\/\/127\.0\.0\.1:\([0-9]*\).*/\1/p')
+if [ -n "$port" ]; then
+  exec 3<>/dev/tcp/127.0.0.1/$port
+  printf 'CONNECT outside.example:443 HTTP/1.1\r\n\r\n' >&3
+  cat <&3 >/dev/null
+  exec 3>&-
+fi
+while IFS= read -r -d '' message; do
+  [[ $message =~ \"id\":([0-9]+) ]] && id=${BASH_REMATCH[1]}
+  result='{}'
+  case $message in
+    *'"Browser.getVersion"'*) result='{"product":"Chrome/1.0"}' ;;
+    *'"Target.attachToTarget"'*) result='{"sessionId":"s"}' ;;
+    *'"Page.navigate"'*)
+      printf '{"method":"Page.loadEventFired","sessionId":"s","params":{}}\0'
+      for ((n = 0; n < ERRORS; n++)); do printf '{"method":"Runtime.exceptionThrown","sessionId":"s","params":{"exceptionDetails":{"text":"boom %d"}}}\0' "$n"; done ;;
+    *location.href*) result='{"result":{"value":"ENDS_AT"}}' ;;
+    *'"Runtime.evaluate"'*) result='{"result":{"value":true}}' ;;
+    *'"Page.captureScreenshot"'*) result='{"data":"iVBORw0KGgo="}' ;;
+  esac
+  printf '{"id":%s,"result":%s}\0' "$id" "$result"
+done
+"#;
+    std::fs::write(dir.path().join("browser.sh"), browser.replace("ERRORS", &errors.to_string()).replace("ENDS_AT", ends_at.unwrap_or(&page))).unwrap();
+    let script = format!("case \"$1\" in\ninfo) echo '29.9.3|/|[]' ;;\nrun) exec bash {}/browser.sh \"$@\" ;;\nesac", dir.path().display());
+    let program = common::fake_program(dir.path(), "docker", &script);
+    let rig = rig(true, &program.display().to_string()).await;
+    let result = capture(&rig, json!({"page": page, "name": "out"})).await;
+    (dir, rig, result)
+}
+
+#[tokio::test]
+async fn what_the_page_asked_outside_this_computer_is_named_in_the_result() {
+    let (_dir, _rig, result) = small_browser(None, 0).await;
+    assert_eq!(result["isError"], false, "{result}");
+    assert!(text(&result).contains("1 address outside this computer refused: outside.example:443."), "{}", text(&result));
+}
+
+#[tokio::test]
+async fn a_page_that_ends_outside_this_computer_gives_no_picture() {
+    let (_dir, rig, result) = small_browser(Some("http://203.0.113.5/"), 0).await;
+    assert_eq!(result["isError"], true, "{result}");
+    assert!(text(&result).starts_with("The page left this computer") && text(&result).contains("http://203.0.113.5/") && text(&result).contains("outside.example:443"), "{}", text(&result));
+    let saved = std::fs::read_dir(folder(&rig).await.join("out/captures")).map(|d| d.count()).unwrap_or(0);
+    assert_eq!(saved, 0);
+}
+
+#[tokio::test]
+async fn a_page_that_says_too_much_has_its_lists_cut_and_it_is_said() {
+    let (_dir, _rig, result) = small_browser(None, 200).await;
+    assert!(text(&result).contains("50 errors reported by the page") && text(&result).contains("The page said more than Nier keeps"), "{}", text(&result));
+}

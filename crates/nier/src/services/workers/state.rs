@@ -1,11 +1,12 @@
 use crate::engine::EngineEventKind;
+use crate::engine::claude_code::subagents::End;
 use crate::services::model::turn::is_shell;
 use crate::services::live::WorkerMeta;
 use crate::util::text::clip_bytes_cut;
 use serde_json::Value;
 use std::collections::{HashMap, HashSet};
 
-pub(super) const INTERRUPT_NOTICE: &str = "[Request interrupted by user";
+pub(super) use crate::engine::INTERRUPT_NOTICE;
 pub(super) const COMPACT_TIMEOUT_MS: i64 = 10 * 60_000;
 
 #[derive(Default)]
@@ -34,7 +35,7 @@ pub struct BgShell {
     pub command: String,
     pub started: i64,
     pub ended: Option<i64>,
-    pub failed: bool,
+    pub end: End,
 }
 
 /// A re-attached worker reading what its transcript gained while Nier was away: the first `restore_until` bytes only rebuild the state, the rest is stored normally up to `until`.
@@ -206,6 +207,7 @@ pub enum WorkerEvent<'a> {
     TurnClosed,
     SessionSaved(String),
     SessionRestored(Option<String>),
+    Adopted { last_activity: i64, called: Option<i64>, warmed: Option<i64> },
     ActivityDue,
     ReplyStored(i64),
     ReplyTaken,
@@ -241,6 +243,14 @@ impl Status {
         let called = self.meta.as_ref().and_then(|m| m.cache_expires_at).or_else(|| after(self.last_usage));
         called.into_iter().chain(after(self.warm_ok_at)).max().unwrap_or(self.last_activity + self.ttl_ms())
     }
+}
+
+/// A worker found again after a restart keeps the times it had: a cache does not start over with Nier.
+fn adopted(s: &mut Status, last_activity: i64, called: Option<i64>, warmed: Option<i64>) {
+    s.last_activity = last_activity;
+    s.last_usage = called.unwrap_or(0);
+    s.warm_ok_at = warmed.unwrap_or(0);
+    s.last_warm = s.warm_ok_at;
 }
 
 pub fn label(s: &Status) -> &'static str {
@@ -305,6 +315,7 @@ pub fn transition(s: &mut Status, ev: WorkerEvent, now: i64) -> Effects {
             s.session_id = Some(session);
         }
         WorkerEvent::SessionRestored(session) => s.session_id = session,
+        WorkerEvent::Adopted { last_activity, called, warmed } => adopted(s, last_activity, called, warmed),
         WorkerEvent::ActivityDue => {
             fx.activity_due = now - s.last_activity_write >= ACTIVITY_WRITE_MS;
             if fx.activity_due {
@@ -466,7 +477,7 @@ fn tool_result(s: &mut Status, tool_use_id: &String, content: &String, is_error:
     if let Some(id) = crate::services::activity::background_id(content)
         && !s.bg_shells.iter().any(|b| b.id == id)
     {
-        s.bg_shells.push(BgShell { id, command: command.unwrap_or_default(), started: now, ended: None, failed: false });
+        s.bg_shells.push(BgShell { id, command: command.unwrap_or_default(), started: now, ended: None, end: End::Done });
         if s.bg_shells.len() > MAX_BG_SHELLS {
             s.bg_shells.remove(0);
         }
@@ -475,7 +486,7 @@ fn tool_result(s: &mut Status, tool_use_id: &String, content: &String, is_error:
     if let Some(stopped) = crate::services::activity::stopped_id(content)
         && let Some(shell) = s.bg_shells.iter_mut().find(|b| b.id == stopped && b.ended.is_none())
     {
-        (shell.ended, shell.failed) = (Some(now), true);
+        (shell.ended, shell.end) = (Some(now), End::Stopped);
         shells_changed = true;
     }
     s.turn.tool_result(tool_use_id, content);
@@ -513,7 +524,7 @@ fn engine_event(s: &mut Status, kind: &EngineEventKind, ts: Option<i64>, now: i6
     let mut task_result = None;
     let mut shells_changed = false;
     let mut drift = None;
-    s.last_activity = now;
+    s.last_activity = if s.catching_up() { ts.map_or(s.last_activity, |t| s.last_activity.max(t.min(now))) } else { now };
     s.last_growth = now;
     count_lines(s, kind);
     match kind {
@@ -551,10 +562,10 @@ fn engine_event(s: &mut Status, kind: &EngineEventKind, ts: Option<i64>, now: i6
             if crate::services::activity::notification_drift(text) {
                 drift = Some(("task-notification", format!("a task notification has no task id or status: {}", clip_bytes_cut(text, 300))));
             }
-            if let Some((done, failed)) = crate::services::activity::notification_done(text)
+            if let Some((done, end)) = crate::services::activity::notification_done(text)
                 && let Some(shell) = s.bg_shells.iter_mut().find(|b| b.id == done && b.ended.is_none())
             {
-                (shell.ended, shell.failed) = (Some(now), failed);
+                (shell.ended, shell.end) = (Some(now), end);
                 shells_changed = true;
             }
         }
@@ -596,6 +607,17 @@ mod tests {
 
     fn step(s: &mut Status, ev: WorkerEvent, now: i64) -> Effects {
         transition(s, ev, now)
+    }
+
+    #[test]
+    fn a_replayed_transcript_line_is_dated_by_the_transcript_not_by_the_restart() {
+        let mut s = status();
+        step(&mut s, WorkerEvent::CatchUpBegan { restore_until: 10, until: 10 }, 10_000);
+        let said = EngineEventKind::AssistantText { text: "done".into(), message_id: None, stop_reason: Some("end_turn".into()) };
+        step(&mut s, WorkerEvent::Engine { kind: &said, ts: Some(700) }, 10_000);
+        assert_eq!(s.last_activity, 700);
+        step(&mut s, WorkerEvent::Engine { kind: &said, ts: None }, 10_000);
+        assert_eq!(s.last_activity, 700);
     }
 
     #[test]
@@ -682,7 +704,7 @@ mod tests {
         s.open_tools.insert("t".into());
         assert_eq!(step(&mut s, WorkerEvent::SwapBegin, 200).refused, Some("the agent is working; try again when it is idle"));
         s.open_tools.clear();
-        s.bg_shells.push(BgShell { id: "a".into(), command: "x".into(), started: 1, ended: None, failed: false });
+        s.bg_shells.push(BgShell { id: "a".into(), command: "x".into(), started: 1, ended: None, end: End::Done });
         assert_eq!(step(&mut s, WorkerEvent::SwapBegin, 200).refused, Some("a background command is still running; try again when it ends"));
         s.bg_shells[0].ended = Some(5);
         assert!(!s.stopping);

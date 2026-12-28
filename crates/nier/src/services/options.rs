@@ -3,12 +3,19 @@ use crate::config::{Config, UsageConfig};
 use crate::db::options::{self as q, OptionRow};
 use crate::engine::{EngineKind, profile};
 use crate::error::{ServiceError, ServiceResult};
+use crate::util::sync::lock;
 use serde::Serialize;
+use std::collections::HashMap;
+use std::sync::Mutex;
 use utoipa::ToSchema;
 
 const FORM: &str = "";
+const AUTO_ITEMS: &str = "auto-items";
+const USAGE: &str = "usage";
 const WARMING: &str = "warming";
 const WARMING_WITH_SOURCE: &str = "Keeps a paused conversation ready for up to 5 hours; uses a little quota, never when your limits are high or unknown";
+const AT_ONCE: &str = "applies at once";
+const NEW_ONLY: &str = "applies to new conversations, running ones go on";
 
 #[derive(Clone, Copy)]
 enum Feature {
@@ -17,7 +24,6 @@ enum Feature {
     Usage,
     Notifications,
     Warming,
-    Phone,
 }
 
 struct Entry {
@@ -25,19 +31,20 @@ struct Entry {
     group: &'static str,
     name: &'static str,
     description: &'static str,
+    /// When a change takes effect, said after the description.
+    when: &'static str,
     feature: Feature,
 }
 
 /// Only what exists is listed: a part built later enters here and is then new to every computer.
-static ENTRIES: [Entry; 8] = [
-    Entry { id: "auto-items", group: "Knowledge", name: "Automatic items", description: "What a reply asks of you is added to your list", feature: Feature::AutoItems },
-    Entry { id: EngineKind::Codex.id(), group: "Engines", name: "Codex", description: "Run conversations with Codex", feature: Feature::Engine(EngineKind::Codex) },
-    Entry { id: "antigravity", group: "Engines", name: "Antigravity", description: "Run conversations with Antigravity", feature: Feature::Engine(EngineKind::Agy) },
-    Entry { id: EngineKind::Pi.id(), group: "Engines", name: EngineKind::Pi.id(), description: "Run conversations with pi", feature: Feature::Engine(EngineKind::Pi) },
-    Entry { id: "usage", group: "Usage", name: "Usage bar and Stats", description: "How much of your quota is used", feature: Feature::Usage },
-    Entry { id: "notifications", group: "Comfort", name: "Desktop notifications", description: "A notice when a topic needs you or a reply stays unread", feature: Feature::Notifications },
-    Entry { id: WARMING, group: "Comfort", name: "Keep conversations warm", description: "Keeps a paused conversation ready for up to 2 hours; uses a little quota, never when your limits are high or unknown", feature: Feature::Warming },
-    Entry { id: "phone", group: "Access", name: "Phone access", description: "A read-only view of your topics from a phone", feature: Feature::Phone },
+static ENTRIES: [Entry; 7] = [
+    Entry { id: AUTO_ITEMS, group: "Knowledge", name: "Automatic items", description: "What a reply asks of you is added to your list", when: AT_ONCE, feature: Feature::AutoItems },
+    Entry { id: EngineKind::Codex.id(), group: "Engines", name: "Codex", description: "Run conversations with Codex", when: NEW_ONLY, feature: Feature::Engine(EngineKind::Codex) },
+    Entry { id: "antigravity", group: "Engines", name: "Antigravity", description: "Run conversations with Antigravity", when: NEW_ONLY, feature: Feature::Engine(EngineKind::Agy) },
+    Entry { id: EngineKind::Pi.id(), group: "Engines", name: EngineKind::Pi.id(), description: "Run conversations with pi", when: NEW_ONLY, feature: Feature::Engine(EngineKind::Pi) },
+    Entry { id: USAGE, group: "Usage", name: "Usage bar and Stats", description: "How much of your quota is used", when: AT_ONCE, feature: Feature::Usage },
+    Entry { id: "notifications", group: "Comfort", name: "Desktop notifications", description: "A notice when a topic needs you or a reply stays unread", when: AT_ONCE, feature: Feature::Notifications },
+    Entry { id: WARMING, group: "Comfort", name: "Keep conversations warm", description: "Keeps a paused conversation ready for up to 2 hours; uses a little quota, never when your limits are high or unknown", when: AT_ONCE, feature: Feature::Warming },
 ];
 
 #[derive(Debug, Serialize, ToSchema)]
@@ -54,8 +61,8 @@ pub struct OptionView {
     pub shown: bool,
     /// Why it cannot run here.
     pub unavailable: Option<String>,
-    /// The server reads the saved choice, so it can be switched; desktop notifications are applied by the app.
-    pub applies: bool,
+    /// The environment setting that decides it, whatever is saved.
+    pub set_by: Option<String>,
 }
 
 #[derive(Debug, Serialize, ToSchema)]
@@ -83,7 +90,6 @@ fn start(config: &Config, feature: Feature) -> Start {
         // A preference of each app, which the server never sees.
         Feature::Notifications => Start { existing: None, new: true },
         Feature::Warming => Start::same(true),
-        Feature::Phone => Start::same(config.extra_http_addr.is_some() || config.mirror_config_path.is_file()),
     }
 }
 
@@ -94,41 +100,86 @@ fn unavailable(config: &Config, feature: Feature) -> Option<String> {
     }
 }
 
+/// An environment setting wins over the saved choice.
+fn set_by(config: &Config, feature: Feature) -> Option<&'static str> {
+    (matches!(feature, Feature::Usage) && config.usage != UsageConfig::None).then_some("NIER_USAGE")
+}
+
 fn option_view(config: &Config, entry: &Entry, saved: Option<&OptionRow>, existing: bool) -> OptionView {
     let start = start(config, entry.feature);
     let unavailable = unavailable(config, entry.feature);
+    let set_by = set_by(config, entry.feature);
     let ticked = match unavailable {
         Some(_) => Some(false),
+        None if set_by.is_some() => Some(true),
         None => saved.and_then(|row| row.ticked).or(if existing { start.existing } else { Some(start.new) }),
+    };
+    let description = match entry.feature {
+        Feature::Warming if config.usage != UsageConfig::None => WARMING_WITH_SOURCE,
+        _ => entry.description,
     };
     OptionView {
         id: entry.id.into(),
         group: entry.group.into(),
         name: entry.name.into(),
-        description: match entry.feature {
-            Feature::Warming if config.usage != UsageConfig::None => WARMING_WITH_SOURCE.into(),
-            _ => entry.description.into(),
+        description: match set_by.is_some() || unavailable.is_some() {
+            true => description.into(),
+            false => format!("{description}; {}", entry.when),
         },
         default: start.new,
         ticked,
         shown: saved.is_some_and(|row| row.shown),
         unavailable,
-        applies: matches!(entry.feature, Feature::Warming),
+        set_by: set_by.map(Into::into),
     }
 }
 
-/// Reads the "Keep conversations warm" choice for the warmer: on until the person unticks it.
-pub async fn load_warming(state: &AppState) {
-    if let Ok(saved) = q::list(&state.pool, FORM).await {
-        let off = saved.iter().any(|row| row.id == WARMING && row.ticked == Some(false));
-        state.accounts.warming_off.store(off, std::sync::atomic::Ordering::Relaxed);
+/// The saved ticks, for the parts that apply them.
+#[derive(Default)]
+pub struct Choices(Mutex<HashMap<String, bool>>);
+
+impl Choices {
+    fn get(&self, id: &str) -> Option<bool> {
+        lock(&self.0).get(id).copied()
     }
+}
+
+pub async fn load(state: &AppState) {
+    if let Ok(saved) = q::list(&state.pool, FORM).await {
+        *lock(&state.choices.0) = saved.into_iter().filter_map(|row| Some((row.id, row.ticked?))).collect();
+    }
+}
+
+pub fn auto_items_on(state: &AppState) -> bool {
+    state.choices.get(AUTO_ITEMS).unwrap_or(state.config.auto_items)
+}
+
+/// The option's name when the person unticked this engine.
+pub fn engine_off(state: &AppState, engine: &str) -> Option<&'static str> {
+    let entry = ENTRIES.iter().find(|entry| matches!(entry.feature, Feature::Engine(kind) if kind.id() == engine))?;
+    (state.choices.get(entry.id) == Some(false)).then_some(entry.name)
+}
+
+/// An engine this platform cannot run at all is not a choice to offer.
+fn listed(config: &Config, feature: Feature) -> bool {
+    match feature {
+        Feature::Engine(kind) => profile::available(config, kind),
+        _ => true,
+    }
+}
+
+pub fn usage_off(state: &AppState) -> bool {
+    set_by(&state.config, Feature::Usage).is_none() && state.choices.get(USAGE) == Some(false)
+}
+
+pub fn warming_on(state: &AppState) -> bool {
+    state.choices.get(WARMING) != Some(false)
 }
 
 pub async fn view(state: &AppState) -> ServiceResult<OptionsView> {
     let existing = q::existing_install(&state.pool).await?;
     let saved = q::list(&state.pool, FORM).await?;
-    let options = ENTRIES.iter().map(|entry| option_view(&state.config, entry, saved.iter().find(|row| row.id == entry.id), existing)).collect();
+    let options = ENTRIES.iter().filter(|entry| listed(&state.config, entry.feature)).map(|entry| option_view(&state.config, entry, saved.iter().find(|row| row.id == entry.id), existing)).collect();
     Ok(OptionsView { options })
 }
 
@@ -140,6 +191,6 @@ pub async fn save(state: &AppState, id: &str, ticked: Option<bool>) -> ServiceRe
         return Err(ServiceError::BadRequest(why));
     }
     q::save(&state.pool, FORM, entry.id, ticked, None).await?;
-    load_warming(state).await;
+    load(state).await;
     view(state).await
 }

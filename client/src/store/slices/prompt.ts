@@ -238,22 +238,34 @@ export async function sendAnswers() {
   setSending(ids, true);
   try {
     for (const f of forms) {
-      if (!(await commitForm(f)) && f.parent === carrier) giveNoteBack();
+      if (await commitForm(f)) continue;
+      giveAnswersBack(th, form, f.ids);
+      if (f.parent === carrier) giveNoteBack();
     }
     for (const r of ready) {
       const sent = await commitAnswer(r.item, { ans: r.choice.ans ?? "", label: r.choice.label, note: r.choice.free ? r.text : r.comment }, payloadFor(r.item, r));
-      if (!sent && r.item.id === carrier) giveNoteBack();
+      if (sent) continue;
+      giveAnswersBack(th, form, [r.item.id]);
+      if (r.item.id === carrier) giveNoteBack();
     }
   } finally {
     setSending(ids, false);
   }
 }
 
+/** The answers of a send that failed go back into their form, as they were typed. */
+function giveAnswersBack(th: number, sent: FormState, ids: number[]) {
+  const form = formOf(th);
+  const back = Object.fromEntries(ids.filter((id) => sent.answers[id]).map((id) => [id, sent.answers[id]]));
+  setForm(th, { ...form, answers: { ...back, ...form.answers } });
+}
+
 async function sendForm(th: number, parentId: number) {
-  const f = formSends(blockersOf(getState(), th), formOf(th)).find((x) => x.parent === parentId);
+  const form = formOf(th);
+  const f = formSends(blockersOf(getState(), th), form).find((x) => x.parent === parentId);
   if (!f) return;
-  setForm(th, afterSend(formOf(th), f.ids));
-  await commitForm(f);
+  setForm(th, afterSend(form, f.ids));
+  if (!(await commitForm(f))) giveAnswersBack(th, form, f.ids);
 }
 
 async function commitForm(f: FormSend): Promise<boolean> {
@@ -269,12 +281,11 @@ export async function promptChat(item: Item) {
   const parent = getState().items.find((i) => i.id === f.parent);
   if (!parent) return;
   const th = getState().current;
-  if (th !== null) {
-    const form = formOf(th);
-    const ids = expandForms([parent]).map((p) => p.id);
-    setForm(th, afterSend(form, ids));
-  }
-  await commitAnswer(parent, { ans: "", label: "Chat about this", note: "" }, { note: CHAT_TEXT });
+  const ids = expandForms([parent]).map((p) => p.id);
+  const form = th === null ? null : formOf(th);
+  if (th !== null && form) setForm(th, afterSend(form, ids));
+  const sent = await commitAnswer(parent, { ans: "", label: "Chat about this", note: "" }, { note: CHAT_TEXT });
+  if (!sent && th !== null && form) giveAnswersBack(th, form, ids);
   setTimeout(() => document.getElementById("msgbox")?.focus(), 0);
 }
 
@@ -305,7 +316,9 @@ export function denyPrompt(refuse = false) {
       return;
     }
     setForm(th, afterSend(next, [item.id]));
-    void commitAnswer(r.item, { ans: r.choice.ans ?? "", label: r.choice.label, note: r.comment }, payloadFor(r.item, r));
+    void commitAnswer(r.item, { ans: r.choice.ans ?? "", label: r.choice.label, note: r.comment }, payloadFor(r.item, r)).then((sent) => {
+      if (!sent) giveAnswersBack(th, next, [item.id]);
+    });
     return;
   }
   setForm(th, clearAnswer(form, item.id));
@@ -315,7 +328,9 @@ export function denyPrompt(refuse = false) {
 async function declineForm(th: number, parentId: number) {
   const parent = getState().items.find((i) => i.id === parentId);
   if (!parent) return;
-  setForm(th, afterSend(formOf(th), expandForms([parent]).map((p) => p.id)));
-  await commitAnswer(parent, { ans: "", label: "Declined", note: "" }, { answers: {} });
+  const form = formOf(th);
+  const ids = expandForms([parent]).map((p) => p.id);
+  setForm(th, afterSend(form, ids));
+  if (!(await commitAnswer(parent, { ans: "", label: "Declined", note: "" }, { answers: {} }))) giveAnswersBack(th, form, ids);
   setTimeout(() => (document.getElementById("prompt") ?? document.getElementById("msgbox"))?.focus(), 0);
 }

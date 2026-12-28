@@ -27,7 +27,7 @@ describe("mirror line", () => {
     expect(mirrorLine(null, null)).toBe("Copy of an earlier state, the main computer is offline");
   });
   it("detects a new snapshot or a mode change", () => {
-    const a = { read_only: true, mirror: true, as_of: 1, host_label: null };
+    const a = { read_only: true, mirror: true, as_of: 1, host_label: null, phone: false };
     expect(meChanged(a, { ...a })).toBe(false);
     expect(meChanged(a, { ...a, as_of: 2 })).toBe(true);
     expect(meChanged(NOT_READ_ONLY, a)).toBe(true);

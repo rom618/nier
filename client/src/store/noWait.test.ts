@@ -192,3 +192,53 @@ describe("UC-forms-14 with the Review keys: the cursor stays on Submit or Cancel
     }
   });
 });
+
+const own = { sel: 2, free: "my own words" };
+const typed = () => store.set({ forms: { 46: { idx: 0, answers: Object.fromEntries(list().map((i) => [i.id, own])) } } });
+const answered = () => Object.keys(store.getState().forms[46]?.answers ?? {}).map(Number).sort((a, b) => a - b);
+const refused = (...ids: number[]) =>
+  answerItem.mockImplementation(async (id: number) => {
+    if (ids.includes(id)) throw new Error("offline");
+    return { ...store.getState().items.find((i) => i.id === id)!, state: "closed", closed: { line: "done", fail: false, blocking: true, log: [] } };
+  });
+
+describe("answers that could not be sent stay in their form", () => {
+  it("gives back the answers of the form that failed, and only those", async () => {
+    actions.applyItem(form(10, false, "Color", "Size"));
+    actions.applyItem(form(20, false, "Shape"));
+    typed();
+    refused(20);
+    await actions.sendAnswers();
+    expect(answered()).toEqual([formId(20, 0)]);
+    expect(store.getState().forms[46].answers[formId(20, 0)]).toEqual(own);
+  });
+
+  it("keeps the answer of a form that sends on its own", async () => {
+    actions.applyItem(form(10, false, "Color"));
+    actions.applyItem(form(20, false, "Shape"));
+    refused(10);
+    promptKey({ key: "1", code: "Digit1", target: null, preventDefault: () => {} } as unknown as KeyboardEvent);
+    await flush();
+    expect(answered()).toEqual([formId(10, 0)]);
+  });
+
+  it("keeps what was typed when Chat about this could not be sent", async () => {
+    actions.applyItem(form(10, false, "Color", "Size"));
+    typed();
+    refused(10);
+    await actions.promptChat(list()[0]);
+    expect(answered()).toEqual([formId(10, 1), formId(10, 0)]);
+  });
+});
+
+describe("a new form after the last one is gone", () => {
+  it("opens on its first question, not on the Review page", () => {
+    actions.applyItem(form(10, true, "Color", "Size"));
+    actions.promptTab(2);
+    expect(current().form.review).toBe(true);
+    actions.applyItem({ ...form(10, true, "Color", "Size"), state: "closed", closed: { line: "done", fail: false, blocking: true, log: [] } } as Item);
+    actions.applyItem(form(20, true, "Shape", "Weight"));
+    expect(current().idx).toBe(0);
+    expect(current().form.review).toBeUndefined();
+  });
+});

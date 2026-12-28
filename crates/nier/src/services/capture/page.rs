@@ -1,7 +1,7 @@
 //! Loads the page in each size and theme, runs the steps and takes the pictures.
 use super::Fault;
 use super::pipe::{Pipe, PipeError};
-use super::request::{Request, Size, Step, Target, Theme};
+use super::request::{self, Request, Size, Step, Target, Theme};
 use crate::util::text::clip_chars;
 use serde_json::{Value, json};
 use std::collections::HashSet;
@@ -14,6 +14,7 @@ const STEP_LIMIT: Duration = Duration::from_secs(5);
 const AGAIN: Duration = Duration::from_millis(100);
 const MARGIN: f64 = 16.0;
 const LINE_MAX: usize = 200;
+const NOTED_MAX: usize = 50;
 
 /// Finds the one visible element a selector or `text=…` names, and brings it into view.
 const FIND: &str = r#"(selector, focus) => {
@@ -60,6 +61,10 @@ pub struct Report {
     pub dialogs: Vec<String>,
     /// The network never stayed quiet: the picture was taken anyway.
     pub busy: bool,
+    /// Addresses outside this computer that the browser was refused.
+    pub blocked: Vec<String>,
+    /// Some list was too long to be kept whole.
+    pub cut: bool,
 }
 
 /// A step or the crop that could not be done, with the page at that moment.
@@ -101,9 +106,14 @@ fn short(text: &str) -> String {
     clip_chars(text.lines().next().unwrap_or(""), LINE_MAX)
 }
 
-fn once(list: &mut Vec<String>, text: String) {
-    if !list.contains(&text) {
+fn once(list: &mut Vec<String>, cut: &mut bool, text: String) {
+    if list.contains(&text) {
+        return;
+    }
+    if list.len() < NOTED_MAX {
         list.push(text);
+    } else {
+        *cut = true;
     }
 }
 
@@ -149,7 +159,7 @@ impl Tab<'_> {
                 let status = params["response"]["status"].as_i64().unwrap_or(0);
                 if status >= 400 {
                     let text = format!("{} ({status})", self.path(params["response"]["url"].as_str().unwrap_or("")));
-                    once(&mut self.report.failed, text);
+                    once(&mut self.report.failed, &mut self.report.cut, text);
                 }
             }
             "Network.loadingFinished" => {
@@ -159,7 +169,7 @@ impl Tab<'_> {
                 self.pending.remove(&id);
                 if params["canceled"] != true {
                     let why = params["errorText"].as_str().unwrap_or("failed");
-                    once(&mut self.report.failed, format!("a {} ({why})", params["type"].as_str().unwrap_or("request").to_lowercase()));
+                    once(&mut self.report.failed, &mut self.report.cut, format!("a {} ({why})", params["type"].as_str().unwrap_or("request").to_lowercase()));
                 }
             }
             _ => {}
@@ -174,14 +184,14 @@ impl Tab<'_> {
         match event["method"].as_str().unwrap_or("") {
             method if method.starts_with("Network.") => self.note_network(method, params),
             "Page.loadEventFired" => self.loaded = true,
-            "Page.javascriptDialogOpening" => once(&mut self.report.dialogs, format!("{} \"{}\"", params["type"].as_str().unwrap_or("dialog"), short(params["message"].as_str().unwrap_or("")))),
+            "Page.javascriptDialogOpening" => once(&mut self.report.dialogs, &mut self.report.cut, format!("{} \"{}\"", params["type"].as_str().unwrap_or("dialog"), short(params["message"].as_str().unwrap_or("")))),
             "Runtime.exceptionThrown" => {
                 let thrown = &params["exceptionDetails"];
-                once(&mut self.report.errors, short(thrown["exception"]["description"].as_str().or(thrown["text"].as_str()).unwrap_or("")));
+                once(&mut self.report.errors, &mut self.report.cut, short(thrown["exception"]["description"].as_str().or(thrown["text"].as_str()).unwrap_or("")));
             }
             "Runtime.consoleAPICalled" if params["type"] == "error" => {
                 let words: Vec<String> = params["args"].as_array().into_iter().flatten().map(|a| a["value"].as_str().or(a["description"].as_str()).map_or_else(|| a["value"].to_string(), str::to_string)).collect();
-                once(&mut self.report.errors, short(&words.join(" ")));
+                once(&mut self.report.errors, &mut self.report.cut, short(&words.join(" ")));
             }
             _ => {}
         }
@@ -369,6 +379,18 @@ impl Tab<'_> {
     }
 }
 
+fn still_here(address: &str) -> Result<(), Fault> {
+    if reqwest::Url::parse(address).is_ok_and(|url| request::local(&url)) {
+        return Ok(());
+    }
+    let why = if address.starts_with("chrome-error:") {
+        "The page ended on the browser's error page: something it went to did not load, so nothing was saved.".to_string()
+    } else {
+        format!("The page left this computer: it ended at {}. Only pages of this computer are pictured, so nothing was saved.", short(address))
+    };
+    Err(Fault::Said(why))
+}
+
 /// A tab of its own for each size and theme: nothing a step stored stays for the next.
 async fn one(pipe: &mut Pipe, url: &str, request: &Request, size: &Size, theme: Theme, seen: &mut Seen, doing: &mut String) -> Result<(), Fault> {
     let context = pipe.call(None, "Target.createBrowserContext", json!({})).await?["browserContextId"].take();
@@ -383,6 +405,7 @@ async fn one(pipe: &mut Pipe, url: &str, request: &Request, size: &Size, theme: 
     let broke = tab.picture(request, size, theme, &mut seen.frames, doing).await?;
     let address = tab.evaluate("location.href".into()).await?;
     tab.report.address = address.as_str().unwrap_or("").to_string();
+    still_here(&tab.report.address)?;
     if let Some(text) = broke {
         let now = tab.small(size, None).await?;
         seen.broke = Some(Broke { text, seen: now });
@@ -405,6 +428,7 @@ pub async fn take(pipe: &mut Pipe, url: &str, request: &Request, doing: &mut Str
             }
         }
     }
+    seen.report.cut |= pipe.cut;
     Ok(seen)
 }
 

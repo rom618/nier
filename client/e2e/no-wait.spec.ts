@@ -150,3 +150,26 @@ test.describe("UC-forms-14: several forms", () => {
     });
   }
 });
+
+test("UC-takeover-4: a permission that arrives while the connection is cut waits like any other", async ({ page }) => {
+  let answers = 0;
+  page.on("request", (r) => {
+    if (r.method() === "POST" && /\/api\/items\/\d+\/answer/.test(r.url())) answers++;
+  });
+  await start(page);
+  await openTopic(page, "nier");
+  await box(page).click();
+  await page.keyboard.type("wait");
+  await page.route("**/api/stream", (r) => r.abort());
+  await post(page, "/dev/drop-stream", {});
+  await post(page, "/dev/item", { topic_id: 5, item: {} });
+  const listed = page.waitForResponse((r) => new URL(r.url()).pathname === "/api/items");
+  await page.unroute("**/api/stream");
+  await listed;
+  await page.waitForTimeout(500);
+  await expect(page.locator("#prompt")).toHaveCount(0);
+  await page.keyboard.press("1");
+  await page.keyboard.press("Enter");
+  await page.waitForTimeout(500);
+  expect(answers).toBe(0);
+});

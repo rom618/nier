@@ -42,7 +42,8 @@ other agents do not have it. The keys are also in the app: press `?` in an empty
 - **Agents outlive the window.** Close it, or restart Nier, and they go on. [Setup](setup.md#services)
 - **Quiet conversations restart from a summary**, so the next messages do not carry the whole past. [Back to the full context](use-cases/resume-full.md)
 - **The full context back** in one click when the summary is not enough. *Not with pi* [Back to the full context](use-cases/resume-full.md)
-- **A lost connection does not end the work**: Nier tells the agent to carry on, three times at most. *Claude Code* [Lost connection](use-cases/background.md#an-answer-cut-by-a-lost-connection)
+- **A lost connection does not end the work**: Nier tells the agent to carry on, when the server answers again or up to three
+  times. *Claude Code, pi, agy* [Lost connection](use-cases/background.md#an-answer-cut-by-a-lost-connection)
 - **Search every conversation** from `Ctrl+K`, and open the exact message. [History](use-cases/history.md)
 - **Agents search them too**: ask "where did we talk about the login bug?" [History](use-cases/history.md)
 - **Your earlier terminal sessions** of Claude Code, Codex and pi, searchable in their topics once you turn it on. [History](use-cases/history.md)

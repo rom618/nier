@@ -72,3 +72,24 @@ async fn a_docker_that_does_not_answer_is_quoted() {
     let err = settle(container, done, limit, "at start").await.unwrap_err();
     assert_eq!(err.to_string(), "Docker is installed but does not answer: Cannot connect to the Docker daemon. Is it running?");
 }
+
+#[tokio::test]
+async fn the_browser_has_no_way_out_but_a_proxy_that_refuses() {
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+    let dir = tempfile::tempdir().unwrap();
+    let args = dir.path().join("args");
+    let program = common::fake_program(dir.path(), "docker", &format!("echo \"$*\" > {0}.part && mv {0}.part {0}\nexec sleep 30", args.display()));
+    let launch = Launch { program: program.display().to_string(), image: IMAGE.into(), instance: "test-none".into(), profile: profile() };
+    let _container = Container::start(&launch).unwrap();
+    common::wait_for("the browser's command", async || args.exists()).await;
+    let asked = std::fs::read_to_string(&args).unwrap();
+    for flag in ["--proxy-bypass-list='<-loopback>;localhost;*.localhost;127.0.0.1;[::1]'", "--force-webrtc-ip-handling-policy=disable_non_proxied_udp", "--host-resolver-rules='MAP * ~NOTFOUND,"] {
+        assert!(asked.contains(flag), "{flag}: {asked}");
+    }
+    let port: u16 = asked.split("--proxy-server=http://127.0.0.1:").nth(1).unwrap().split(' ').next().unwrap().parse().unwrap();
+    let mut proxy = tokio::net::TcpStream::connect(("127.0.0.1", port)).await.unwrap();
+    proxy.write_all(b"CONNECT outside.example:443 HTTP/1.1\r\n\r\n").await.unwrap();
+    let mut answer = String::new();
+    proxy.read_to_string(&mut answer).await.unwrap();
+    assert!(answer.starts_with("HTTP/1.1 403"), "{answer}");
+}

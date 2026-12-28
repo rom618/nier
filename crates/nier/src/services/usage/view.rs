@@ -9,6 +9,9 @@ const AMBER_PERCENT: f64 = 60.0;
 #[derive(Clone, Debug, Serialize, ToSchema, PartialEq)]
 pub struct UsageView {
     pub engines: Vec<EngineUsage>,
+    /// "Usage bar and Stats" is unticked: the app shows neither.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub off: bool,
 }
 
 #[derive(Clone, Debug, Serialize, ToSchema, PartialEq)]

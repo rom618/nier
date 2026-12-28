@@ -667,3 +667,107 @@ async fn unknown_limits_are_said_on_the_cache_line() {
     status_line(&env, 85.0, 0, Some("1h")).await;
     assert!(!running.status_for_tests().meta.as_ref().unwrap().warm_unknown, "high is not unknown");
 }
+
+/// The database as a Nier stopped `ago` after the thread's last model call left it, and Nier started again on it.
+async fn restarted(env: &common::Env, thread: i64, ago: i64) -> nier::AppState {
+    let called = nier::db::now_ms() - ago;
+    sqlx::query("UPDATE events SET ts = ? WHERE thread_id = ? AND kind = 'usage'").bind(called).bind(thread).execute(&env.state.pool).await.unwrap();
+    sqlx::query("UPDATE workers SET last_activity = ? WHERE thread_id = ?").bind(called).bind(thread).execute(&env.state.pool).await.unwrap();
+    env.engine.set_context("nier-1", "claude-opus-5-5", 120_000);
+    let fresh = nier::AppState::new(env.state.pool.clone(), env.state.config.clone(), env.engine.clone(), env.sink.clone());
+    workers::rebuild(&fresh).await.unwrap();
+    fresh
+}
+
+#[tokio::test]
+async fn a_restart_keeps_the_time_of_the_last_model_call() {
+    let env = common::env().await;
+    fake_mod(env.state.config.warm_dir.clone(), true);
+    let (t, _) = warm_worker(&env, 120_000).await;
+    let fresh = restarted(&env, t, 50 * MIN).await;
+    let now = nier::db::now_ms();
+    fresh_limits(&env, now + 6 * MIN);
+    assert_eq!(warming::tick(&fresh, now + 6 * MIN).await, 1, "56 minutes after the call, not after the restart");
+}
+
+#[tokio::test]
+async fn a_restart_never_warms_a_cache_that_went_cold() {
+    let env = common::env().await;
+    fake_mod(env.state.config.warm_dir.clone(), true);
+    let (t, _) = warm_worker(&env, 120_000).await;
+    let fresh = restarted(&env, t, 50 * MIN).await;
+    let now = nier::db::now_ms();
+    fresh_limits(&env, now + 56 * MIN);
+    assert_eq!(warming::tick(&fresh, now + 56 * MIN).await, 0, "the cache went cold 46 minutes ago");
+    let (_, rows) = env.call("GET", &format!("/api/threads/{t}/warmups"), None).await;
+    assert!(rows.as_array().unwrap().is_empty(), "nothing was asked of the cold session");
+}
+
+#[tokio::test]
+async fn a_restart_keeps_the_time_of_the_last_warm_up() {
+    let env = common::env().await;
+    fake_mod(env.state.config.warm_dir.clone(), true);
+    let (t, _) = warm_worker(&env, 120_000).await;
+    let topic = nier::db::topics::get_thread(&env.state.pool, t).await.unwrap().unwrap().topic_id;
+    let row = nier::db::warmups::NewWarmup { thread_id: t, topic_id: topic, session_id: "session-nier-1", ts: nier::db::now_ms() - 10 * MIN, ok: true, cache_read: 0, input: 1, output: 0, reason: None };
+    nier::db::warmups::insert(&env.state.pool, &row).await.unwrap();
+    let fresh = restarted(&env, t, 70 * MIN).await;
+    let now = nier::db::now_ms();
+    fresh_limits(&env, now + 46 * MIN);
+    assert_eq!(warming::tick(&fresh, now + 46 * MIN).await, 1, "56 minutes after the warm-up");
+}
+
+#[tokio::test]
+async fn a_restart_keeps_the_time_the_summary_is_due() {
+    let env = common::env().await;
+    let (t, _) = warm_worker(&env, 120_000).await;
+    let fresh = restarted(&env, t, 50 * MIN).await;
+    let now = nier::db::now_ms();
+    assert_eq!(workers::sweep_once(&fresh, now + 6 * MIN).await.swapped, 1, "the cache goes cold 10 minutes after the restart");
+    assert_eq!(marker(&env, t).await["text"], "Restarted from a summary");
+}
+
+async fn pi_worker(env: &common::Env) -> (i64, std::sync::Arc<nier::services::workers::Running>) {
+    let (_, tp) = env.call("POST", "/api/topics", Some(json!({"name": "pied", "kind": "task"}))).await;
+    let t = tp["threads"][0]["id"].as_i64().unwrap();
+    env.call("POST", &format!("/api/threads/{t}/engine"), Some(json!({"engine": "pi"}))).await;
+    env.call("POST", &format!("/api/threads/{t}/messages"), Some(json!({"text": "hi"}))).await;
+    env.wait_events(t, 3).await;
+    env.idle(t).await;
+    (t, env.state.workers.get(t).unwrap())
+}
+
+#[tokio::test]
+async fn an_engine_that_gave_no_cache_lifetime_never_loses_its_summary_to_one() {
+    let env = common::env().await;
+    let (t, running) = pi_worker(&env).await;
+    let now = nier::db::now_ms();
+    set_idle(&running, 5 * 60 * MIN, now);
+    assert_eq!(swept(&env, now).await, 1);
+    let body = env.events(t).await.into_iter().rev().find(|e| e["kind"] == "marker").unwrap()["body"].clone();
+    assert_eq!((body["text"].as_str(), body["cold"].as_bool()), (Some("Restarted from a summary"), None));
+}
+
+#[tokio::test]
+async fn pi_shows_no_context_figure_it_did_not_give() {
+    let env = common::env().await;
+    let (_, running) = pi_worker(&env).await;
+    let meta = nier::services::live::meta_of(&env.state, &running).await;
+    assert_eq!((meta.ctx_used, meta.ctx_pct), (0, None), "the token totals of a turn are not pi's context figure");
+}
+
+#[tokio::test]
+async fn the_week_of_tokens_is_summed_only_when_a_conversation_can_be_warmed() {
+    let env = common::env_with(|c| c.usage = nier::config::UsageConfig::None).await;
+    let summed = || env.state.accounts.warm_within_share.load(std::sync::atomic::Ordering::Relaxed);
+    let idle_topic = env.new_thread("idle").await;
+    used_claude(&env, idle_topic).await;
+    assert!(!summed(), "no conversation is running");
+    let (_, _running) = warm_worker(&env, 300_000).await;
+    env.call("PUT", "/api/options/warming", Some(json!({"ticked": false}))).await;
+    warming::refresh_limits(&env.state, nier::db::now_ms()).await;
+    assert!(!summed(), "warming is off");
+    env.call("PUT", "/api/options/warming", Some(json!({"ticked": true}))).await;
+    warming::refresh_limits(&env.state, nier::db::now_ms()).await;
+    assert!(summed());
+}

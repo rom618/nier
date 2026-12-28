@@ -30,11 +30,19 @@ that the agent goes on while it runs.
 As the user, I want an agent whose answer was cut to carry on by itself, so that a short network or proxy
 failure does not leave it stopped until I look.
 
-- UC-cut-1 (test) Claude Code writes "API Error" with `server_error` or `connection_failed`: the turn is
-  closed (no turn end line follows), and after 15 s Nier tells the agent to carry on, checking first what
-  the cut step already did.
-- UC-cut-2 (test) A message in the meantime, a dialog, or a conversation that is paused or done: nothing
-  is sent.
-- UC-cut-3 (test) Cut again: the next tries wait 1 and 5 minutes; after 3 tries in 30 minutes the
-  conversation says that the agent stopped.
+- UC-cut-1 (test) An answer is cut: the turn is closed and after 15 s Nier tells the agent to carry on, checking
+  first what the cut step already did. What counts as cut depends on what the engine reports:
+  - Claude Code: an "API Error" with `server_error` or `connection_failed`.
+  - pi: a reply it gives up on with "Connection error." or "terminated:".
+  - agy: its answer "There was a network issue connecting to the server".
+  - Codex: nothing is sent. With no network it goes on reconnecting by itself.
+- UC-cut-2 (test) A message in the meantime, a dialog, a clear, a rewind, a stop, or a conversation that is paused,
+  done or archived: nothing is sent.
+- UC-cut-3 (test) Cut again: the next tries wait 1 and 5 minutes; after 3 tries with no answer going through, the
+  conversation says once that the agent stopped. An answer that goes through gives the tries back.
+- UC-cut-4 (test) The server cannot be reached and Nier knows its address (Claude Code; agy when Nier sends it through
+  the usage meter): waiting costs no try. A notice says there is no network, and one message is sent when the server
+  answers again, within 24 hours. It names the Claude Code sub-agents the network stopped, never one stopped on
+  purpose. With no address (pi; Claude Code behind a proxy or a cloud provider): the three tries.
+- UC-cut-5 (test) Nier restarted while waiting: it goes on waiting, and nothing is sent twice.
 - Not covered: limits, sign-in errors and unknown models, which a retry does not fix.

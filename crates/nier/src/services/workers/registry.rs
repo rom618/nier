@@ -37,13 +37,15 @@ impl Running {
     }
 
     pub(super) fn new(worker_id: i64, thread_id: i64, engine: &str, handle: WorkerHandle, now: i64, session_saved: bool) -> Arc<Self> {
+        let mut status = Status::new(now, session_saved);
+        status.context_exact = crate::engine::profile_of(engine).is_some_and(|p| p.hands_over_context);
         Arc::new(Self {
             worker_id,
             thread_id,
             engine: engine.to_string(),
             handle,
             input: tokio::sync::Mutex::new(()),
-            status: Mutex::new(Status::new(now, session_saved)),
+            status: Mutex::new(status),
         })
     }
 }

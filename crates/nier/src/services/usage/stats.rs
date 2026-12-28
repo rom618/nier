@@ -110,8 +110,6 @@ pub struct AccountCache {
     routes: std::sync::Mutex<HashMap<String, (i64, RouteInfo)>>,
     pub limits: std::sync::Mutex<Option<(i64, Limits)>>,
     pub reported: std::sync::Mutex<Option<(i64, crate::services::model::worker::RateLimits)>>,
-    /// The person unticked "Keep conversations warm".
-    pub warming_off: std::sync::atomic::AtomicBool,
     /// The last 7 days of warm-ups cost less than their share of Claude Code's turns; false until computed.
     pub warm_within_share: std::sync::atomic::AtomicBool,
     pub offline_at: std::sync::atomic::AtomicI64,

@@ -1,6 +1,6 @@
 import { type Page, expect } from "@playwright/test";
 
-export async function start(page: Page, opts: { clearStorage?: boolean; me?: { read_only?: boolean; mirror?: boolean; as_of?: number | null; host_label?: string | null } } = {}) {
+export async function start(page: Page, opts: { clearStorage?: boolean; me?: { read_only?: boolean; mirror?: boolean; as_of?: number | null; host_label?: string | null; phone?: boolean } } = {}) {
   await page.request.post("/dev/reset");
   if (opts.me) await page.request.post("/dev/me", { data: opts.me });
   if (opts.clearStorage !== false) {

@@ -1,3 +1,5 @@
+mod common;
+
 use nier::engine::claude_code::tmux::FakeTmux;
 use nier::engine::claude_code::{AdapterConfig, ClaudeCodeEngine};
 use nier::engine::{Engine, EngineEventKind, WorkerSpec};
@@ -799,7 +801,24 @@ mod codex {
         c.poll = Duration::from_millis(20);
         c.ready_wait = Duration::from_millis(600);
         c.handoff_wait = Duration::from_millis(300);
+        c.codex_bin = person(dir, None);
         c
+    }
+
+    /// An installed Codex whose `config.toml` holds `own` developer instructions.
+    fn person(dir: &Path, own: Option<&str>) -> String {
+        std::fs::write(dir.join("config.json"), format!("{}\n", json!({"id": 2, "result": {"config": {"developer_instructions": own}}}))).unwrap();
+        let at = crate::common::sh_path(dir);
+        let body = format!(
+            r#"[ "$1 $2 $3" = "app-server --listen stdio://" ] || exit 2
+while read -r line; do
+  case "$line" in
+    *'"method":"initialize"'*) echo '{{"id":1,"result":{{}}}}' ;;
+    *'"method":"config/read"'*) echo "$line" >> {at}/config-reads; cat {at}/config.json ;;
+  esac
+done"#
+        );
+        crate::common::fake_program(dir, "codex", &body).display().to_string()
     }
 
     fn spec(dir: &Path, resume: Option<&str>) -> WorkerSpec {
@@ -835,6 +854,9 @@ mod codex {
             while let Ok(Some(line)) = reader.next_line().await {
                 let v: Value = serde_json::from_str(&line).unwrap();
                 let is_start = v["id"] == 2;
+                if v["method"] == "thread/inject_items" {
+                    append(&out, &json!({"id": v["id"], "result": {}}));
+                }
                 lines.lock().unwrap().push(v);
                 if is_start && let Some(a) = &answer {
                     append(&out, a);
@@ -902,7 +924,7 @@ mod codex {
         let handle = engine.start(sp).await.unwrap();
         assert_eq!(engine.session_id(&handle).await.as_deref(), Some("t1"));
         let l = wait_lines(&lines, 3).await;
-        assert_eq!(l[2]["params"]["developerInstructions"], super::long_rules());
+        assert_eq!(l[2]["params"]["developerInstructions"], nier(&super::long_rules()));
         assert_eq!((l[0]["id"].clone(), l[0]["method"].as_str()), (json!(1), Some("initialize")));
         assert_eq!(l[0]["params"]["clientInfo"]["name"], "nier");
         let opt_out = l[0]["params"]["capabilities"]["optOutNotificationMethods"].as_array().unwrap();
@@ -935,11 +957,119 @@ mod codex {
         let handle = engine.start(sp).await.unwrap();
         assert_eq!(engine.session_id(&handle).await.as_deref(), Some("old-session"));
         let l = wait_lines(&lines, 3).await;
-        assert_eq!(l[2]["params"]["developerInstructions"], super::long_rules());
+        assert_eq!(l[2]["params"]["developerInstructions"], nier(&super::long_rules()));
         assert_eq!(l[2]["method"], "thread/resume");
         assert_eq!(l[2]["params"]["threadId"], "old-session");
         assert_eq!(l[2]["params"]["approvalPolicy"], "never");
         assert!(l[2]["params"].get("ephemeral").is_none());
+    }
+
+    const OWN: &str = "Answer in French.\n\n  Keep these spaces.  \n";
+
+    fn nier(rules: &str) -> String {
+        format!("<nier_rules>\n{rules}\n</nier_rules>")
+    }
+
+    fn both(rules: &str) -> String {
+        format!("{OWN}\n\n{}", nier(rules))
+    }
+
+    fn developer(texts: &[&str]) -> Value {
+        let content: Vec<Value> = texts.iter().map(|t| json!({"type": "input_text", "text": t})).collect();
+        json!({"type": "message", "role": "developer", "content": content})
+    }
+
+    fn recorded(item: Value) -> Value {
+        json!({"type": "response_item", "payload": item})
+    }
+
+    async fn resume_over(history: &[Value], rules: &str) -> Vec<Value> {
+        let dir = tempfile::tempdir().unwrap();
+        let rollout = dir.path().join("rollout.jsonl");
+        for line in history {
+            append(&rollout, line);
+        }
+        let mut answer = started("old");
+        answer["result"]["thread"]["path"] = json!(rollout);
+        let tmux = Arc::new(FakeTmux::default());
+        let lines = fake_server(dir.path(), &tmux, Some(answer));
+        let mut config = config(dir.path());
+        config.codex_bin = person(dir.path(), Some(OWN));
+        let engine = CodexEngine::new(tmux.clone(), config);
+        let mut sp = spec(dir.path(), Some("old"));
+        sp.rules = Some(rules.into());
+        sp.bootstrap = Some("go on".into());
+        engine.start(sp).await.unwrap();
+        for _ in 0..300 {
+            let l = lines.lock().unwrap().clone();
+            if l.iter().any(|v| v["method"] == "turn/start") {
+                return l;
+            }
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+        panic!("no turn in {:?}", lines.lock().unwrap());
+    }
+
+    fn given_again(lines: &[Value]) -> Option<&Value> {
+        lines.iter().find(|v| v["method"] == "thread/inject_items").map(|v| &v["params"])
+    }
+
+    #[tokio::test]
+    async fn nier_rules_are_added_after_the_persons_own_codex_instructions() {
+        let dir = tempfile::tempdir().unwrap();
+        let tmux = Arc::new(FakeTmux::default());
+        let lines = fake_server(dir.path(), &tmux, Some(started("t1")));
+        let mut config = config(dir.path());
+        config.codex_bin = person(dir.path(), Some(OWN));
+        let engine = CodexEngine::new(tmux.clone(), config);
+        let mut sp = spec(dir.path(), None);
+        sp.rules = Some("R1".into());
+        engine.start(sp).await.unwrap();
+        let l = wait_lines(&lines, 3).await;
+        assert_eq!(l[2]["params"]["developerInstructions"], both("R1"));
+        let asked: Value = serde_json::from_str(std::fs::read_to_string(dir.path().join("config-reads")).unwrap().trim()).unwrap();
+        assert_eq!(asked["params"]["cwd"], dir.path().join("cwd").to_string_lossy().as_ref());
+        assert!(!std::fs::read_to_string(dir.path().join("7/out.jsonl")).unwrap().contains("developer_instructions"), "the person's config stays out of the worker's log");
+    }
+
+    #[tokio::test]
+    async fn a_resumed_codex_conversation_lacking_them_is_given_both() {
+        let l = resume_over(&[recorded(developer(&["R1", "<permissions instructions>\nx"]))], "R1").await;
+        let methods: Vec<&str> = l.iter().filter_map(|v| v["method"].as_str()).collect();
+        assert_eq!(methods, ["initialize", "initialized", "thread/resume", "thread/inject_items", "turn/start"]);
+        assert_eq!(l[2]["params"]["developerInstructions"], both("R1"));
+        assert_eq!(given_again(&l).unwrap(), &json!({"threadId": "old", "items": [developer(&[&both("R1")])]}));
+    }
+
+    #[tokio::test]
+    async fn a_resumed_codex_conversation_holding_them_is_not_given_them_twice() {
+        let first = recorded(developer(&[&both("R1"), "<skills_instructions>\nx", "<permissions instructions>\nx"]));
+        let hook = recorded(developer(&["what a hook of the person added"]));
+        assert_eq!(given_again(&resume_over(&[first.clone(), hook.clone()], "R1").await), None);
+        let compacted = json!({"type": "compacted", "payload": {"replacement_history": [developer(&[&both("R1")])]}});
+        assert_eq!(given_again(&resume_over(&[compacted, hook], "R1").await), None);
+    }
+
+    #[tokio::test]
+    async fn changed_rules_reach_a_resumed_codex_conversation() {
+        let history = [recorded(developer(&[&both("R1")])), recorded(developer(&[&both("R2")]))];
+        for rules in ["R1", "R3"] {
+            let l = resume_over(&history, rules).await;
+            assert_eq!(given_again(&l).unwrap()["items"][0]["content"][0]["text"], both(rules), "{rules}");
+        }
+    }
+
+    #[tokio::test]
+    async fn an_unreadable_codex_config_stops_the_start_rather_than_replacing_it() {
+        let dir = tempfile::tempdir().unwrap();
+        let tmux = Arc::new(FakeTmux::default());
+        let mut config = config(dir.path());
+        config.codex_bin = crate::common::fake_program(dir.path(), "codex", "exit 1").display().to_string();
+        let engine = CodexEngine::new(tmux.clone(), config);
+        let mut sp = spec(dir.path(), None);
+        sp.rules = Some("R1".into());
+        assert!(matches!(engine.start(sp).await, Err(EngineError::Failed(m)) if m.contains("config/read")));
+        assert!(tmux.calls().is_empty(), "no worker was started");
     }
 
     #[tokio::test]

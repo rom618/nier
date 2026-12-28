@@ -86,6 +86,17 @@ pub fn ensure_layout(areas: &Areas) -> std::io::Result<()> {
 }
 
 pub fn resolve(areas: &Areas, rel: &str) -> ServiceResult<PathBuf> {
+    located(areas, rel).map(|(_, real)| real)
+}
+
+/// What a name leads to once links are followed, from the folder of its area.
+pub fn below(areas: &Areas, rel: &str) -> ServiceResult<PathBuf> {
+    let (root, real) = located(areas, rel)?;
+    real.strip_prefix(root).map(Path::to_path_buf).map_err(|_| ServiceError::NotFound)
+}
+
+/// The folder of the area `rel` is in and the file it names, both with links followed.
+fn located(areas: &Areas, rel: &str) -> ServiceResult<(PathBuf, PathBuf)> {
     let bad = || ServiceError::BadRequest("path must start with in/, out/, pending/, handoffs/, work/, tmp/ or scratch-out/, stay inside its area and not be hidden".into());
     if rel.is_empty() || rel.contains('\0') {
         return Err(bad());
@@ -115,7 +126,7 @@ pub fn resolve(areas: &Areas, rel: &str) -> ServiceResult<PathBuf> {
     if !real.starts_with(&root) {
         return Err(bad());
     }
-    Ok(real)
+    Ok((root, real))
 }
 
 /// Why Windows cannot hold a file of this name.

@@ -578,3 +578,15 @@ async fn the_copies_earlier_terminal_hosts_ran_from_go_unless_one_still_runs() {
     assert_eq!(left, ["newbuild0001", "old1"]);
     assert!(host.join("old1").join(NIER).is_file(), "a copy in use is kept whole");
 }
+
+#[tokio::test]
+async fn a_release_file_that_cannot_be_read_is_a_failed_update_with_its_reason() {
+    let mut s = setup("new1", "old1", "new1").await;
+    s.opts.url = "http://127.0.0.1:1".into();
+    std::fs::write(s.dir.join(update::STATE_FILE), serde_json::json!({"state": "running", "build": "", "step": "queued", "at": time::OffsetDateTime::now_utc().unix_timestamp()}).to_string()).unwrap();
+    update::apply(&s.opts, &|_| {}).await.unwrap_err();
+    let state = update::read_state(&s.dir).unwrap();
+    assert_eq!((state.state, state.step.as_str()), (Phase::Failed, "check"));
+    assert!(state.error.as_deref().is_some_and(|e| e.contains("Connect")), "{:?}", state.error);
+    assert!(!update::in_progress(&s.dir), "uninstall and a new update are allowed again");
+}

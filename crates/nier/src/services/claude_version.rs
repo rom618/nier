@@ -146,7 +146,7 @@ async fn run(state: &AppState) -> ServiceResult<()> {
     if notified.as_ref().is_some_and(|n| n.version == installed) {
         return Ok(());
     }
-    let Some(latest) = update::latest(url, &state.update).await else {
+    let (Some(latest), _) = update::latest(url, &state.update).await else {
         return Ok(());
     };
     if !update::is_newer(crate::BUILD_ID, crate::build_time(), &latest) {

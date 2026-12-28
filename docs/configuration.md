@@ -27,7 +27,7 @@ The look, text size, notifications and shortcuts are in the app, under Settings.
 
 | Variable | Meaning | Default |
 | --- | --- | --- |
-| `NIER_WORKER_APPEND_PROMPT_FILE` | rules file given as written to the workers of all four engines, read at each start; a resumed Claude Code or Antigravity conversation can keep the text it began with; in Codex it takes the place of `developer_instructions` from `config.toml` | none |
+| `NIER_WORKER_APPEND_PROMPT_FILE` | rules file given as written to the workers of all four engines, read at each start; a resumed Claude Code or Antigravity conversation can keep the text it began with; every engine keeps the person's own instructions and gets these beside them; Codex has one field for both, so Nier sends your `developer_instructions` followed by the rules in `<nier_rules>` tags, and adds that message to a resumed conversation that does not have it | none |
 | `NIER_WORKER_PLUGIN_DIRS` | list of Claude Code plug-in folders loaded in each agent; replaces the bundled ones, empty loads none | the bundled `mods/` |
 | `NIER_WORKER_DISABLED_PLUGINS` | Claude Code plug-ins turned off in Nier, `<plugin>@<marketplace>` separated by commas | none |
 | `NIER_CHAT_DENIED_TOOLS` | tool names also refused to Chat's Claude Code worker, separated by commas, for plug-in tools that start agents | none |
@@ -41,7 +41,7 @@ A plug-in that a managed Claude Code policy turns on cannot be turned off from h
 ### Captures
 
 `NIER_CAPTURE=on` (default `off`) gives agents the `capture` tool: pictures of a page of this computer or of an HTML file of
-the topic, taken by a browser in a container made for the call. It needs Linux with Docker: on another system the tool
+the topic, taken by a browser in a container made for the call, which can reach this computer only. It needs Linux with Docker: on another system the tool
 answers that and nothing is downloaded. At start Nier downloads the image
 (about 1 GB, 2.6 GB on disk) if it is missing and 4 GB are free; back to `off`, it removes it only if it downloaded it. The
 browser runs under Playwright's seccomp profile, `mods/capture/seccomp.json` (Apache 2.0, licence beside it). What it does:
@@ -75,9 +75,13 @@ Claude Code's own turns (tokens weighted by list price), so a new install earns 
 | `NIER_USAGE` | Address | Key |
 | --- | --- | --- |
 | `meter` | `NIER_METER_URL` | file `NIER_METER_KEY`, default `~/.config/nier/meter-key` |
+| `ccflare` | `NIER_CCFLARE_URL` | `NIER_CCFLARE_KEY_COMMAND`, a command that prints it, or `NIER_CCFLARE_KEY_FILE`, a file only you can read (`chmod 600`); one of the two |
 
 `meter` is a proxy that reports your usage: `/api/statusline`, `/api/agent/ledger`, `/api/agent/usage/sessions`,
 `/api/agent/usage/route` and `/api/agent/usage/totals`. Antigravity conversations also go through it.
+
+`ccflare` reads a ccflare proxy: your limits and usage from `/api/me/bar` and `/api/me/usage`, conversation costs from
+`/api/conversations/list` and `/api/requests/list`.
 
 | Variable | Meaning | Default |
 | --- | --- | --- |
@@ -92,7 +96,7 @@ What the pages show: [stats](use-cases/stats.md), [accounts](use-cases/accounts.
 | --- | --- | --- |
 | `NIER_HTTP` | address of the server, also read by the desktop app | `127.0.0.1:7340` |
 | `NIER_HTTP_EXTRA` | more addresses (`host:port`, several separated by commas), for a proxy or `tailscale serve`: the app without the agent API and sign-in | none |
-| `NIER_PHONE_URL` | the `https://` address a phone reaches Nier at, written in the pairing QR code (`https://desk.example.ts.net`); turns phone access on | phone access is off: no phone pairs or connects and no phone key is read; the computer can still list and remove phones |
+| `NIER_PHONE_URL` | the `https://` address a phone reaches Nier at, written in the pairing QR code (`https://desk.example.ts.net`); turns phone access on. Not ready to use: the window has no screen to pair a phone yet, leave it unset | phone access is off: no phone pairs or connects and no phone key is read; the computer can still list and remove phones |
 | `NIER_SOCKET` | socket the agents use | `nier/nier.sock` in the runtime folder |
 | `NIER_DB` | database | `~/.local/share/nier/nier.db` |
 | `NIER_TOPICS` | topic folders | `~/.local/share/nier/topics` |

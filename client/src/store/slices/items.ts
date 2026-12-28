@@ -2,7 +2,7 @@ import { type Item, type ItemAnswerIn } from "../../api/types";
 import { type Pick, closedLine } from "../../logic/outbox";
 import * as api from "../../api/client";
 import { forPerson } from "../../logic/closed";
-import { holdsOnArrival } from "../../logic/formHold";
+import { isForm, released } from "../../logic/formHold";
 import { routeItem } from "../../logic/itemRef";
 import { currentTopicId } from "../selectors";
 import { getState, set } from "../store";
@@ -57,7 +57,6 @@ export function applyItem(item: Item) {
     return;
   }
   set((st) => ({ items: known ? st.items.map((i) => (i.id === item.id ? item : i)) : [item].concat(st.items) }));
-  if (!known && holdsOnArrival(item, s.typedAt[item.thread_id], Date.now())) set((st) => ({ formHold: { ...st.formHold, [item.id]: item.thread_id } }));
   if (item.closed) addLocalFlow(item);
   if (!known && !item.closed && !item.run && !isCurrent && forPerson(item)) announceNew(item);
   if (item.closed && !item.closed.fail) {
@@ -155,6 +154,16 @@ export async function runAgain(id: number) {
   } catch (e) {
     toast(`Not run again: ${fail(e)}`);
   }
+}
+
+export function releaseHeldForms() {
+  const s = getState();
+  const open = new Set(s.items.filter(isForm).map((i) => i.id));
+  const ids = released(s.formHold, s.typedAt, Date.now());
+  const gone = Object.keys(s.formHold).map(Number).filter((id) => !open.has(id));
+  const drop = new Set([...ids, ...gone]);
+  if (!drop.size) return;
+  set((st) => ({ formHold: Object.fromEntries(Object.entries(st.formHold).filter(([id]) => !drop.has(Number(id)))) }));
 }
 
 export function removeRow(id: number) {

@@ -47,8 +47,8 @@ fn parse_auth(code: Option<i32>, stdout: &str, stderr: &str) -> AccountState {
     }
 }
 
-/// Keeps what a status line says; `answered` means the API has answered in that session.
-pub async fn record(state: &AppState, rate_limits: Option<&Value>, answered: bool, now_ms: i64) -> ServiceResult<()> {
+/// Keeps what a status line says, dated by the model call it came with; `answered` means the API has answered in that session.
+pub async fn record(state: &AppState, rate_limits: Option<&Value>, answered: bool, read_at: i64) -> ServiceResult<()> {
     let windows = rate_limits.map(parse_claude_limits).unwrap_or_default();
     if !windows.is_empty() {
         state.accounts.status_without_limits.store(false, Ordering::Relaxed);
@@ -56,7 +56,7 @@ pub async fn record(state: &AppState, rate_limits: Option<&Value>, answered: boo
         state.accounts.status_without_limits.store(true, Ordering::Relaxed);
     }
     for w in windows {
-        limits::save(&state.pool, ENGINE, &w.key, w.used_pct, w.resets_at, now_ms).await?;
+        limits::save(&state.pool, ENGINE, &w.key, w.used_pct, w.resets_at, read_at).await?;
     }
     Ok(())
 }

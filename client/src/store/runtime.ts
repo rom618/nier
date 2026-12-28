@@ -22,6 +22,8 @@ export const rt = {
   resumeTimer: undefined as ReturnType<typeof setInterval> | undefined,
   shown: new Map<string, number>(),
   onLive: null as (() => void) | null,
+  reload: null as Promise<void> | null,
+  holdTimer: undefined as ReturnType<typeof setInterval> | undefined,
   retries: new Map<number, { attempt: number; timer: ReturnType<typeof setTimeout> | null }>(),
   closedSlots: [] as { topic: number; index: number; pinned: boolean }[],
   beforeChat: null as number | null,

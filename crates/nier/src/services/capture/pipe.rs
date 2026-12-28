@@ -3,24 +3,36 @@ use serde_json::{Value, json};
 use std::collections::VecDeque;
 use tokio::io::{AsyncBufReadExt, AsyncRead, AsyncWrite, AsyncWriteExt, BufReader};
 
+/// A screenshot of the largest picture kept is under half of it.
+pub const MESSAGE_MAX: usize = 32 << 20;
+const EVENTS_MAX: usize = 10_000;
+const EVENTS_BYTES: usize = 64 << 20;
+
 #[derive(Debug, PartialEq)]
 pub enum PipeError {
     Closed,
     Crashed,
     Refused(String),
+    TooBig,
 }
 
 pub struct Pipe {
     reader: BufReader<Box<dyn AsyncRead + Send + Unpin>>,
     writer: Box<dyn AsyncWrite + Send + Unpin>,
     partial: Vec<u8>,
-    events: VecDeque<Value>,
+    /// The message being read is over `MESSAGE_MAX`: its end is read and dropped.
+    over: bool,
+    events: VecDeque<(usize, Value)>,
+    held: usize,
+    size: usize,
     last: i64,
+    /// Something the browser said was too big or too much to be kept.
+    pub cut: bool,
 }
 
 impl Pipe {
     pub fn new(reader: impl AsyncRead + Send + Unpin + 'static, writer: impl AsyncWrite + Send + Unpin + 'static) -> Self {
-        Self { reader: BufReader::new(Box::new(reader)), writer: Box::new(writer), partial: Vec::new(), events: VecDeque::new(), last: 0 }
+        Self { reader: BufReader::new(Box::new(reader)), writer: Box::new(writer), partial: Vec::new(), over: false, events: VecDeque::new(), held: 0, size: 0, last: 0, cut: false }
     }
 
     async fn send(&mut self, session: Option<&str>, method: &str, params: Value) -> Result<i64, PipeError> {
@@ -36,13 +48,41 @@ impl Pipe {
         Ok(self.last)
     }
 
-    /// Cancel safe: what was read of a message stays in `partial`.
-    async fn receive(&mut self) -> Result<Value, PipeError> {
+    /// Cancel safe: what was read of a message stays in `partial`, never more than `MESSAGE_MAX` of it.
+    async fn gather(&mut self) -> Result<(), PipeError> {
         loop {
-            self.reader.read_until(0, &mut self.partial).await.map_err(|_| PipeError::Closed)?;
-            if self.partial.pop() != Some(0) {
+            let chunk = self.reader.fill_buf().await.map_err(|_| PipeError::Closed)?;
+            if chunk.is_empty() {
                 return Err(PipeError::Closed);
             }
+            let end = chunk.iter().position(|b| *b == 0);
+            let part = &chunk[..end.unwrap_or(chunk.len())];
+            let room = MESSAGE_MAX - self.partial.len();
+            self.over |= part.len() > room;
+            self.partial.extend_from_slice(&part[..part.len().min(room)]);
+            let used = part.len() + usize::from(end.is_some());
+            self.reader.consume(used);
+            if end.is_some() {
+                return Ok(());
+            }
+        }
+    }
+
+    /// Cancel safe, as `gather` is.
+    async fn receive(&mut self) -> Result<Value, PipeError> {
+        loop {
+            self.gather().await?;
+            if std::mem::take(&mut self.over) {
+                // The browser writes `id` first in an answer, and no event starts with it.
+                let answer = self.partial.starts_with(b"{\"id\":");
+                self.partial = Vec::new();
+                self.cut = true;
+                if answer {
+                    return Err(PipeError::TooBig);
+                }
+                continue;
+            }
+            self.size = self.partial.len();
             let message = serde_json::from_slice::<Value>(&self.partial);
             self.partial.clear();
             let Ok(message) = message else { continue };
@@ -70,18 +110,31 @@ impl Pipe {
                 };
             }
             if message.get("method").is_some() {
-                self.events.push_back(message);
+                self.keep(message);
             }
         }
     }
 
+    fn keep(&mut self, event: Value) {
+        // The page's load is waited for: losing it would hang the call.
+        let full = self.events.len() >= EVENTS_MAX || self.held + self.size > EVENTS_BYTES;
+        if full && event["method"] != "Page.loadEventFired" {
+            self.cut = true;
+            return;
+        }
+        self.held += self.size;
+        self.events.push_back((self.size, event));
+    }
+
     /// An event already read, without waiting.
     pub fn queued(&mut self) -> Option<Value> {
-        self.events.pop_front()
+        let (size, event) = self.events.pop_front()?;
+        self.held -= size;
+        Some(event)
     }
 
     pub async fn event(&mut self) -> Result<Value, PipeError> {
-        if let Some(event) = self.events.pop_front() {
+        if let Some(event) = self.queued() {
             return Ok(event);
         }
         loop {
@@ -160,6 +213,37 @@ mod tests {
         to_us.write_all(b"{\"id\":1,\"res").await.unwrap();
         to_us.shutdown().await.unwrap();
         assert_eq!(pipe.call(None, "A", json!({})).await, Err(PipeError::Closed));
+    }
+
+    #[tokio::test]
+    async fn a_message_over_the_limit_is_left_out() {
+        let (mut pipe, _from_us, mut to_us) = rig();
+        let browser = tokio::spawn(async move {
+            let said = format!("{{\"method\":\"big\",\"params\":\"{}\"}}\0{{\"method\":\"small\"}}\0", "x".repeat(33 << 20));
+            to_us.write_all(said.as_bytes()).await.unwrap();
+            to_us
+        });
+        assert_eq!(pipe.event().await.unwrap()["method"], "small");
+        assert!(pipe.cut);
+        browser.await.unwrap();
+    }
+
+    #[tokio::test]
+    async fn an_answer_over_the_limit_is_an_error_and_events_are_not_kept_without_end() {
+        let (mut pipe, _from_us, mut to_us) = rig();
+        let browser = tokio::spawn(async move {
+            to_us.write_all(format!("{{\"id\":1,\"result\":\"{}\"}}\0", "x".repeat(MESSAGE_MAX)).as_bytes()).await.unwrap();
+            let many = "{\"method\":\"one\"}\0".repeat(EVENTS_MAX + 5) + "{\"method\":\"Page.loadEventFired\"}\0{\"id\":2,\"result\":{}}\0";
+            to_us.write_all(many.as_bytes()).await.unwrap();
+            to_us
+        });
+        assert_eq!(pipe.call(None, "A", json!({})).await, Err(PipeError::TooBig));
+        pipe.cut = false;
+        pipe.call(None, "B", json!({})).await.unwrap();
+        let kept: Vec<Value> = std::iter::from_fn(|| pipe.queued()).collect();
+        assert_eq!((kept.len(), pipe.cut), (EVENTS_MAX + 1, true));
+        assert_eq!(kept.last().unwrap()["method"], "Page.loadEventFired");
+        browser.await.unwrap();
     }
 
     #[tokio::test]

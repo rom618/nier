@@ -3,6 +3,7 @@
 use super::family_of;
 use serde::Serialize;
 use serde_json::{Value, json};
+use std::path::Path;
 use std::process::Stdio;
 use std::time::Duration;
 use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader, Lines};
@@ -104,10 +105,14 @@ pub fn parse_codex_models(answer: &Value) -> Result<Vec<Found>, String> {
         .collect()
 }
 
-async fn codex_talk(talk: &mut Talk) -> Probe {
+async fn codex_hello(talk: &mut Talk) -> Result<(), String> {
     let info = json!({"name": "nier", "title": "Nier", "version": env!("CARGO_PKG_VERSION")});
     talk.ask(1, "initialize", json!({"clientInfo": info})).await?;
-    talk.say(json!({"method": "initialized"})).await?;
+    talk.say(json!({"method": "initialized"})).await
+}
+
+async fn codex_talk(talk: &mut Talk) -> Probe {
+    codex_hello(talk).await?;
     let account = talk.ask(2, "account/read", json!({"refreshToken": false})).await?;
     if account["result"]["account"].is_null() && account["result"]["requiresOpenaiAuth"] == true {
         return Ok((EngineState::SignedOut { how: "codex login".into() }, Vec::new()));
@@ -138,6 +143,20 @@ pub async fn codex_within(bin: &str, limit: Duration) -> Probe {
     let answer = tokio::time::timeout(limit, codex_talk(&mut talk)).await;
     talk.end().await;
     answer.unwrap_or_else(|_| Err(late(bin, limit)))
+}
+
+/// The person's `developer_instructions` as Codex resolves them for `cwd`.
+pub async fn codex_instructions(bin: &str, cwd: &Path, limit: Duration) -> Result<Option<String>, String> {
+    let mut talk = Talk::start(bin, CODEX_ARGS).map_err(|e| format!("`{bin}` did not start: {e}"))?;
+    let asked = async {
+        codex_hello(&mut talk).await?;
+        talk.ask(2, "config/read", json!({"cwd": cwd.to_string_lossy()})).await
+    };
+    let answer = tokio::time::timeout(limit, asked).await;
+    talk.end().await;
+    let answer = answer.map_err(|_| format!("`{bin}` took over {} s to answer", limit.as_secs()))??;
+    let config = answer.pointer("/result/config").ok_or("codex answered without a config")?;
+    Ok(config["developer_instructions"].as_str().map(String::from))
 }
 
 /// The Claude models only: the list also holds `default` and the models of other vendors added on the computer.

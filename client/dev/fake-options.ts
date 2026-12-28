@@ -1,20 +1,24 @@
 import type { OptionIn, OptionView } from "../src/api/types";
 
-const row = (id: string, group: string, name: string, description: string, ticked: boolean | null, applies = true, fallback = ticked !== false): OptionView => ({ id, group, name, description, default: fallback, ticked, shown: true, unavailable: null, applies });
+const row = (id: string, group: string, name: string, description: string, ticked: boolean | null, fallback = ticked !== false): OptionView => ({ id, group, name, description, default: fallback, ticked, shown: true, unavailable: null, set_by: null });
+const atOnce = (text: string) => `${text}; applies at once`;
+const newOnly = (text: string) => `${text}; applies to new conversations, running ones go on`;
 
-/** The list of the Rust server, every option already seen; `applies` false is a switch that is not connected. */
+/** The list of the Rust server, every option already seen. */
 const fresh = (): OptionView[] => [
-  row("auto-items", "Knowledge", "Automatic items", "What a reply asks of you is added to your list", true),
-  row("codex", "Engines", "Codex", "Run conversations with Codex", true),
-  row("antigravity", "Engines", "Antigravity", "Run conversations with Antigravity", false),
-  row("pi", "Engines", "pi", "Run conversations with pi", false),
-  row("usage", "Usage", "Usage bar and Stats", "How much of your quota is used", true, false),
-  row("notifications", "Comfort", "Desktop notifications", "A notice when a topic needs you or a reply stays unread", null),
-  row("warming", "Comfort", "Keep conversations warm", "Keeps a paused conversation ready for up to 2 hours; uses a little quota, never when your limits are high or unknown", true),
-  row("phone", "Access", "Phone access", "A read-only view of your topics from a phone", false),
+  row("auto-items", "Knowledge", "Automatic items", atOnce("What a reply asks of you is added to your list"), true),
+  row("codex", "Engines", "Codex", newOnly("Run conversations with Codex"), true),
+  row("antigravity", "Engines", "Antigravity", newOnly("Run conversations with Antigravity"), false),
+  row("pi", "Engines", "pi", newOnly("Run conversations with pi"), false),
+  row("usage", "Usage", "Usage bar and Stats", atOnce("How much of your quota is used"), true),
+  row("notifications", "Comfort", "Desktop notifications", atOnce("A notice when a topic needs you or a reply stays unread"), null),
+  row("warming", "Comfort", "Keep conversations warm", atOnce("Keeps a paused conversation ready for up to 2 hours; uses a little quota, never when your limits are high or unknown"), true),
 ];
 
 export const fakeOptions = { list: fresh(), failRead: false, failSave: false, saved: [] as { id: string; body: OptionIn }[] };
+
+/** The last choice saved for this option was to leave it out. */
+export const unticked = (id: string) => fakeOptions.saved.findLast((s) => s.id === id && s.body.ticked !== undefined)?.body.ticked === false;
 
 export function resetOptions() {
   Object.assign(fakeOptions, { list: fresh(), failRead: false, failSave: false, saved: [] });

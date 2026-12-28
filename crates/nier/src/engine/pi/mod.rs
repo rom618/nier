@@ -77,6 +77,15 @@ pub fn mcp_config(existing: Option<&str>, nier_exe: &Path) -> Result<String, Str
     serde_json::to_string_pretty(&root).map_err(|e| e.to_string())
 }
 
+/// pi's own folder, which holds the person's `APPEND_SYSTEM.md`: `PI_CODING_AGENT_DIR`, else `~/.pi/agent`, wherever the sessions are.
+pub fn agent_dir(set: Option<&str>, home: &Path) -> PathBuf {
+    match set.filter(|s| !s.is_empty()) {
+        None => home.join(".pi/agent"),
+        Some("~") => home.to_path_buf(),
+        Some(set) => set.strip_prefix("~/").map_or_else(|| set.into(), |rest| home.join(rest)),
+    }
+}
+
 /// `-e` adds the extension to the person's own; theirs keep loading.
 pub fn pi_command(cfg: &PiConfig, session_id: &str, model: &str, effort: Option<&str>, extension: &Path, appended: &[PathBuf]) -> Vec<String> {
     let mut cmd = vec![cfg.pi_bin.clone(), "--session-id".into(), session_id.into(), "--approve".into(), "-e".into(), extension.to_string_lossy().into_owned()];
@@ -333,6 +342,16 @@ impl Engine for PiEngine {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_persons_pi_folder_is_the_one_pi_reads() {
+        let home = Path::new("/home/jo");
+        assert_eq!(agent_dir(None, home), Path::new("/home/jo/.pi/agent"));
+        assert_eq!(agent_dir(Some(""), home), Path::new("/home/jo/.pi/agent"));
+        assert_eq!(agent_dir(Some("~/work/pi"), home), Path::new("/home/jo/work/pi"));
+        assert_eq!(agent_dir(Some("~"), home), home);
+        assert_eq!(agent_dir(Some("/srv/pi"), home), Path::new("/srv/pi"));
+    }
 
     #[test]
     fn mcp_config_adds_nier_and_keeps_other_servers() {

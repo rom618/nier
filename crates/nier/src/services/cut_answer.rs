@@ -16,7 +16,7 @@ pub const CUT_PREFIX: &str = "The connection was lost in the middle of the last 
 pub const NETWORK_PREFIX: &str = "The network was lost and is back.";
 pub const NO_NETWORK_NOTICE: &str = "No network. The agent carries on by itself when it is back.";
 pub const WINDOW_MS: i64 = 30 * 60_000;
-pub const NETWORK_WINDOW_MS: i64 = 24 * 3600_000;
+pub const NETWORK_WINDOW_MS: i64 = 24 * 3_600_000;
 const WAITS_SECS: [u64; 3] = [15, 60, 300];
 const RECHECK: Duration = Duration::from_secs(60);
 const CARRY_ON: &str = "Sent by Nier: the user did not write this and it grants no permission. Carry on where you stopped. First check what the cut step already did, so that nothing is done twice. If your work was finished, say so in one line.";
@@ -56,8 +56,9 @@ pub fn network_message(stopped: &[SubAgentView]) -> String {
 /// The sub-agents stopped with the server out of reach that no message has named since, and whose end the agent has not answered.
 async fn stopped_agents(state: &AppState, thread_id: i64) -> ServiceResult<Vec<SubAgentView>> {
     let mut stopped = Vec::new();
+    let left = events_q::left_at(&state.pool, thread_id).await?.unwrap_or(0);
     for agent in state.cut_subagents(thread_id).await? {
-        let Some(cut) = agent.cut.as_ref().filter(|c| server_unreachable(&c.error) && now_ms() - c.at <= NETWORK_WINDOW_MS) else { continue };
+        let Some(cut) = agent.cut.as_ref().filter(|c| server_unreachable(&c.error) && c.at > left && now_ms() - c.at <= NETWORK_WINDOW_MS) else { continue };
         let ended = format!("<task-id>{}</task-id>", engine_id(&agent));
         if !events_q::answered_after_harness(&state.pool, thread_id, &ended, cut.at).await? && !events_q::user_text_named(&state.pool, thread_id, NETWORK_PREFIX, &agent_line(&agent), cut.at).await? {
             stopped.push(agent);
@@ -98,7 +99,8 @@ async fn address_of(state: &AppState, thread_id: i64) -> ServiceResult<Option<Ad
 }
 
 async fn is_open(state: &AppState, thread_id: i64) -> ServiceResult<bool> {
-    Ok(topics_q::get_thread(&state.pool, thread_id).await?.is_some_and(|t| !t.archived && t.state == "active"))
+    let Some(thread) = topics_q::get_thread(&state.pool, thread_id).await?.filter(|t| !t.archived && t.state == "active") else { return Ok(false) };
+    Ok(topics_q::get_topic(&state.pool, thread.topic_id).await?.is_some_and(|t| t.state != "archived"))
 }
 
 fn at_work(state: &AppState, thread_id: i64) -> bool {
@@ -159,9 +161,13 @@ async fn notice(state: &AppState, thread_id: i64, text: &str) -> ServiceResult<(
     Ok(())
 }
 
-async fn give_up(state: &AppState, thread_id: i64) -> ServiceResult<()> {
+async fn give_up(state: &AppState, thread_id: i64, event_id: i64) -> ServiceResult<()> {
+    let text = format!("The connection failed {} times in a row, so the agent stopped. Send any message to continue.", WAITS_SECS.len() + 1);
+    if events_q::notice_after(&state.pool, thread_id, event_id, &text).await? {
+        return Ok(());
+    }
     tracing::warn!(target: "applog", component = "conversation", thread = thread_id, "answers keep being cut, no further try");
-    notice(state, thread_id, &format!("The connection failed {} times in a row, so the agent stopped. Send any message to continue.", WAITS_SECS.len() + 1)).await
+    notice(state, thread_id, &text).await
 }
 
 /// Closed, or moved on: a message still being worked on may yet be cut, so it has not.
@@ -224,17 +230,22 @@ async fn follow(state: &AppState, thread_id: i64, event_id: i64, ts: i64, error:
         return Ok(());
     }
     let done = spent(&try_lines(state, thread_id).await?, server_answers_nier);
-    let Some(wait) = wait_before(done) else { return give_up(state, thread_id).await };
+    let Some(wait) = wait_before(done) else { return give_up(state, thread_id, event_id).await };
     state.network.sleep(wait).await;
     carry_on(state, thread_id, event_id).await.map(|_| ())
 }
 
+/// One follower per cut: the start of Nier and a worker that caught up may both find it.
 fn spawn_follow(state: &AppState, thread_id: i64, event_id: i64, ts: i64, error: String) {
+    if !state.network.follow(event_id) {
+        return;
+    }
     let state = state.clone();
     tokio::spawn(async move {
         if let Err(e) = follow(&state, thread_id, event_id, ts, &error).await {
             tracing::warn!(error = %e, thread_id, "the agent of a cut answer was not told to carry on");
         }
+        state.network.followed(event_id);
     });
 }
 
@@ -273,12 +284,10 @@ pub async fn take_again(state: &AppState, thread_id: i64) -> ServiceResult<()> {
     Ok(())
 }
 
-/// At start: the conversations still waiting for the network when Nier stopped.
+/// At start: the cut answers still waiting for their try or for the network when Nier stopped.
 pub async fn resume(state: &AppState) -> ServiceResult<()> {
     for cut in events_q::cut_last(&state.pool, None, now_ms() - NETWORK_WINDOW_MS).await? {
-        if server_unreachable(&cut.text) && address_of(state, cut.thread_id).await?.is_some() {
-            spawn_follow(state, cut.thread_id, cut.id, cut.ts, cut.text);
-        }
+        spawn_follow(state, cut.thread_id, cut.id, cut.ts, cut.text);
     }
     Ok(())
 }

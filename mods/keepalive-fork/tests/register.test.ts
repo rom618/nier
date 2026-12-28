@@ -18,6 +18,7 @@ const oneReset = [
 const cases = [
   { name: 'a cache about to expire is forked', left: 3, limits: both(20), maxUsed: 80, forks: 1, answer: forked },
   { name: 'a cache someone else just warmed gets nothing', left: 30, limits: both(20), maxUsed: 80, forks: 0, answer: { ok: false, reason: 'already warm', expires_at: NOW + 30 * MIN } },
+  { name: 'a cache already cold is left alone', left: -1, limits: both(20), maxUsed: 80, forks: 0, answer: { ok: false, reason: 'cache cold' } },
   { name: 'missing limits refuse', left: 3, limits: [], maxUsed: 80, forks: 0, answer: refused },
   { name: 'high limits refuse', left: 3, limits: both(80), maxUsed: 80, forks: 0, answer: refused },
   { name: 'a window that has reset no longer counts', left: 3, limits: oneReset, maxUsed: 80, forks: 1, answer: forked },

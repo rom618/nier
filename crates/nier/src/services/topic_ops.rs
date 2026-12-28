@@ -65,6 +65,20 @@ pub fn check_offered(config: &crate::config::Config, engine: &str) -> ServiceRes
     crate::engine::profile::refusal(config, engine).map_or(Ok(()), |why| Err(ServiceError::BadRequest(why)))
 }
 
+/// For a new conversation the engine must also be ticked in the options; running ones go on whatever is ticked.
+pub fn check_new(state: &AppState, engine: &str) -> ServiceResult<()> {
+    check_offered(&state.config, engine)?;
+    match crate::services::options::engine_off(state, engine) {
+        Some(name) => Err(ServiceError::BadRequest(format!("{name} is switched off in Settings, Options"))),
+        None => Ok(()),
+    }
+}
+
+/// The engine of a new thread of a topic: Claude Code once the topic's own is unticked.
+pub fn for_new_thread<'a>(state: &AppState, topic_default: &'a str) -> &'a str {
+    if crate::services::options::engine_off(state, topic_default).is_some() { EngineKind::DEFAULT.id() } else { topic_default }
+}
+
 pub fn engine_ids() -> Vec<&'static str> {
     EngineKind::ALL.iter().map(|k| k.id()).collect()
 }
@@ -133,6 +147,7 @@ pub async fn set_default_engine(state: &AppState, topic_id: i64, engine: &str) -
         return Err(ServiceError::Conflict("the Chat topic keeps its engine".into()));
     }
     if topic.default_engine != engine {
+        check_new(state, engine)?;
         q::set_topic_default_engine(&state.pool, topic_id, engine, now_ms()).await?;
         state.bus.send(crate::services::stream::StreamMsg::Topics);
     }
@@ -152,6 +167,7 @@ pub async fn set_engine(state: &AppState, thread_id: i64, engine: &str) -> Servi
     if thread.engine == engine {
         return Ok(EngineOut { engine: engine.to_string(), applies: "next_start".into(), auto });
     }
+    check_new(state, engine)?;
     let mut session = None;
     let (applies, summary) = match state.workers.get(thread_id) {
         Some(running) => {
@@ -199,6 +215,9 @@ pub struct EngineView {
     pub default_model: Option<String>,
     pub default_effort: Option<String>,
     pub models_error: Option<String>,
+    /// Unticked in the options: not offered for new conversations.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub switched_off: bool,
 }
 
 pub async fn engines(state: &AppState, refresh: bool) -> Vec<EngineView> {
@@ -215,7 +234,7 @@ pub async fn engines(state: &AppState, refresh: bool) -> Vec<EngineView> {
         };
         let efforts = if state.engine.has(name, "effort") { efforts_of(name).iter().map(|e| e.to_string()).collect() } else { Vec::new() };
         let (default_model, default_effort) = ((profile.default_model)(&state.config), (profile.default_effort)(&state.config));
-        out.push(EngineView { name: name.to_string(), label: engine_label(name).into(), capabilities: state.engine.capabilities(name).iter().map(|c| c.to_string()).collect(), models, efforts, default_model, default_effort, models_error });
+        out.push(EngineView { name: name.to_string(), label: engine_label(name).into(), capabilities: state.engine.capabilities(name).iter().map(|c| c.to_string()).collect(), models, efforts, default_model, default_effort, models_error, switched_off: crate::services::options::engine_off(state, name).is_some() });
     }
     out
 }

@@ -9,7 +9,7 @@ export type BootStep = G.BootStep;
 export type HealthPhase = G.HealthPhase;
 export type UpdatePhase = G.Phase;
 export type UpdateState = G.UpdateState;
-export interface UpdateStatus { enabled: boolean; current: string; latest?: string | null; available: boolean; state?: UpdateState | null; claude_version?: string | null; checked_with: string; claude_newer: boolean; }
+export interface UpdateStatus { enabled: boolean; current: string; latest?: string | null; available: boolean; state?: UpdateState | null; claude_version?: string | null; checked_with: string; claude_newer: boolean; check_error?: string | null; }
 
 export type TopicKind = G.TopicKind;
 export type TopicState = "active" | "paused" | "done" | "archived";
@@ -181,7 +181,7 @@ export type DiskView = G.DiskView;
 export type SlotsView = G.SlotsView;
 export type ActivityTool = G.ActivityTool;
 export type Activity = G.ActivityView;
-export type SubAgent = With<G.SubAgentView, { state: "running" | "done" | "failed"; kind?: "agent" | "shell" }>;
+export type SubAgent = With<G.SubAgentView, { state: "running" | "done" | "failed" | "stopped"; kind?: "agent" | "shell" }>;
 export type ProposalView = With<G.ProposalView, { subject?: string }>;
 export type SubAgentStep = G.Step;
 

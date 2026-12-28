@@ -1,4 +1,5 @@
 pub mod app;
+mod instructions;
 pub mod transcript;
 pub mod wire;
 

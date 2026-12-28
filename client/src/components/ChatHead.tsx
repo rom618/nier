@@ -3,7 +3,7 @@ import { forPerson } from "../logic/closed";
 import { changeEngine, changeTopicEngine, createThreadNamed, startEngine, takeRetryName, openThread, openWaitOthers, openTopicInfo, setModal, setRail, showSide, startMove, startSplit, toggleArchive, togglePause, toggleDone, showTasks, toggleThreadArchive } from "../store/actions";
 import { useState } from "react";
 import type { Thread, Topic, WorkerState } from "../api/types";
-import { autoNotice, engineBadge, isAuto } from "../logic/engines";
+import { autoNotice, engineBadge, isAuto, newThreadEngine, offeredEngines } from "../logic/engines";
 import { canAddThread, isChatTopic, needsArea } from "../logic/topics";
 import { useCurrent, useCurrentAgents, useSideView } from "../store/selectors";
 import { topicTasks } from "../logic/tasks";
@@ -222,7 +222,7 @@ function MoreMenu({ topic, thread, chat }: { topic: Topic; thread: Thread; chat:
             </>
           )}
           {!thread.pending && <span className="mh">Engine</span>}
-          {!thread.pending && Object.values(engines).map((e) => (
+          {!thread.pending && offeredEngines(engines, thread.engine).map((e) => (
             <button
               key={e.name}
               role="menuitemradio"
@@ -241,11 +241,11 @@ function MoreMenu({ topic, thread, chat }: { topic: Topic; thread: Thread; chat:
           {!chat && !topic.pending && (
             <>
               <span className="mh">New threads in this topic</span>
-              {Object.values(engines).map((e) => (
+              {offeredEngines(engines).map((e) => (
                 <button
                   key={e.name}
                   role="menuitemradio"
-                  aria-checked={topic.default_engine === e.name}
+                  aria-checked={newThreadEngine(engines, topic.default_engine) === e.name}
                   data-topic-engine={e.name}
                   title={`New threads of this topic start on ${e.label}; existing threads keep theirs`}
                   onClick={() => void changeTopicEngine(topic.id, e.name)}

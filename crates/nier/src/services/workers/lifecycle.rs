@@ -419,6 +419,11 @@ pub async fn rebuild(state: &AppState) -> ServiceResult<()> {
         let rx = state.engine.events(&handle).await.map_err(|e| ServiceError::Internal(e.to_string()))?;
         let running = Running::new(row.id, row.thread_id, &row.engine, handle, now_ms(), row.session_id.is_some());
         running.apply(WorkerEvent::SessionRestored(row.session_id.clone()), now_ms());
+        let warmed = match &row.session_id {
+            Some(session) => crate::db::warmups::last_ok_ts_of_session(&state.pool, session).await?,
+            None => None,
+        };
+        running.apply(WorkerEvent::Adopted { last_activity: row.last_activity, called: q::last_model_call(&state.pool, row.thread_id).await?, warmed }, now_ms());
         state.workers.insert(running.clone());
         if let Err(e) = projection::project(&state.pool, row.id, DbState::Warm).await {
             tracing::warn!(worker = row.id, error = %e, "re-attached worker state not saved");

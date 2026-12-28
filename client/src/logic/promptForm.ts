@@ -122,6 +122,14 @@ export function pinned(form: FormState, items: Item[]): FormState {
   return { ...form, at: items[form.idx]?.id, review: (items.length > 0 && !isLone(items) && form.idx >= items.length) || undefined, rows: items.length };
 }
 
+/** A thread with no form left forgets where the person stood, so its next form opens on the first question. */
+export function rested(forms: Record<number, FormState>, items: Item[]): Record<number, FormState> {
+  const waiting = new Set(items.filter((i) => !i.closed && i.blocking).map((i) => i.thread_id));
+  const done = Object.entries(forms).filter(([thread, f]) => !waiting.has(Number(thread)) && (f.idx || f.at !== undefined || f.review || f.rows !== undefined || f.rcur !== undefined));
+  if (!done.length) return forms;
+  return { ...forms, ...Object.fromEntries(done.map(([thread, f]) => [thread, { ...f, idx: 0, at: undefined, review: undefined, rows: undefined, rcur: undefined }])) };
+}
+
 export function go(form: FormState, count: number, delta: number): FormState {
   return { ...form, idx: Math.max(0, Math.min(count, form.idx + delta)), rcur: undefined };
 }

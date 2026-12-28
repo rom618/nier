@@ -79,7 +79,7 @@ export function App() {
 
   return (
     <div className="app">
-      <UsageStrip usage={usage} engine={engine} provider={provider} />
+      {!usage.off && <UsageStrip usage={usage} engine={engine} provider={provider} />}
       <Header />
       {!live && <ConnectionLine boot={boot} />}
       {updateBanner && (

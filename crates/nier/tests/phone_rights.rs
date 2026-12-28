@@ -417,4 +417,14 @@ async fn a_phone_reads_no_hidden_file_of_a_topic() {
     assert_eq!(as_phone(&env, &cookie, "GET", &raw("notes.txt"), json!(null)).await.0, 200);
     assert_eq!(as_phone(&env, &cookie, "POST", &preview, json!({"path": "work/repo/notes.txt"})).await.0, 200);
     assert_eq!(env.call("GET", &raw(".env"), None).await.0, 200, "the computer reads it");
+    #[cfg(unix)]
+    {
+        std::os::unix::fs::symlink(".env", repo.join("plain")).unwrap();
+        std::os::unix::fs::symlink(".git", repo.join("shown")).unwrap();
+        for link in ["plain", "shown/config"] {
+            refused(&env, &cookie, "GET", &raw(link), json!(null)).await;
+            refused(&env, &cookie, "POST", &preview, json!({"path": format!("work/repo/{link}")})).await;
+            assert_eq!(env.call("GET", &raw(link), None).await.0, 200, "the computer follows {link}");
+        }
+    }
 }

@@ -48,7 +48,7 @@ along, you see what will change first, and you can undo it as long as nothing ne
 Say "sort my to-dos": it closes what is done, hands to agents what they can do, and leaves you what only you can decide. Both
 need Python 3.
 
-**And also:** agents go on when you close the window, and carry on after a lost connection (Claude Code). They can ask each
+**And also:** agents go on when you close the window, and carry on after a lost connection (Claude Code, pi, agy). They can ask each
 other. Scripts wait for your click and show their output. Diagrams, formulas and pictures show in the conversation. A topic can
 move to another computer with its history. The Stats page shows the tokens each topic used, day by day and model by model.
 **[Everything Nier does](docs/features.md)**

@@ -162,6 +162,7 @@ export function AgentView() {
             ),
           )}
           {a.state === "failed" && <p className="atx bad">Failed.</p>}
+          {a.state === "stopped" && <p className="atx halt">Stopped.</p>}
         </div>
       </div>
     </div>

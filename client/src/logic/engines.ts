@@ -98,8 +98,13 @@ export interface Pickable {
   reason: string;
 }
 
+/** The engines of a menu: those unticked in the options are left out, except the one in use. */
+export const offeredEngines = (engines: Record<string, EngineView>, current?: string) => Object.values(engines).filter((e) => !e.switched_off || e.name === current);
+
+export const newThreadEngine = (engines: Record<string, EngineView>, topicDefault: string) => (engines[topicDefault]?.switched_off ? DEFAULT_ENGINE : topicDefault);
+
 export function pickable(engines: Record<string, EngineView>): Pickable[] {
-  return Object.values(engines).map((e) => {
+  return offeredEngines(engines).map((e) => {
     const disabled = !!e.models_error && e.models.length === 0;
     return { name: e.name, label: e.label, auto: isAuto(engines, e.name), disabled, reason: disabled ? (e.models_error ?? "") : "" };
   });

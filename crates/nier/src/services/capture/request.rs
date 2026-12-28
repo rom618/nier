@@ -89,13 +89,18 @@ fn bad(text: impl Into<String>) -> ServiceError {
     ServiceError::BadRequest(text.into())
 }
 
+/// An http(s) address of this computer: the only kind of page that is pictured.
+pub fn local(url: &reqwest::Url) -> bool {
+    let host = url.host_str().unwrap_or("");
+    matches!(url.scheme(), "http" | "https") && (matches!(host, "localhost" | "127.0.0.1" | "[::1]") || host.ends_with(".localhost"))
+}
+
 fn address(page: &str) -> ServiceResult<Page> {
     let url = reqwest::Url::parse(page).map_err(|_| bad(format!("`{page}` is not an address. Give one like http://localhost:5173/settings.")))?;
-    let host = url.host_str().unwrap_or("").to_string();
-    let here = matches!(host.as_str(), "localhost" | "127.0.0.1" | "[::1]") || host.ends_with(".localhost");
-    if !matches!(url.scheme(), "http" | "https") || !here {
+    if !local(&url) {
         return Err(bad(ELSEWHERE));
     }
+    let host = url.host_str().unwrap_or("").to_string();
     let port = url.port_or_known_default().unwrap_or(80);
     Ok(Page::Address { url: url.to_string(), host, port })
 }

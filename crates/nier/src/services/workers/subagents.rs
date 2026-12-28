@@ -40,12 +40,12 @@ async fn agents_of(state: &AppState, cwd: &std::path::Path, session: &str) -> Ve
     }
 }
 
-/// The sub-agents of the conversation's newest session, the ones it can still write to, whose last record is a cut answer.
+/// The sub-agents of the conversation's newest session, the ones it can still write to, whose last record is a cut answer and that nobody stopped.
 pub async fn cut(state: &AppState, thread_id: i64) -> ServiceResult<Vec<SubAgentView>> {
     let (cwd, background) = thread_cwd(state, thread_id).await?;
     let newest = if background { workers_q::sessions_for_thread(&state.pool, thread_id).await?.into_iter().next() } else { None };
     let Some(session) = newest else { return Ok(Vec::new()) };
-    Ok(agents_of(state, &cwd, &session).await.into_iter().filter(|s| s.cut.is_some()).map(|s| view(thread_id, s)).collect())
+    Ok(agents_of(state, &cwd, &session).await.into_iter().filter(|s| s.cut.is_some() && s.state != "stopped").map(|s| view(thread_id, s)).collect())
 }
 
 pub async fn list(state: &AppState, thread_id: i64) -> ServiceResult<Vec<SubAgentView>> {
@@ -78,12 +78,7 @@ fn shell_view(thread_id: i64, b: BgShell) -> SubAgentView {
         effort: String::new(),
         parent: None,
         depth: 0,
-        state: match (b.ended, b.failed) {
-            (None, _) => "running",
-            (Some(_), false) => "done",
-            (Some(_), true) => "failed",
-        }
-        .into(),
+        state: if b.ended.is_none() { "running" } else { b.end.state() }.into(),
         started: b.started,
         ended: b.ended,
         active_ms: 0,
@@ -159,7 +154,7 @@ mod tests {
     }
 
     #[test]
-    fn a_shell_claude_code_reports_failed_or_stopped_is_failed() {
+    fn a_shell_claude_code_reports_failed_is_failed_and_a_stopped_one_is_stopped() {
         // Recorded from Claude Code 2.1.358: one command exits 7, the other is stopped with TaskStop.
         let r = Running::new(1, 1, "claude-code", WorkerHandle { name: "nier-1".into() }, 100, false);
         let mut parser = Parser::new();
@@ -169,7 +164,7 @@ mod tests {
             }
         }
         let shells: Vec<_> = r.read(|s| s.bg_shells.clone()).into_iter().map(|b| shell_view(1, b)).map(|v| (v.desc, v.state)).collect();
-        assert_eq!(shells, [("sleep 2; exit 7".into(), "failed".into()), ("sleep 300".into(), "failed".into())]);
+        assert_eq!(shells, [("sleep 2; exit 7".into(), "failed".into()), ("sleep 300".into(), "stopped".into())]);
     }
 
     #[test]

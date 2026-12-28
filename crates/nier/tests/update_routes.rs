@@ -86,3 +86,13 @@ async fn a_failed_unit_start_is_an_error_and_leaves_a_failed_state() {
     let (s, _) = env.call("POST", "/api/update", None).await;
     assert_eq!(s, 500);
 }
+
+#[tokio::test]
+async fn a_check_that_fails_is_reported_with_its_reason() {
+    let env = common::env_with(|c| c.update_url = Some("http://127.0.0.1:1".into())).await;
+    let (_, body) = env.call("GET", "/api/update", None).await;
+    assert!(body["check_error"].as_str().is_some_and(|e| e.contains("Connect")), "{body}");
+    let url = serve_latest("zzzzzzzzzzzz").await;
+    let (_, body) = common::env_with(|c| c.update_url = Some(url)).await.call("GET", "/api/update", None).await;
+    assert!(body.get("check_error").is_none(), "{body}");
+}

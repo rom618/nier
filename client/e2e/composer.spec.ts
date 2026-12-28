@@ -1,5 +1,5 @@
 import { expect, test } from "@playwright/test";
-import { openTopic, post, sendMessage, start } from "./helpers";
+import { isPhone, openTopic, post, sendMessage, start } from "./helpers";
 
 test.describe("composer", () => {
   test("UC-nier-7: a draft stays with its conversation when you switch and come back", async ({ page }) => {
@@ -757,4 +757,19 @@ test.describe("composer", () => {
     await expect(page.locator("#msgbox")).toHaveValue("refused text");
     await expect(page.locator(".msg.user .bubble", { hasText: "refused text" })).toHaveCount(0);
   });
+});
+
+test("the writing box of the phone view goes from one margin to the other", async ({ page }) => {
+  await start(page);
+  test.skip(!isPhone(page), "the phone layout");
+  const sides = (selector: string) => page.locator(selector).evaluate((el) => {
+    const r = el.getBoundingClientRect();
+    return { left: r.left, right: document.documentElement.clientWidth - r.right };
+  });
+  await expect(page.locator(".composer .prompt")).toBeVisible();
+  expect(await sides(".composer .prompt")).toEqual({ left: 16, right: 16 });
+  await openTopic(page, "nier");
+  await expect(page.locator(".composer .cbox")).toBeVisible();
+  expect(await sides(".composer .cbox")).toEqual({ left: 16, right: 16 });
+  expect(await sides(".composer .cmeta")).toEqual({ left: 16, right: 16 });
 });

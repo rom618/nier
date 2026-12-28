@@ -244,7 +244,7 @@ pub async fn topic_create(state: &AppState, name: &str, kind: &str, initial_stat
     if let Some(e) = engine.filter(|e| !crate::services::topic_ops::is_engine(e)) {
         return Err(ServiceError::BadRequest(format!("unknown engine {e}")));
     }
-    crate::services::topic_ops::check_offered(&state.config, engine.unwrap_or_default())?;
+    crate::services::topic_ops::check_new(state, engine.unwrap_or_default())?;
     let kind = match kind {
         "area" => TopicKind::Area,
         "task" => TopicKind::Task,
@@ -317,7 +317,7 @@ pub async fn item_create(state: &AppState, topic: &str, kind: &str, text: &str, 
     }
     let topic = resolve_topic(state, topic).await?;
     if owner == iq::Owner::Agent {
-        no_todo_from_chat(state, thread_id, topic.id).await?;
+        may_give_todo(state, thread_id, topic.id).await?;
     }
     let n = NewItem { kind: kind.into(), short: items::short_of(text), text: text.into(), topic_id: Some(topic.id), thread_id, allow_other: true, choices_json: Some(r#"[{"id":"done","label":"Done"}]"#.into()), owner, ..Default::default() };
     if let Some(existing) = items::find_open_same(state, &n, kind).await? {
@@ -426,7 +426,7 @@ pub async fn item_reopen(state: &AppState, id: i64, from: Option<i64>, actor: &s
         return Ok(ItemOut::already(dry_run, item_view(state, row).await?, nothing));
     }
     if let Some(topic_id) = row.topic_id.filter(|_| row.owner == iq::Owner::Agent.as_str()) {
-        no_todo_from_chat(state, from, topic_id).await?;
+        may_give_todo(state, from, topic_id).await?;
     }
     if dry_run {
         return Ok(ItemOut::dry(Some(item_view(state, row.clone()).await?), Some(format!("reopen item {id}: {}", row.short)), String::new()));
@@ -440,10 +440,17 @@ pub async fn item_reopen(state: &AppState, id: i64, from: Option<i64>, actor: &s
     recorded(state, "item_reopen", &row, after, &summary, actor).await
 }
 
-/// Chat hands work to a topic by a route card only, never through the to-dos of its sessions.
-async fn no_todo_from_chat(state: &AppState, from: Option<i64>, topic_id: i64) -> ServiceResult<()> {
+/// Chat hands work to a topic by a route card only, never through the to-dos of its sessions; nier-update takes none from outside it.
+async fn may_give_todo(state: &AppState, from: Option<i64>, topic_id: i64) -> ServiceResult<()> {
+    let from = match from {
+        Some(id) => tq::get_thread(&state.pool, id).await?.map(|t| t.topic_id),
+        None => None,
+    };
+    if from != Some(topic_id) {
+        crate::services::topic_roles::ensure_not_update(state, topic_id).await?;
+    }
     let (Some(from), Some(chat)) = (from, tq::chat_topic(&state.pool).await?) else { return Ok(()) };
-    if topic_id != chat.id && tq::get_thread(&state.pool, from).await?.is_some_and(|t| t.topic_id == chat.id) {
+    if topic_id != chat.id && from == chat.id {
         return Err(ServiceError::Forbidden(crate::services::topic_messages::CHAT_USES_ROUTE.into()));
     }
     Ok(())
@@ -472,8 +479,8 @@ pub async fn item_update(state: &AppState, id: i64, text: Option<&str>, topic: O
         return Err(ServiceError::BadRequest("the item has no topic: give topic".into()));
     };
     if row.owner == iq::Owner::Agent.as_str() {
-        no_todo_from_chat(state, from, row.topic_id.unwrap_or(new_topic)).await?;
-        no_todo_from_chat(state, from, new_topic).await?;
+        may_give_todo(state, from, row.topic_id.unwrap_or(new_topic)).await?;
+        may_give_todo(state, from, new_topic).await?;
     }
     let new_wait = if wait.is_empty() { Wait::of(&row) } else { item_wait::check(state, Some(&row), Some(new_topic), wait).await? };
     let rewritten = new_text != row.text || Some(new_topic) != row.topic_id;
@@ -517,7 +524,7 @@ pub async fn item_owner(state: &AppState, id: i64, owner: iq::Owner, from: Optio
         return Ok(ItemOut::already(dry_run, item_view(state, row).await?, nothing));
     }
     if owner == iq::Owner::Agent {
-        no_todo_from_chat(state, from, topic_id).await?;
+        may_give_todo(state, from, topic_id).await?;
     }
     if dry_run {
         let topic = tq::get_topic(&state.pool, topic_id).await?.ok_or(ServiceError::NotFound)?;

@@ -3,9 +3,10 @@ export interface Me {
   mirror: boolean;
   as_of: number | null;
   host_label: string | null;
+  phone: boolean;
 }
 
-export const NOT_READ_ONLY: Me = { read_only: false, mirror: false, as_of: null, host_label: null };
+export const NOT_READ_ONLY: Me = { read_only: false, mirror: false, as_of: null, host_label: null, phone: false };
 
 const READS_ONLY = /^\/api\/topics\/\d+\/folder\/preview$/;
 

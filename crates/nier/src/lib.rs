@@ -60,6 +60,7 @@ pub struct AppState {
     pub phones: Arc<services::phones::Phones>,
     pub tailnet: Arc<dyn services::peer::Tailnet>,
     pub network: Arc<services::network::Watch>,
+    pub choices: Arc<services::options::Choices>,
 }
 
 impl AppState {
@@ -70,6 +71,7 @@ impl AppState {
             pkexec: Arc::from("pkexec"),
             usage: services::usage::from_config(&config),
             accounts: Arc::new(services::stats::AccountCache::default()),
+            choices: Arc::default(),
             snapshot: Arc::new(services::mirror_watch::Snapshot::default()),
             models: Arc::new(services::models::Cache::default()),
             update: Arc::new(services::update::Cache::default()),

@@ -204,20 +204,26 @@ async fn connect_reporting_reports_open_backup_then_migrate() {
     assert_eq!(copies[0].1, vec![last]);
 }
 
+/// The POSIX locks this process holds on `path`, asked of each descriptor it has on it, without opening one.
+/// Not `/proc/locks`: it is read in pieces that resume by position, so a lock released elsewhere meanwhile makes it skip a held one.
+#[cfg(unix)]
+fn posix_locks_held(path: &std::path::Path) -> Vec<String> {
+    let path = path.canonicalize().unwrap();
+    let ours = std::fs::read_dir("/proc/self/fd").unwrap().flatten().filter(|fd| std::fs::read_link(fd.path()).is_ok_and(|to| to == path));
+    let infos = ours.map(|fd| std::fs::read_to_string(std::path::Path::new("/proc/self/fdinfo").join(fd.file_name())).unwrap());
+    infos.flat_map(|info| info.lines().filter(|l| l.starts_with("lock:") && l.contains(" POSIX ")).map(String::from).collect::<Vec<_>>()).collect()
+}
+
 #[cfg(unix)]
 #[tokio::test]
 async fn the_process_holds_its_lock_on_the_database_after_a_backup() {
-    use std::os::unix::fs::MetadataExt;
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("old.db");
     database_before_last(&path).await;
     let pool = nier::db::connect(&path).await.unwrap();
     assert_eq!(backups(dir.path()).len(), 1);
 
-    let file = format!(":{}", std::fs::metadata(&path).unwrap().ino());
-    let me = std::process::id().to_string();
-    let locks = std::fs::read_to_string("/proc/locks").unwrap();
-    assert!(locks.lines().map(|l| l.split_whitespace().collect::<Vec<_>>()).any(|f| f[1] == "POSIX" && f[4] == me && f[5].ends_with(&file)), "the backup left the database unlocked:\n{locks}");
+    assert!(!posix_locks_held(&path).is_empty(), "the backup left the database unlocked");
     pool.close().await;
 }
 

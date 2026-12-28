@@ -108,9 +108,7 @@ async fn build_state(config: Arc<Config>, boot: &nier::services::boot_status::Bo
         worker_exe.clone(),
         config.socket_path.clone(),
     );
-    if let Some(dir) = std::env::var_os("PI_CODING_AGENT_DIR") {
-        pi_cfg.agent_dir = dir.into();
-    }
+    pi_cfg.agent_dir = nier::engine::pi::agent_dir(std::env::var("PI_CODING_AGENT_DIR").ok().as_deref(), &home_dir());
     let pi = Arc::new(PiEngine::new(tmux::runner(), pi_cfg));
     let codex_cfg = CodexConfig::new(config.codex_bin.clone(), config.workers_dir.clone(), worker_exe.clone(), config.socket_path.clone());
     let codex = Arc::new(CodexEngine::new(tmux::runner(), codex_cfg));
@@ -164,6 +162,7 @@ async fn serve(feed: Option<nier::services::applog::Feed>) -> anyhow::Result<()>
         started.startup();
         nier::services::delivery::fail_left_queued(&state).await?;
         nier::services::task_ingest::backfill(&state).await?;
+        nier::services::options::load(&state).await;
         let cut_off = nier::services::auto_items_checks::cut_off(&state).await?;
         nier::services::workers::rebuild(&state).await?;
         nier::services::scripts::resume(&state).await?;

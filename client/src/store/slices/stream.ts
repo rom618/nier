@@ -37,7 +37,7 @@ import {
   toast,
 } from "./nav";
 import { applySlots, loadSlots } from "./slots";
-import { applyItem } from "./items";
+import { applyItem, releaseHeldForms } from "./items";
 import { refreshRoadmap, scheduleRoadmap } from "./roadmap";
 import { abandonSend } from "../unsent";
 import { givesTextBack } from "../../logic/events";
@@ -88,6 +88,7 @@ export interface StreamSlice {
   mirror: boolean;
   asOf: number | null;
   hostLabel: string | null;
+  phone: boolean;
   serverApi: number | null;
   disk: DiskView | null;
   updateBanner: boolean;
@@ -111,6 +112,7 @@ export function streamInitial(): StreamSlice {
     mirror: false,
     asOf: null,
     hostLabel: null,
+    phone: false,
     serverApi: null,
     disk: null,
     updateBanner: false,
@@ -120,7 +122,7 @@ export function streamInitial(): StreamSlice {
 function applyMe(me: Me) {
   api.setReadOnly(me.read_only);
   document.body.classList.toggle("ro", me.read_only);
-  set({ readOnly: me.read_only, mirror: me.mirror, asOf: me.as_of, hostLabel: me.host_label });
+  set({ readOnly: me.read_only, mirror: me.mirror, asOf: me.as_of, hostLabel: me.host_label, phone: me.phone });
 }
 
 function showLive(live: boolean, boot?: BootHealthOut) {
@@ -154,7 +156,7 @@ async function loadMe() {
 async function pollMe() {
   const s = getState();
   if (!s.mirror) return;
-  const before: Me = { read_only: s.readOnly, mirror: s.mirror, as_of: s.asOf, host_label: s.hostLabel };
+  const before: Me = { read_only: s.readOnly, mirror: s.mirror, as_of: s.asOf, host_label: s.hostLabel, phone: s.phone };
   const me = await api.getMe().catch(() => NOT_READ_ONLY);
   applyMe(me);
   if (meChanged(before, me)) await refresh();
@@ -170,7 +172,7 @@ async function refreshTurn(thread: number) {
   }
 }
 
-async function loadEngines() {
+export async function loadEngines() {
   try {
     set({ engines: enginesMap(await api.getEngines()) });
   } catch (e) {
@@ -200,18 +202,13 @@ async function loadWorkers() {
   }
 }
 
-export async function init() {
-  await loadMe();
-  const pollUsage = () => {
-    api.getUsage().then((usage) => set({ usage })).catch(() => undefined);
-    api.getThreadAccounts().then((rows) => set({ threadAccounts: accountsFromRows(rows), threadRoutes: routesFromRows(rows) })).catch(() => undefined);
-  };
-  void pollUsage();
-  clearInterval(rt.usageTimer);
-  clearInterval(rt.meTimer);
-  rt.usageTimer = setInterval(pollUsage, 60000);
-  rt.meTimer = setInterval(() => void pollMe(), 60000);
-  rt.enginesLoad = loadEngines();
+/** The usage bar's figures; `off` when its option is unticked, which also leaves the Stats page. */
+export async function loadUsage() {
+  const usage = await api.getUsage();
+  set((state) => ({ usage, view: usage.off && state.view === "stats" ? "chat" : state.view }));
+}
+
+async function load() {
   try {
     const topics = await api.listTopics();
     set({ topics });
@@ -226,12 +223,44 @@ export async function init() {
   } catch (e) {
     set({ loaded: true, loadError: fail(e) });
   }
+}
+
+/** The first load again, for a window opened before the server answered. */
+function reload() {
+  rt.reload ??= api
+    .getMe()
+    .then(applyMe)
+    .catch(() => undefined)
+    .then(load)
+    .finally(() => {
+      rt.reload = null;
+    });
+}
+
+export async function init() {
+  clearInterval(rt.holdTimer);
+  // Here, not in a view: a held form is shown and notified whatever screen is open.
+  rt.holdTimer = setInterval(releaseHeldForms, 500);
+  await loadMe();
+  const pollUsage = () => {
+    loadUsage().catch(() => undefined);
+    api.getThreadAccounts().then((rows) => set({ threadAccounts: accountsFromRows(rows), threadRoutes: routesFromRows(rows) })).catch(() => undefined);
+  };
+  void pollUsage();
+  clearInterval(rt.usageTimer);
+  clearInterval(rt.meTimer);
+  rt.usageTimer = setInterval(pollUsage, 60000);
+  rt.meTimer = setInterval(() => void pollMe(), 60000);
+  rt.enginesLoad = loadEngines();
+  await load();
   rt.stream?.close();
   rt.stream = openStream(handleStream, (live, boot) => {
     const was = getState().live;
     showLive(live, boot);
-    if (live && (!was || !rt.streamSeen)) void refresh();
-    if (live && !was && !Object.keys(getState().engines).length) rt.enginesLoad = loadEngines();
+    const failed = !!getState().loadError;
+    if (live && failed) reload();
+    else if (live && (!was || !rt.streamSeen)) void refresh();
+    if (live && (!was || failed) && !Object.keys(getState().engines).length) rt.enginesLoad = loadEngines();
     if (live) {
       rt.streamSeen = true;
       rt.onLive?.();
@@ -296,6 +325,7 @@ export async function refresh() {
 }
 
 export function stopStream() {
+  clearInterval(rt.holdTimer);
   clearInterval(rt.usageTimer);
   clearInterval(rt.meTimer);
   rt.stream?.close();

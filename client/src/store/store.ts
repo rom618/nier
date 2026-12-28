@@ -1,5 +1,7 @@
 import { useSyncExternalStore } from "react";
+import { holdArrivals } from "../logic/formHold";
 import { syncPicks } from "../logic/outbox";
+import { rested } from "../logic/promptForm";
 import { emptySlots, normalizePinned } from "../logic/slots";
 import { deriveStates } from "../logic/threads";
 import { NavSlice, navInitial } from "./slices/nav";
@@ -59,10 +61,12 @@ export function getState(): State {
 }
 
 export function set(patch: Partial<State> | ((s: State) => Partial<State>)) {
-  let next = getState();
+  const before = getState();
+  let next = before;
   const p = typeof patch === "function" ? patch(next) : patch;
   next = { ...next, ...p };
-  if ("items" in p) next = { ...next, picks: syncPicks(next.items, next.picks) };
+  // Every way into the items passes here, so a form that arrives while the person types is always held.
+  if ("items" in p) next = { ...next, picks: syncPicks(next.items, next.picks), formHold: holdArrivals(before.items, next.items, next.typedAt, next.formHold, Date.now()), forms: rested(next.forms, next.items) };
   if ("topics" in p || "items" in p || "workers" in p || "turn" in p || "bg" in p) {
     const topics = deriveStates(next.topics, next.items, next.workers, next.turn, next.bg);
     if (topics !== next.topics) next = { ...next, topics };

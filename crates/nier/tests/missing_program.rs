@@ -1,10 +1,16 @@
 mod common;
 use serde_json::{Value, json};
 
-const ENGINES: [(&str, &str, &str); 4] = [("claude-code", "Claude Code", "NIER_CLAUDE_BIN"), ("pi", "pi", "NIER_PI_BIN"), ("codex", "OpenAI", "NIER_CODEX_BIN"), ("agy", "Antigravity", "NIER_AGY_BIN")];
+const ENGINES: [(&str, &str, &str); 4] = [("claude-code", "Claude Code", "NIER_CLAUDE_BIN"), ("pi", "pi", "NIER_PI_BIN"), ("codex", "Codex", "NIER_CODEX_BIN"), ("agy", "Antigravity", "NIER_AGY_BIN")];
 
 fn missing(name: &str, setting: &str) -> String {
-    format!("{name} is not installed on this computer: install it, or set {setting} to its path")
+    let page = match setting {
+        "NIER_CLAUDE_BIN" => "https://code.claude.com/docs/en/setup",
+        "NIER_PI_BIN" => "https://pi.dev",
+        "NIER_CODEX_BIN" => "https://github.com/openai/codex",
+        _ => "https://antigravity.google/docs/cli-install",
+    };
+    format!("{name} is not installed on this computer: install it from {page}, or set {setting} to its path")
 }
 
 async fn env_with_programs(program: &str) -> common::Env {
