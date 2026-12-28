@@ -25,6 +25,7 @@ pub fn router(state: AppState) -> Router {
         .route("/internal/search-all", get(search_all))
         .route("/internal/items", get(topic_items))
         .route("/internal/status", post(status))
+        .route("/internal/api-address", post(api_address))
         .route("/internal/topics", get(topic_list))
         .route("/internal/message", post(message_topic))
         .merge(tasks::routes())
@@ -103,6 +104,20 @@ async fn history_event(State(state): State<AppState>, headers: HeaderMap, Query(
     let worker = worker_of(&state, &headers).await?;
     let thread = crate::db::topics::get_thread(&state.pool, worker.thread_id).await?.ok_or(ServiceError::NotFound)?;
     Ok(Json(json!({"event": conversation::history_event(&state, q.id, thread.topic_id).await?})))
+}
+
+#[derive(Deserialize)]
+struct ApiAddressIn {
+    address: String,
+}
+
+/// Every engine runs `nier mcp`; only Claude Code's own environment says where its requests go.
+async fn api_address(State(state): State<AppState>, headers: HeaderMap, Json(body): Json<ApiAddressIn>) -> ServiceResult<Json<Value>> {
+    let worker = worker_of(&state, &headers).await?;
+    if worker.engine == crate::engine::EngineKind::ClaudeCode.id() {
+        crate::services::cut_answer::remember_address(&state, worker.id, &body.address);
+    }
+    Ok(Json(json!({"ok": true})))
 }
 
 async fn status(State(state): State<AppState>, headers: HeaderMap, Json(meta): Json<crate::services::live::WorkerMeta>) -> ServiceResult<Json<Value>> {

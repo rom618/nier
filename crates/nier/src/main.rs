@@ -171,6 +171,7 @@ async fn serve(feed: Option<nier::services::applog::Feed>) -> anyhow::Result<()>
         nier::services::topics::ensure_chat(&state).await?;
         nier::services::workers::spawn_sweeper(state.clone());
         nier::services::auto_items_checks::resume(&state, cut_off);
+        nier::services::cut_answer::resume(&state).await?;
         nier::services::disk::spawn_disk_watch(state.clone());
         if nier::services::scratch_sweep::enabled() {
             nier::services::low_disk::spawn(state.clone());
@@ -204,7 +205,9 @@ async fn mcp() -> anyhow::Result<()> {
             ))),
         };
     let stdin = tokio::io::BufReader::new(tokio::io::stdin());
-    nier::cli::mcp::serve(stdin, tokio::io::stdout(), caller.as_ref()).await?;
+    let report = nier::cli::mcp::report_api_address(|name| std::env::var(name).ok(), caller.as_ref());
+    let (served, ()) = tokio::join!(nier::cli::mcp::serve(stdin, tokio::io::stdout(), caller.as_ref()), report);
+    served?;
     Ok(())
 }
 

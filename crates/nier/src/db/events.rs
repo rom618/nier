@@ -338,6 +338,75 @@ pub async fn count_user_texts_with_prefix_since(pool: &Pool, thread_id: i64, pre
         .await
 }
 
+/// Kind and body of the newest lines that tell how the tries after a cut went, newest first.
+pub async fn try_lines(pool: &Pool, thread_id: i64) -> Result<Vec<(String, String)>, DbError> {
+    sqlx::query_as("SELECT kind, body_json FROM events WHERE thread_id = ? AND transcript_id IS NULL AND rewound_at IS NULL AND (kind = 'harness' OR (internal = 0 AND (kind IN ('user_text', 'assistant_text') OR json_extract(body_json, '$.cut') = 1))) ORDER BY seq DESC LIMIT 200")
+        .bind(thread_id)
+        .fetch_all(pool)
+        .await
+}
+
+#[derive(Clone, Debug, sqlx::FromRow)]
+pub struct CutLast {
+    pub thread_id: i64,
+    pub id: i64,
+    pub ts: i64,
+    pub text: String,
+}
+
+/// Open conversations whose last message is a cut answer not older than `since_ts`.
+pub async fn cut_last(pool: &Pool, thread_id: Option<i64>, since_ts: i64) -> Result<Vec<CutLast>, DbError> {
+    sqlx::query_as(
+        "SELECT e.thread_id, e.id, e.ts, json_extract(e.body_json, '$.text') AS text FROM threads t JOIN events e ON e.id = (SELECT id FROM events WHERE thread_id = t.id AND internal = 0 AND transcript_id IS NULL AND rewound_at IS NULL AND (kind IN ('user_text', 'assistant_text', 'tool_call', 'tool_result') OR json_extract(body_json, '$.cut') = 1) ORDER BY seq DESC LIMIT 1) WHERE t.archived = 0 AND t.state = 'active' AND (?1 IS NULL OR t.id = ?1) AND e.ts >= ?2 AND json_extract(e.body_json, '$.cut') = 1",
+    )
+    .bind(thread_id)
+    .bind(since_ts)
+    .fetch_all(pool)
+    .await
+}
+
+pub async fn is_cut(pool: &Pool, event_id: i64) -> Result<bool, DbError> {
+    sqlx::query_scalar("SELECT EXISTS (SELECT 1 FROM events WHERE id = ? AND json_extract(body_json, '$.cut') = 1)").bind(event_id).fetch_one(pool).await
+}
+
+pub async fn last_message_id(pool: &Pool, thread_id: i64) -> Result<Option<i64>, DbError> {
+    sqlx::query_scalar("SELECT id FROM events WHERE thread_id = ? AND internal = 0 AND transcript_id IS NULL AND rewound_at IS NULL AND (kind IN ('user_text', 'assistant_text', 'tool_call', 'tool_result') OR json_extract(body_json, '$.cut') = 1) ORDER BY seq DESC LIMIT 1")
+        .bind(thread_id)
+        .fetch_optional(pool)
+        .await
+}
+
+/// Whether an answer went through after the engine told the agent, since `since_ts`, something holding `part`.
+pub async fn answered_after_harness(pool: &Pool, thread_id: i64, part: &str, since_ts: i64) -> Result<bool, DbError> {
+    sqlx::query_scalar("SELECT EXISTS (SELECT 1 FROM events h JOIN events a ON a.thread_id = h.thread_id AND a.id > h.id WHERE h.thread_id = ? AND h.kind = 'harness' AND h.ts >= ? AND instr(json_extract(h.body_json, '$.text'), ?) > 0 AND a.internal = 0 AND a.transcript_id IS NULL AND a.rewound_at IS NULL AND a.kind IN ('assistant_text', 'tool_call') AND json_extract(a.body_json, '$.cut') IS NULL)")
+        .bind(thread_id)
+        .bind(since_ts)
+        .bind(part)
+        .fetch_one(pool)
+        .await
+}
+
+/// Whether a user text of this kind written since `since_ts` holds `part`.
+pub async fn user_text_named(pool: &Pool, thread_id: i64, prefix: &str, part: &str, since_ts: i64) -> Result<bool, DbError> {
+    sqlx::query_scalar("SELECT EXISTS (SELECT 1 FROM events WHERE thread_id = ? AND kind = 'user_text' AND ts >= ? AND substr(json_extract(body_json, '$.text'), 1, ?) = ? AND instr(json_extract(body_json, '$.text'), ?) > 0)")
+        .bind(thread_id)
+        .bind(since_ts)
+        .bind(prefix.chars().count() as i64)
+        .bind(prefix)
+        .bind(part)
+        .fetch_one(pool)
+        .await
+}
+
+pub async fn notice_after(pool: &Pool, thread_id: i64, event_id: i64, text: &str) -> Result<bool, DbError> {
+    sqlx::query_scalar("SELECT EXISTS (SELECT 1 FROM events WHERE thread_id = ? AND id > ? AND kind = 'notice' AND json_extract(body_json, '$.text') = ?)")
+        .bind(thread_id)
+        .bind(event_id)
+        .bind(text)
+        .fetch_one(pool)
+        .await
+}
+
 #[derive(Clone, Debug, PartialEq, sqlx::FromRow)]
 pub struct MissingEcho {
     pub id: i64,

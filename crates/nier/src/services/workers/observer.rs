@@ -71,6 +71,9 @@ async fn end_catch_up(state: &AppState, running: &Running) {
     }
     crate::services::subagents::publish(state, running.thread_id).await;
     crate::services::activity::publish(state, running).await;
+    if let Err(e) = crate::services::cut_answer::take_again(state, running.thread_id).await {
+        tracing::warn!(error = %e, thread_id = running.thread_id, "a cut answer read while catching up was not looked at");
+    }
     if running.read(|s| s.meta.is_none()) {
         let meta = crate::services::live::meta_of(state, running).await;
         state.bus.send(StreamMsg::WorkerMeta { thread_id: running.thread_id, meta });
@@ -102,8 +105,17 @@ fn is_turn_end(kind: &EngineEventKind) -> bool {
     match kind {
         EngineEventKind::TurnEnd => true,
         EngineEventKind::UserText { text } => text.starts_with(INTERRUPT_NOTICE),
+        EngineEventKind::Cut { .. } => false,
         _ => crate::engine::is_cut(kind),
     }
+}
+
+fn assistant_body(kind: &EngineEventKind, text: &str, message_id: &Option<String>) -> serde_json::Value {
+    let mut body = json!({"text": text, "message_id": message_id});
+    if crate::engine::is_cut(kind) {
+        body["cut"] = true.into();
+    }
+    body
 }
 
 async fn to_append(state: &AppState, running: &Running, event: &EngineEvent, internal: bool, now: i64) -> Option<Append> {
@@ -120,6 +132,7 @@ async fn to_append(state: &AppState, running: &Running, event: &EngineEvent, int
         }
         EngineEventKind::Skills { .. } | EngineEventKind::TurnEnd | EngineEventKind::ContextWindow { .. } | EngineEventKind::ContextPercent { .. } | EngineEventKind::ContextUsed { .. } | EngineEventKind::CatchUp { .. } | EngineEventKind::Followed { .. } | EngineEventKind::CaughtUp => None,
         EngineEventKind::Notice { text } => Some(Append { thread_id, kind: "notice", role: "system", body: json!({"text": text}), internal: false, source_uuid: uuid, ts: event.ts }),
+        EngineEventKind::Cut { text } => Some(Append { thread_id, kind: "notice", role: "system", body: json!({"text": text, "cut": true}), internal: false, source_uuid: uuid, ts: event.ts }),
         EngineEventKind::Compacted => Some(Append { thread_id, kind: "marker", role: "system", body: json!({"kind": "compact", "text": "Conversation compacted"}), internal: false, source_uuid: uuid, ts: event.ts }),
         EngineEventKind::HarnessText { text } => Some(harness_append(state, thread_id, text, uuid.clone(), event.ts, internal).await),
         EngineEventKind::UserText { text } if text.starts_with(INTERRUPT_NOTICE) => {
@@ -141,7 +154,7 @@ async fn to_append(state: &AppState, running: &Running, event: &EngineEvent, int
             }
         }
         EngineEventKind::AssistantText { text, message_id, .. } => {
-            Some(Append { thread_id, kind: "assistant_text", role: "assistant", body: json!({"text": text, "message_id": message_id}), internal: internal, source_uuid: uuid, ts: event.ts })
+            Some(Append { thread_id, kind: "assistant_text", role: "assistant", body: assistant_body(&event.kind, text, message_id), internal: internal, source_uuid: uuid, ts: event.ts })
         }
         EngineEventKind::ToolCall { id, name, input } => Some(Append { thread_id, kind: "tool_call", role: "assistant", body: json!({"id": id, "name": name, "input": input}), internal: internal, source_uuid: uuid, ts: event.ts }),
         EngineEventKind::ToolResult { tool_use_id, content, is_error } => Some(Append {
@@ -193,7 +206,11 @@ pub(super) async fn handle_event(state: &AppState, running: &Running, event: Eng
             Ok(Some(view)) if !observed.internal => {
                 stored_by_agent(state, running, &view, now).await;
                 if crate::engine::is_cut(&event.kind) {
-                    crate::services::cut_answer::after_cut(state, &view);
+                    if catching_up {
+                        state.network.caught(thread_id);
+                    } else {
+                        crate::services::cut_answer::after_cut(state, &view);
+                    }
                 }
             }
             Ok(_) => {}

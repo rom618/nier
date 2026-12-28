@@ -1,4 +1,5 @@
 use super::uclient::{InternalCaller, encode_query};
+use crate::services::network::Address;
 use serde_json::{Value, json};
 use tokio::io::{AsyncBufRead, AsyncBufReadExt, AsyncWrite, AsyncWriteExt};
 
@@ -245,6 +246,25 @@ pub async fn handle(msg: &Value, caller: &dyn InternalCaller) -> Option<Value> {
     }
 }
 
+const PUBLIC_API: &str = "https://api.anthropic.com";
+const ROUTED_ELSEWHERE: [&str; 8] = ["CLAUDE_CODE_USE_BEDROCK", "CLAUDE_CODE_USE_VERTEX", "CLAUDE_CODE_USE_FOUNDRY", "ANTHROPIC_UNIX_SOCKET", "HTTPS_PROXY", "https_proxy", "HTTP_PROXY", "http_proxy"];
+
+/// The host and port the Claude Code that started this server sends its requests to; `None` when a cloud provider, a proxy or a socket decides it.
+fn api_address(env: impl Fn(&str) -> Option<String>) -> Option<String> {
+    let set = |name: &str| env(name).filter(|v| !v.is_empty());
+    if ROUTED_ELSEWHERE.iter().any(|name| set(name).is_some()) {
+        return None;
+    }
+    Address::of(&set("ANTHROPIC_BASE_URL").unwrap_or_else(|| PUBLIC_API.into())).map(|a| a.to_line())
+}
+
+/// Claude Code hands its MCP servers the environment its own settings give it: what it really uses, never read from a settings file.
+pub async fn report_api_address(env: impl Fn(&str) -> Option<String>, caller: &dyn InternalCaller) {
+    if let Some(address) = api_address(env) {
+        let _ = caller.call("POST", "/internal/api-address", Some(json!({"address": address}))).await;
+    }
+}
+
 pub async fn serve<R: AsyncBufRead + Unpin, W: AsyncWrite + Unpin>(reader: R, mut writer: W, caller: &dyn InternalCaller) -> std::io::Result<()> {
     let mut lines = reader.lines();
     while let Some(line) = lines.next_line().await? {
@@ -260,6 +280,17 @@ pub async fn serve<R: AsyncBufRead + Unpin, W: AsyncWrite + Unpin>(reader: R, mu
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_address_is_the_one_the_engine_uses_without_its_key_or_unknown() {
+        let of = |vars: &[(&str, &str)]| api_address(|name| vars.iter().find(|(n, _)| *n == name).map(|(_, v)| v.to_string()));
+        assert_eq!(of(&[]).as_deref(), Some("api.anthropic.com:443"));
+        assert_eq!(of(&[("ANTHROPIC_BASE_URL", "")]).as_deref(), Some("api.anthropic.com:443"));
+        assert_eq!(of(&[("ANTHROPIC_BASE_URL", concat!("http://name:secret", "@gate.invalid:8080/k/secret"))]).as_deref(), Some("gate.invalid:8080"));
+        for routed in ROUTED_ELSEWHERE {
+            assert_eq!(of(&[(routed, "1")]), None, "{routed}");
+        }
+    }
 
     #[test]
     fn the_signal_answer_names_a_task_number_or_says_shown() {

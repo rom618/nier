@@ -25,9 +25,15 @@ pub fn transcript_parser(engine: &str) -> Option<Box<dyn parse::LineParser + Sen
 pub const INTERNAL_MARKER: &str = "[nier-internal]";
 pub const STOP_CUT: &str = "connection_cut";
 
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Cut {
+    pub at: i64,
+    pub error: String,
+}
+
 /// Claude Code writes no turn end line after an answer that was cut.
 pub fn is_cut(kind: &EngineEventKind) -> bool {
-    matches!(kind, EngineEventKind::AssistantText { stop_reason: Some(r), .. } if r == STOP_CUT)
+    matches!(kind, EngineEventKind::Cut { .. }) || matches!(kind, EngineEventKind::AssistantText { stop_reason: Some(r), .. } if r == STOP_CUT)
 }
 // Starts with "<" on purpose: a permission judge can tell a message starting with "<" from words the person typed.
 pub const APP_LABEL: &str = "<nier-app>Sent by the Nier app, not typed by the person.</nier-app>";
@@ -138,6 +144,8 @@ pub enum EngineEventKind {
     Compacted,
     TurnEnd,
     Notice { text: String },
+    /// The engine says in `text` that its last answer was cut, where no answer of its own carries `STOP_CUT`.
+    Cut { text: String },
     ContextWindow { tokens: i64 },
     /// The percentage the engine shows on its own screen; None when it shows none or Nier cannot know it.
     ContextPercent { percent: Option<f64> },

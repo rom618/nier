@@ -85,7 +85,11 @@ Actor: the user through the client or the agent route, unless noted. The import 
   with its recommendations ("answer ok if they suit you", as when a form could not show) makes one
   question per numbered question, up to 6, each with the recommended answer first and marked, then
   the other answer(s). Each item has `origin: "auto"`, the whole question or instruction as text, in the
-  reply's language and never cut (the short line is only for display), the quoted sentence as `body` and the reply's `event_id`. Answering it is a
+  reply's language and never cut (the short line is only for display), the quoted sentence as `body` and the reply's `event_id`. The
+  question is understood without the reply, and offers every option the reply offers (up to 6), with the combinations it names or
+  recommends as choices of their own, the recommended one first. Nier names the reply's language (read outside code blocks) to Haiku;
+  when a text or its choices come back in another language, Haiku is asked once more, and if they still do the question shows the
+  reply's own sentence with no choices but Yes and No. Answering it is a
   normal item answer: the question's answer goes to the session at once, the others with the next
   message. Alternatives: Haiku finds nothing (small talk, a report) and nothing is made; an item
   whose quote is not in the reply is dropped; an open item of the thread with the same text or made

@@ -2,7 +2,7 @@ mod follow;
 
 use super::transcript::{Parser, parse_timestamp_ms, project_dir};
 use crate::util::text::clip_chars;
-use crate::engine::EngineEventKind;
+use crate::engine::{Cut, EngineEventKind, STOP_CUT};
 use serde::Serialize;
 use serde_json::Value;
 use std::path::{Path, PathBuf};
@@ -34,6 +34,15 @@ pub struct SubAgentInfo {
     pub cache_write_tokens: i64,
     pub background: bool,
     pub now: String,
+    /// Set while the last record of the sub-agent is a cut answer.
+    #[serde(skip)]
+    pub cut: Option<Cut>,
+    /// When it was last given something to do.
+    #[serde(skip)]
+    asked: i64,
+    /// Set while the last record of the sub-agent is an API error.
+    #[serde(skip)]
+    errored: Option<i64>,
 }
 
 #[derive(Clone, Debug, Default, Serialize, ToSchema, PartialEq)]
@@ -87,6 +96,7 @@ fn summary_of(content: &str) -> String {
 struct TurnClock {
     pending: std::collections::HashSet<String>,
     closed: bool,
+    asked: i64,
     last: Option<i64>,
     active_ms: i64,
     turns: i64,
@@ -109,6 +119,9 @@ impl TurnClock {
             Some(last) => self.active_ms += ts - last,
         }
         self.last = Some(ts);
+        if prompt {
+            self.asked = ts;
+        }
         for p in parts {
             match p["type"].as_str() {
                 Some("tool_use") => {
@@ -137,7 +150,8 @@ pub fn describe(agent_id: &str, jsonl: &Path) -> Option<SubAgentInfo> {
     read_agent(agent_id, jsonl).map(|(info, _)| info)
 }
 
-type Ended = std::collections::HashMap<String, i64>;
+/// When Claude Code last reported each agent over, and whether it reported a failure.
+type Ended = std::collections::HashMap<String, (i64, bool)>;
 
 /// Claude Code sends status completed for an agent that stopped to wait for a command it left in the background; it goes on by itself later.
 const WAITING_MARK: &str = "is waiting on its own background work</summary>";
@@ -163,6 +177,12 @@ impl follow::Feed for Transcript {
                 return;
             }
             self.clock.read(&v);
+            if v["type"] == "user" {
+                self.info.cut = None;
+                self.info.errored = None;
+            } else if v["type"] == "assistant" {
+                self.info.errored = (v["isApiErrorMessage"] == true).then(|| v["timestamp"].as_str().and_then(parse_timestamp_ms)).flatten();
+            }
             self.by_plugin |= v["message"]["id"].as_str().is_some_and(|id| id.starts_with(PLUGIN_MESSAGE_ID));
         }
         for e in self.parser.parse_line(line) {
@@ -182,11 +202,13 @@ impl Transcript {
         let info = &mut self.info;
         match event {
             EngineEventKind::UserText { text } if info.prompt.is_empty() => info.prompt = clip_chars(&text, 2000),
-            EngineEventKind::AssistantText { text, .. } => {
+            EngineEventKind::AssistantText { text, stop_reason, .. } => {
+                info.cut = (stop_reason.as_deref() == Some(STOP_CUT)).then(|| Cut { at: self.last_ts, error: text.clone() });
                 info.now = clip_chars(text.lines().next().unwrap_or(""), 120);
                 info.last_active = self.last_ts;
             }
             EngineEventKind::ToolCall { name, input, .. } => {
+                info.cut = None;
                 info.now = format!("{name} {}", clip_chars(&tool_arg(&input), 80));
                 info.last_active = self.last_ts;
             }
@@ -206,7 +228,7 @@ impl Transcript {
 
     fn so_far(&self) -> SubAgentInfo {
         let active_until = self.clock.last.filter(|_| !self.clock.closed);
-        SubAgentInfo { active_ms: self.clock.active_ms, active_until, turns: self.clock.turns, ..self.info.clone() }
+        SubAgentInfo { active_ms: self.clock.active_ms, active_until, turns: self.clock.turns, asked: self.clock.asked, ..self.info.clone() }
     }
 }
 
@@ -256,8 +278,11 @@ impl Notices {
             && status != "running"
             && !line.contains(WAITING_MARK)
         {
-            let at = self.ended.entry(id.to_string()).or_insert(ts);
-            *at = (*at).max(ts);
+            let told = (ts, status == "failed");
+            let kept = self.ended.entry(id.to_string()).or_insert(told);
+            if ts >= kept.0 {
+                *kept = told;
+            }
         }
     }
 }
@@ -297,16 +322,24 @@ pub fn list(projects_dir: &Path, cwd: &Path, session: &str) -> Vec<SubAgentInfo>
 pub fn list_in(dir: &Path) -> Vec<SubAgentInfo> {
     let (mut found, told): (Vec<SubAgentInfo>, Vec<Ended>) = agent_files(dir).into_iter().filter_map(|(id, p)| read_agent(&id, &p)).unzip();
     let told: std::collections::HashMap<String, Ended> = found.iter().map(|i| i.agent_id.clone()).zip(told).collect();
-    let main = if found.iter().any(|i| i.state == "running") {
-        dir.parent().and_then(|s| follow::read(&SESSIONS, &s.with_extension("jsonl"), |n| n.ended.clone())).unwrap_or_default()
-    } else {
+    let main = if found.is_empty() {
         Ended::new()
+    } else {
+        dir.parent().and_then(|s| follow::read(&SESSIONS, &s.with_extension("jsonl"), |n| n.ended.clone())).unwrap_or_default()
     };
-    for info in found.iter_mut().filter(|i| i.state == "running") {
+    for info in &mut found {
         let by_parent = info.parent.as_ref().and_then(|p| told.get(p)).and_then(|t| t.get(&info.agent_id));
-        if let Some(&at) = main.get(&info.agent_id).into_iter().chain(by_parent).max().filter(|&&at| at >= info.last_active) {
-            info.state = "done".into();
-            info.ended = Some(at);
+        let since = info.last_active.max(info.asked);
+        match main.get(&info.agent_id).into_iter().chain(by_parent).max().filter(|t| t.0 >= since) {
+            Some(&(at, failed)) if failed || info.state == "running" => {
+                info.state = if failed { "failed" } else { "done" }.into();
+                info.ended = Some(at);
+            }
+            None if info.errored.is_some() => {
+                info.state = "failed".into();
+                info.ended = info.errored;
+            }
+            _ => {}
         }
     }
     found
@@ -384,6 +417,22 @@ mod tests {
     }
 
     #[test]
+    fn a_sub_agent_is_cut_until_somebody_writes_to_it_again() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = fixture(dir.path()).join("agent-abc123.jsonl");
+        let more = |line: Value| {
+            let text = std::fs::read_to_string(&path).unwrap();
+            std::fs::write(&path, format!("{text}{line}\n")).unwrap();
+            describe("abc123", &path).unwrap().cut
+        };
+        let error = "API Error: Can't reach the API server (EAI_AGAIN)";
+        let cut = more(json!({"type": "assistant", "uuid": "a3", "timestamp": "2026-11-30T10:00:09.000Z", "isApiErrorMessage": true, "error": "server_error", "apiError": "connection_failed", "message": {"id": "m3", "model": "<synthetic>", "content": [{"type": "text", "text": error}], "usage": {"input_tokens": 0, "output_tokens": 0}}}));
+        assert_eq!(cut.map(|c| (c.error, c.at % 60_000)), Some((error.to_string(), 9000)));
+        let woken = more(json!({"type": "user", "uuid": "u3", "isMeta": true, "origin": {"kind": "coordinator"}, "timestamp": "2026-11-30T10:05:00.000Z", "message": {"content": "carry on"}}));
+        assert_eq!(woken, None);
+    }
+
+    #[test]
     fn describe_reads_meta_and_transcript() {
         let dir = tempfile::tempdir().unwrap();
         let sub = fixture(dir.path());
@@ -436,6 +485,33 @@ mod tests {
         let info = list_in(&sub).remove(0);
         assert_eq!(info.state, "done");
         assert_eq!(info.ended, Some(info.started + 300_000));
+    }
+
+    #[test]
+    fn a_sub_agent_claude_code_reports_failed_is_failed_until_it_is_resumed() {
+        // Recorded from Claude Code 2.1.358: the network cut during the reply, then SendMessage once it was back.
+        let agent = include_str!("../../../tests/fixtures/subagent-resumed/agent.jsonl");
+        let session = include_str!("../../../tests/fixtures/subagent-resumed/session.jsonl");
+        let meta: serde_json::Value = serde_json::from_str(include_str!("../../../tests/fixtures/subagent-resumed/agent.meta.json")).unwrap();
+        let stage = |until: &str, finished: bool, told: bool| {
+            let dir = tempfile::tempdir().unwrap();
+            let sub = dir.path().join("sess").join("subagents");
+            std::fs::create_dir_all(&sub).unwrap();
+            let before = |text: &str| text.lines().filter(|l| serde_json::from_str::<serde_json::Value>(l).unwrap()["timestamp"].as_str().unwrap() < until).map(|l| format!("{l}\n")).collect::<String>();
+            std::fs::write(sub.join("agent-ab2617f8d170796d9.jsonl"), before(agent)).unwrap();
+            let mut meta = meta.clone();
+            meta["finished"] = finished.into();
+            std::fs::write(sub.join("agent-ab2617f8d170796d9.meta.json"), meta.to_string()).unwrap();
+            std::fs::write(dir.path().join("sess.jsonl"), if told { before(session) } else { String::new() }).unwrap();
+            list_in(&sub).remove(0)
+        };
+        for finished in [false, true] {
+            assert_eq!(stage("2026-12-28T20:30", finished, true).state, "failed", "told it failed, finished {finished}");
+        }
+        assert_eq!(stage("2026-12-28T20:30", true, false).state, "failed", "no notification: its last record is the API error");
+        assert_eq!(stage("2026-12-28T20:30:29", false, true).state, "running", "resumed");
+        let done = stage("2026-12-28T21", true, true);
+        assert_eq!(done.state, "done");
     }
 
     #[test]

@@ -8,6 +8,9 @@ use std::sync::{Arc, Mutex};
 
 const NOISE: &[&str] = &["session", "model_change", "thinking_level_change", "usage", "compaction", "context_edit", "label", "session_info", "custom", "branch_summary"];
 
+// Recorded from pi 1.12.0: the server never answered, or the connection broke during the reply.
+const CONNECTION_LOST: [&str; 2] = ["Connection error.", "terminated: "];
+
 pub fn sessions_subdir(cwd: &Path) -> String {
     let s = cwd.to_string_lossy();
     let s: String = s.trim_start_matches(['/', '\\']).chars().map(|c| if matches!(c, '/' | '\\' | ':') { '-' } else { c }).collect();
@@ -41,8 +44,13 @@ fn stop_reason(raw: &str) -> String {
 
 #[derive(Default)]
 pub struct PiParser {
-    retry_watch: Option<String>,
+    retry_watch: Option<Watched>,
     model: Arc<Mutex<Option<String>>>,
+}
+
+struct Watched {
+    id: String,
+    cut: Option<EngineEvent>,
 }
 
 impl PiParser {
@@ -72,25 +80,22 @@ impl LineParser for PiParser {
             return vec![EngineEvent::new(None, EngineEventKind::Unreadable { message: "line is not JSON".into() })];
         };
         let kind = v.get("type").and_then(Value::as_str).unwrap_or("");
-        let mut ended = false;
-        if let Some(target) = &self.retry_watch {
-            if kind == "context_edit" && v.get("targetId").and_then(Value::as_str) == Some(target.as_str()) && v.get("replacement").is_some_and(Value::is_null) {
+        let mut ended = Vec::new();
+        if let Some(watched) = &self.retry_watch {
+            if kind == "context_edit" && v.get("targetId").and_then(Value::as_str) == Some(watched.id.as_str()) && v.get("replacement").is_some_and(Value::is_null) {
                 self.retry_watch = None;
             } else if !NOISE.contains(&kind) {
-                self.retry_watch = None;
-                ended = true;
+                ended = self.settle();
             }
         }
         let mut out = self.entry(&v, kind);
-        if ended {
-            out.insert(0, EngineEvent::new(None, EngineEventKind::TurnEnd));
-        }
+        out.splice(0..0, ended);
         out
     }
 
     fn settle(&mut self) -> Vec<EngineEvent> {
         match self.retry_watch.take() {
-            Some(_) => vec![EngineEvent::new(None, EngineEventKind::TurnEnd)],
+            Some(watched) => watched.cut.into_iter().chain([EngineEvent::new(None, EngineEventKind::TurnEnd)]).collect(),
             None => Vec::new(),
         }
     }
@@ -121,7 +126,10 @@ impl PiParser {
                     *lock(&self.model) = Some(format!("{provider}/{model}"));
                 }
                 match (ending, id) {
-                    (Ending::UnlessRetried, Some(id)) => self.retry_watch = Some(id),
+                    (Ending::UnlessRetried, Some(id)) => {
+                        let cut = connection_cut(m, &id, ts);
+                        self.retry_watch = Some(Watched { id, cut });
+                    }
                     (Ending::Continues, _) => {}
                     _ => return stamped(events, ts, true),
                 }
@@ -139,6 +147,13 @@ impl PiParser {
         }
         out
     }
+}
+
+fn connection_cut(m: &Value, id: &str, ts: Option<i64>) -> Option<EngineEvent> {
+    let error = m.get("errorMessage").and_then(Value::as_str).filter(|e| CONNECTION_LOST.iter().any(|start| e.starts_with(start)))?;
+    let mut cut = EngineEvent::new(Some(format!("{id}:cut")), EngineEventKind::Cut { text: format!("pi: {error}") });
+    cut.ts = ts;
+    Some(cut)
 }
 
 fn stamped(mut events: Vec<EngineEvent>, ts: Option<i64>, turn_end: bool) -> Vec<EngineEvent> {
@@ -300,6 +315,27 @@ mod tests {
         assert!(p.settle().is_empty());
         assert!(!kinds_of(&mut p, reply("a3", "length", true)).contains(&EngineEventKind::TurnEnd));
         assert!(p.settle().is_empty());
+    }
+
+    #[test]
+    fn a_connection_error_pi_gives_up_on_is_reported_as_a_cut() {
+        let failed = |id: &str, error: &str| json!({"type": "message", "id": id, "timestamp": "2026-11-30T10:00:00.500Z", "message": {"role": "assistant", "stopReason": "error", "errorMessage": error, "content": []}});
+        let error = "Connection error.: getaddrinfo EAI_AGAIN nier-nowhere.invalid";
+        let cut = EngineEventKind::Cut { text: format!("pi: {error}") };
+        let mut p = PiParser::new();
+        assert!(!kinds_of(&mut p, failed("a1", error)).contains(&cut));
+        assert!(kinds_of(&mut p, json!({"type": "context_edit", "id": "e1", "targetId": "a1", "replacement": null})).is_empty(), "pi retries it");
+        kinds_of(&mut p, failed("a2", error));
+        let end = p.settle();
+        assert_eq!(end.iter().map(|e| e.kind.clone()).collect::<Vec<_>>(), [cut.clone(), EngineEventKind::TurnEnd]);
+        assert_eq!((end[0].uuid.as_deref(), end[0].ts), (Some("a2:cut"), Some(1_796_032_800_500)));
+        kinds_of(&mut p, failed("a3", "Connection error.: connect ECONNREFUSED 127.0.0.1:59999"));
+        let next = kinds_of(&mut p, json!({"type": "message", "id": "u1", "message": {"role": "user", "content": "go on"}}));
+        assert!(matches!(&next[..2], [EngineEventKind::Cut { .. }, EngineEventKind::TurnEnd]));
+        kinds_of(&mut p, failed("a5", "terminated: other side closed (UND_ERR_SOCKET)"));
+        assert!(matches!(p.settle()[0].kind, EngineEventKind::Cut { .. }));
+        kinds_of(&mut p, failed("a4", "400 the model does not exist"));
+        assert_eq!(p.settle(), vec![EngineEvent::new(None, EngineEventKind::TurnEnd)]);
     }
 
     #[test]

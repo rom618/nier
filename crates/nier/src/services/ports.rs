@@ -1,5 +1,6 @@
 use crate::error::{ServiceError, ServiceResult};
 use crate::services::model::event::{Append, EventView, Origin};
+use crate::services::model::subagent::SubAgentView;
 use crate::services::model::turn::TurnReply;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -75,6 +76,7 @@ pub trait WorkerControl {
     async fn busy(&self, thread_id: i64) -> bool;
     async fn has_open_tool_call(&self, thread_id: i64) -> bool;
     async fn dialog_shown(&self, thread_id: i64) -> bool;
+    async fn cut_subagents(&self, thread_id: i64) -> ServiceResult<Vec<SubAgentView>>;
     async fn dialog_text(&self, thread_id: i64) -> ServiceResult<Option<String>>;
     async fn dismiss_dialog(&self, thread_id: i64) -> ServiceResult<()>;
     async fn compact(&self, thread_id: i64, focus: Option<&str>) -> ServiceResult<()>;

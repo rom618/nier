@@ -665,6 +665,18 @@ async fn status_line_hook_sets_the_meta_that_the_snapshot_and_the_stream_show() 
 }
 
 #[tokio::test]
+async fn the_mcp_server_of_a_claude_code_worker_names_the_address_its_engine_uses() {
+    let rig = rig().await;
+    let gateway = |name: &str| (name == "ANTHROPIC_BASE_URL").then(|| concat!("http://name:secret", "@gate.invalid:8080/k/secret").to_string());
+    mcp::report_api_address(gateway, &caller(&rig, "tok-alpha")).await;
+    let file = rig.env.state.config.workers_dir.join("77").join("api_address");
+    assert!(!file.exists(), "another engine's environment says nothing about where it sends");
+    sqlx::query("UPDATE workers SET engine = 'claude-code' WHERE id = 77").execute(&rig.env.state.pool).await.unwrap();
+    mcp::report_api_address(gateway, &caller(&rig, "tok-alpha")).await;
+    assert_eq!(std::fs::read_to_string(file).unwrap(), "gate.invalid:8080");
+}
+
+#[tokio::test]
 async fn topic_list_tool_lists_active_topics_without_chat_and_run_topics() {
     let rig = rig().await;
     let photos = rig.env.new_thread("photos").await;

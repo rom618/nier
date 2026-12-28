@@ -380,3 +380,21 @@ async fn the_retry_does_nothing_when_a_newer_reply_exists() {
     assert!(items(&env, t).await.is_empty());
     assert!(classifiers(&env).len() <= 1, "only the newer reply may be classified, not the old one again");
 }
+
+/// Language cases: a classifier that first answers in French to an English reply.
+#[tokio::test]
+async fn a_question_in_another_language_is_asked_again_and_the_second_answer_makes_the_item() {
+    let env = auto_env().await;
+    let (t, worker) = busy(&env, "job").await;
+    end_turn(&env, &worker, REPLY);
+    let answer = |text: &str, choices: [&str; 2]| json!({"items": [{"kind": "question", "text": text, "quote": "Do you want me to deploy to prod now?", "answer": "yes_no", "choices": choices}]});
+    let first = classifier(&env, 1).await;
+    haiku_says(&env, &first, answer("Veux-tu que je le déploie sur le serveur ?", ["Oui", "Non"]));
+    let second = classifier(&env, 2).await;
+    let prompt = env.engine.spec(&second).unwrap().bootstrap.unwrap();
+    assert!(prompt.contains("was not written in English"), "{prompt}");
+    haiku_says(&env, &second, answer("Deploy to prod now?", ["Yes", "No"]));
+    let list = wait_items(&env, t, 1).await;
+    classifier_done(&env, &second).await;
+    assert_eq!((list.len(), list[0]["text"].as_str()), (1, Some("Deploy to prod now?")));
+}

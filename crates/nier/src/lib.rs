@@ -54,6 +54,7 @@ pub struct AppState {
     pub wake_failures: Arc<std::sync::Mutex<std::collections::HashMap<i64, i64>>>,
     pub due_shown: Arc<std::sync::Mutex<std::collections::HashSet<i64>>>,
     pub previews: Arc<services::previews::Previews>,
+    pub network: Arc<services::network::Watch>,
 }
 
 impl AppState {
@@ -71,6 +72,7 @@ impl AppState {
             wake_failures: Arc::default(),
             due_shown: Arc::default(),
             previews: Arc::new(services::previews::Previews::default()),
+            network: Arc::new(services::network::Watch::new(Arc::new(services::network::TcpNetwork))),
             signin, pool, config, bus: services::stream::Bus::default(), engine, sink, workers: Arc::new(services::workers::Registry::default()), lanes: Arc::new(services::delivery::Lanes::default()), pending_waiters: Arc::new(services::pending::Waiters::default()),
         }
     }

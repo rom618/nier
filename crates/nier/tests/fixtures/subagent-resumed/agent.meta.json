@@ -1,0 +1,1 @@
+{"agentType": "general-purpose", "isBuiltIn": true, "launchedOnNamedModel": true, "description": "background count", "toolUseId": "toolu_016LbcKGVFszN4G3pTdmx8uK", "spawnDepth": 1, "requestShape": "background", "requestNonInteractive": true, "model": "haiku", "effort": "low", "pickedEffortModel": "claude-haiku-5-5", "finished": true}

@@ -9,7 +9,7 @@ use std::path::PathBuf;
 pub use crate::services::model::subagent::SubAgentView;
 
 fn view(thread_id: i64, s: sa::SubAgentInfo) -> SubAgentView {
-    SubAgentView { id: format!("{thread_id}-{}", s.agent_id), thread_id, agent_type: s.kind, kind: "agent".into(), desc: s.desc, prompt: s.prompt, model: s.model, effort: s.effort, parent: s.parent.map(|p| format!("{thread_id}-{p}")), depth: s.depth, state: s.state, started: s.started, ended: s.ended, active_ms: s.active_ms, active_until: s.active_until, last_active: s.last_active, turns: s.turns, tokens: s.tokens, input_tokens: s.input_tokens, output_tokens: s.output_tokens, cache_read_tokens: s.cache_read_tokens, cache_write_tokens: s.cache_write_tokens, background: s.background, now: s.now }
+    SubAgentView { id: format!("{thread_id}-{}", s.agent_id), thread_id, agent_type: s.kind, kind: "agent".into(), desc: s.desc, prompt: s.prompt, model: s.model, effort: s.effort, parent: s.parent.map(|p| format!("{thread_id}-{p}")), depth: s.depth, state: s.state, started: s.started, ended: s.ended, active_ms: s.active_ms, active_until: s.active_until, last_active: s.last_active, turns: s.turns, tokens: s.tokens, input_tokens: s.input_tokens, output_tokens: s.output_tokens, cache_read_tokens: s.cache_read_tokens, cache_write_tokens: s.cache_write_tokens, background: s.background, now: s.now, cut: s.cut }
 }
 
 fn orphaned(mut v: SubAgentView, session_gone: bool) -> SubAgentView {
@@ -33,16 +33,28 @@ async fn known_dir(state: &AppState, session: &str) -> Option<PathBuf> {
     Some(sa::dir_of_transcript(&PathBuf::from(row.path))).filter(|d| d.is_dir())
 }
 
+async fn agents_of(state: &AppState, cwd: &std::path::Path, session: &str) -> Vec<sa::SubAgentInfo> {
+    match known_dir(state, session).await {
+        Some(dir) => sa::list_in(&dir),
+        None => sa::list(&state.config.claude_projects_dir, cwd, session),
+    }
+}
+
+/// The sub-agents of the conversation's newest session, the ones it can still write to, whose last record is a cut answer.
+pub async fn cut(state: &AppState, thread_id: i64) -> ServiceResult<Vec<SubAgentView>> {
+    let (cwd, background) = thread_cwd(state, thread_id).await?;
+    let newest = if background { workers_q::sessions_for_thread(&state.pool, thread_id).await?.into_iter().next() } else { None };
+    let Some(session) = newest else { return Ok(Vec::new()) };
+    Ok(agents_of(state, &cwd, &session).await.into_iter().filter(|s| s.cut.is_some()).map(|s| view(thread_id, s)).collect())
+}
+
 pub async fn list(state: &AppState, thread_id: i64) -> ServiceResult<Vec<SubAgentView>> {
     let (cwd, background) = thread_cwd(state, thread_id).await?;
     let mut out = Vec::new();
     let sessions = if background { workers_q::sessions_for_thread(&state.pool, thread_id).await? } else { Vec::new() };
     let live = state.workers.get(thread_id).and_then(|r| r.read(|s| s.session_id.clone()));
     for session in sessions {
-        let found = match known_dir(state, &session).await {
-            Some(dir) => sa::list_in(&dir),
-            None => sa::list(&state.config.claude_projects_dir, &cwd, &session),
-        };
+        let found = agents_of(state, &cwd, &session).await;
         let gone = live.as_deref() != Some(session.as_str());
         out.extend(found.into_iter().map(|s| orphaned(view(thread_id, s), gone)));
     }
@@ -80,6 +92,7 @@ fn shell_view(thread_id: i64, b: BgShell) -> SubAgentView {
         cache_write_tokens: 0,
         background: true,
         now: String::new(),
+        cut: None,
     }
 }
 
@@ -115,6 +128,11 @@ pub fn spawn_watcher(state: AppState) -> tokio::task::JoinHandle<()> {
             tokio::time::sleep(std::time::Duration::from_secs(3)).await;
             for running in state.workers.all() {
                 let Ok(agents) = list(&state, running.thread_id).await else { continue };
+                if agents.iter().any(|a| a.cut.is_some())
+                    && let Err(e) = crate::services::cut_answer::after_subagent_cut(&state, running.thread_id).await
+                {
+                    tracing::warn!(error = %e, thread_id = running.thread_id, "a stopped sub-agent was not looked at");
+                }
                 if last.get(&running.thread_id) != Some(&agents) {
                     last.insert(running.thread_id, agents.clone());
                     state.bus.send(StreamMsg::Subagents { thread_id: running.thread_id, agents });
@@ -129,7 +147,7 @@ mod tests {
     use super::*;
 
     fn agent(state: &str) -> SubAgentView {
-        SubAgentView { id: "1-a".into(), thread_id: 1, agent_type: "general-purpose".into(), kind: "agent".into(), desc: "Fix A".into(), prompt: String::new(), model: "sonnet".into(), effort: String::new(), parent: None, depth: 1, state: state.into(), started: 0, ended: None, active_ms: 0, active_until: None, last_active: 0, turns: 0, tokens: 0, input_tokens: 0, output_tokens: 0, cache_read_tokens: 0, cache_write_tokens: 0, background: true, now: String::new() }
+        SubAgentView { id: "1-a".into(), thread_id: 1, agent_type: "general-purpose".into(), kind: "agent".into(), desc: "Fix A".into(), prompt: String::new(), model: "sonnet".into(), effort: String::new(), parent: None, depth: 1, state: state.into(), started: 0, ended: None, active_ms: 0, active_until: None, last_active: 0, turns: 0, tokens: 0, input_tokens: 0, output_tokens: 0, cache_read_tokens: 0, cache_write_tokens: 0, background: true, now: String::new(), cut: None }
     }
 
     #[test]

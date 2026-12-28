@@ -1,8 +1,8 @@
-use crate::util::{lang, text::render};
+use crate::util::{lang, lang::Lang, text::render};
 use crate::AppState;
 use crate::db::items::{self as items_q, ItemRow, NewItem};
 use crate::db::{events as events_q, now_ms, topics as topics_q};
-use crate::error::ServiceResult;
+use crate::error::{ServiceError, ServiceResult};
 use crate::services::items::{self, normalized_text};
 use crate::services::pending::Choice;
 use crate::services::topics::TopicKind;
@@ -129,18 +129,31 @@ fn whole_text(text: &str) -> String {
     text.lines().map(str::trim).filter(|l| !l.is_empty()).collect::<Vec<_>>().join(" ")
 }
 
-fn other_language(text: &str, quote: &str) -> bool {
-    matches!((lang::of(text), lang::of(quote)), (Some(a), Some(b)) if a != b)
+/// The language of the reply's prose, its code blocks left out.
+fn language_of(reply: &str) -> Option<Lang> {
+    lang::of(&reply.split("```").step_by(2).collect::<Vec<_>>().join(" "))
 }
 
-fn yes_no_like(label: String, quote: &str) -> String {
-    match (lang::of(quote), label.to_lowercase().as_str()) {
-        (Some(lang::Lang::English), "oui") => "Yes".into(),
-        (Some(lang::Lang::English), "non") => "No".into(),
-        (Some(lang::Lang::French), "yes") => "Oui".into(),
-        (Some(lang::Lang::French), "no") => "Non".into(),
+fn in_another(text: &str, language: Option<Lang>) -> bool {
+    matches!((lang::of(text), language), (Some(a), Some(b)) if a != b)
+}
+
+fn yes_no_like(label: String, language: Option<Lang>) -> String {
+    match (language, label.to_lowercase().as_str()) {
+        (Some(Lang::English), "oui") => "Yes".into(),
+        (Some(Lang::English), "non") => "No".into(),
+        (Some(Lang::French), "yes") => "Oui".into(),
+        (Some(Lang::French), "no") => "Non".into(),
         _ => label,
     }
+}
+
+fn yes_or_no(choices: &[String], language: Lang) -> bool {
+    let words = match language {
+        Lang::French => ["oui", "non"],
+        Lang::English => ["yes", "no"],
+    };
+    choices.len() == 2 && choices.iter().all(|c| words.contains(&c.split(|x: char| !x.is_alphabetic()).next().unwrap_or("").to_lowercase().as_str()))
 }
 
 fn first_line(text: &str) -> String {
@@ -171,6 +184,7 @@ fn example_questions() -> &'static [String] {
 }
 
 pub fn prompt(reply: &str, open: &[(i64, String, String)], topic: &str) -> String {
+    let language = language_of(reply);
     let reply: String = reply.trim().chars().take(REPLY_CHARS).collect();
     let mut list = String::new();
     for (id, kind, text) in open {
@@ -179,7 +193,11 @@ pub fn prompt(reply: &str, open: &[(i64, String, String)], topic: &str) -> Strin
     if list.is_empty() {
         list.push_str("(none)\n");
     }
-    render(TEMPLATE, &[("topic", topic), ("max_choices", &MAX_CHOICES.to_string()), ("max_questions", &MAX_QUESTIONS.to_string()), ("max_items", &MAX_ITEMS.to_string()), ("reply", &reply), ("list", &list)])
+    let mut prompt = render(TEMPLATE, &[("topic", topic), ("max_choices", &MAX_CHOICES.to_string()), ("max_questions", &MAX_QUESTIONS.to_string()), ("max_items", &MAX_ITEMS.to_string()), ("reply", &reply), ("list", &list)]);
+    if let Some(language) = language {
+        prompt.push_str(&format!("\nWrite every text and every choice in {}, the language of the reply.", language.name()));
+    }
+    prompt
 }
 
 /// The kinds the classifier may name besides a question. They are never items: what a reply tells the person to do stays in the reply.
@@ -187,6 +205,13 @@ const NEVER_ITEMS: [&str; 2] = ["todo", "check"];
 
 /// Checks the classifier's answer: a malformed answer is an error; an item whose quote is not in the reply is dropped; at most `MAX_QUESTIONS`.
 pub fn validate(thread_id: i64, answer: &str, reply: &str) -> Result<Vec<Found>, String> {
+    read_answer(thread_id, answer, reply).map(|(found, _)| found)
+}
+
+/// `validate`, and whether a question came back in another language than the reply.
+fn read_answer(thread_id: i64, answer: &str, reply: &str) -> Result<(Vec<Found>, bool), String> {
+    let spoken = language_of(reply);
+    let mut foreign = false;
     let (start, end) = (answer.find('{').ok_or("no JSON object")?, answer.rfind('}').ok_or("no JSON object")?);
     let a: Answer = serde_json::from_str(answer.get(start..=end).ok_or("no JSON object")?).map_err(|e| e.to_string())?;
     let raw_reply = reply;
@@ -210,8 +235,9 @@ pub fn validate(thread_id: i64, answer: &str, reply: &str) -> Result<Vec<Found>,
         if is_notify_when(&quote) {
             continue;
         }
+        let language = spoken.or_else(|| lang::of(&quote));
         let mut choices: Vec<String> = Vec::new();
-        for c in raw.choices.iter().map(|c| yes_no_like(first_line(c), &quote)).filter(|c| !c.is_empty()) {
+        for c in raw.choices.iter().map(|c| yes_no_like(first_line(c), language)).filter(|c| !c.is_empty()) {
             if !choices.iter().any(|x| x.eq_ignore_ascii_case(&c)) {
                 choices.push(c);
             }
@@ -228,19 +254,57 @@ pub fn validate(thread_id: i64, answer: &str, reply: &str) -> Result<Vec<Found>,
             tracing::warn!(thread_id, kind = %raw.kind, answer = ?raw.answer, choices = choices.len(), "question kept as open: its answer type and its choices do not fit");
             choices.clear();
         }
-        let text = if other_language(&text, &quote) {
-            tracing::info!(thread_id, "question written in another language than the reply: its own sentence is shown");
-            whole_text(&quote.replace(['*', '`'], ""))
-        } else {
-            text
-        };
+        let wrong_text = in_another(&text, language);
+        let joined = choices.join(" ");
+        if let Some(spoken) = spoken
+            && (wrong_text || (!choices.is_empty() && (in_another(&joined, Some(spoken)) || in_another(&format!("{text} {joined}"), Some(spoken)))))
+        {
+            foreign = true;
+            if !yes_or_no(&choices, spoken) {
+                choices.clear();
+            }
+        }
+        let text = if wrong_text { whole_text(&quote.replace(['*', '`'], "")) } else { text };
         if out.iter().any(|f| normalized_text(&f.text) == normalized_text(&text) || folded(&f.quote) == folded(&quote)) {
             continue;
         }
         out.push(Found { text, quote, choices });
     }
     out.truncate(MAX_QUESTIONS);
-    Ok(out)
+    Ok((out, foreign))
+}
+
+/// Asks the classifier about a reply, and once more when a question came back in another language than the reply.
+pub async fn read<F: Future<Output = ServiceResult<String>>>(thread_id: i64, reply: &str, open: &[(i64, String, String)], topic: &str, mut ask: impl FnMut(String) -> F) -> ServiceResult<Vec<Found>> {
+    let unusable = |e: String| ServiceError::Internal(format!("the classifier's answer was not usable: {e}"));
+    let question = prompt(reply, open, topic);
+    let (first, foreign) = read_answer(thread_id, &ask(question.clone()).await?, reply).map_err(unusable)?;
+    let Some(language) = language_of(reply).filter(|_| foreign) else { return Ok(first) };
+    let name = language.name();
+    tracing::info!(thread_id, "a question came back in another language than the reply: asking once more");
+    let again = format!("{question}\nYour last answer was not written in {name}. Answer again with every text and every choice in {name}; only the quote stays an exact copy.");
+    let second = match ask(again).await {
+        Ok(answer) => read_answer(thread_id, &answer, reply).map_err(unusable),
+        Err(e) => Err(e),
+    };
+    Ok(match second {
+        Ok((found, _)) if found.is_empty() => {
+            tracing::info!(thread_id, "the second answer has no question: the first one is kept, in the reply's own words");
+            first
+        }
+        Ok((found, false)) => {
+            tracing::info!(thread_id, "the second answer is in the reply's language");
+            found
+        }
+        Ok((found, true)) => {
+            tracing::info!(thread_id, "the second answer is in another language too: the reply's own words are shown, with no choices but Yes or No");
+            found
+        }
+        Err(e) => {
+            tracing::warn!(thread_id, error = %e, "no usable second answer: the first one is kept, in the reply's own words");
+            first
+        }
+    })
 }
 
 /// An open item of the thread already covers it: same text, or made from the same sentence.
@@ -261,8 +325,10 @@ pub async fn run(state: &AppState, thread_id: i64, reply: &str, event_id: i64, t
     let open = items_q::open_of_topic_for_person(&state.pool, topic.id).await?;
     let listed: Vec<(i64, String, String)> = open.iter().map(|r| (r.id, r.kind.clone(), r.text.clone())).collect();
     let started = Instant::now();
-    let answer = crate::services::side::throwaway(state, format!("{PREFIX}{thread_id}-{}", now_ms()), MODEL, &crate::engine::from_app(&prompt(reply, &listed, &topic.name)), WAIT).await?;
-    let found = validate(thread_id, &answer, reply).map_err(|e| crate::error::ServiceError::Internal(format!("the classifier's answer was not usable: {e}")))?;
+    let found = read(thread_id, reply, &listed, &topic.name, |question| async move {
+        crate::services::side::throwaway(state, format!("{PREFIX}{thread_id}-{}", now_ms()), MODEL, &crate::engine::from_app(&question), WAIT).await
+    })
+    .await?;
     tracing::info!(thread_id, ms = started.elapsed().as_millis() as u64, found = found.len(), "reply classified for items");
     if found.is_empty() || events_q::last_text_kind(&state.pool, thread_id).await?.as_deref() == Some("user_text") {
         return Ok(Vec::new());
@@ -640,6 +706,104 @@ mod tests {
     /// Language cases: the French sentences Nier must recognise, and replies answered in French.
     mod french {
         use super::*;
+
+        const CHOOSE: &str = "The two layouts are ready and you can print them. Which one do you want? I recommend the second.";
+        const DEPLOY: &str = "It is tested on the server. Do you want me to deploy it now?";
+
+        fn one(text: &str, quote: &str, choices: &[&str]) -> String {
+            let answer = if choices.is_empty() { "open" } else { "options" };
+            json!({"items": [{"kind": "question", "text": text, "quote": quote, "answer": answer, "choices": choices}]}).to_string()
+        }
+
+        fn french_answer() -> String {
+            one("Laquelle des deux mises en page veux-tu pour le reçu ?", "Which one do you want?", &["Une ligne par article", "Les articles par famille"])
+        }
+
+        fn english_answer() -> String {
+            one("Which of the two receipt layouts do you want?", "Which one do you want?", &["By family (recommended)", "One line per item"])
+        }
+
+        /// Reads `reply` with a model that gives these answers in turn, and returns the questions and what it was asked.
+        async fn read_with(reply: &str, answers: &[String]) -> (Vec<Found>, Vec<String>) {
+            let mut asked = Vec::new();
+            let model = |question: String| {
+                let answer = answers[asked.len()].clone();
+                asked.push(question);
+                std::future::ready(Ok(answer))
+            };
+            let found = read(1, reply, &[], "t", model).await.unwrap();
+            (found, asked)
+        }
+
+        #[tokio::test]
+        async fn two_answers_in_another_language_leave_the_replys_sentence_and_no_choices() {
+            let (found, asked) = read_with(CHOOSE, &[french_answer(), french_answer()]).await;
+            assert_eq!(found, vec![Found { text: "Which one do you want?".into(), quote: "Which one do you want?".into(), choices: vec![] }]);
+            assert_eq!(asked.len(), 2);
+            assert!(asked[1].starts_with(&asked[0]) && asked[1].contains("was not written in English"), "{}", asked[1]);
+        }
+
+        #[tokio::test]
+        async fn a_second_answer_in_the_replys_language_is_the_one_shown() {
+            let (found, asked) = read_with(CHOOSE, &[french_answer(), english_answer()]).await;
+            assert_eq!(found, validate(1, &english_answer(), CHOOSE).unwrap());
+            assert_eq!((asked.len(), found[0].choices.len()), (2, 2));
+        }
+
+        #[tokio::test]
+        async fn choices_alone_in_another_language_are_asked_again() {
+            let mixed = one("Which of the two receipt layouts do you want?", "Which one do you want?", &["Une ligne par article", "Les articles par famille"]);
+            let (found, asked) = read_with(CHOOSE, &[mixed.clone(), mixed]).await;
+            assert_eq!((asked.len(), found[0].text.as_str(), found[0].choices.len()), (2, "Which of the two receipt layouts do you want?", 0));
+        }
+
+        #[tokio::test]
+        async fn french_yes_and_no_are_mended_and_kept() {
+            let quote = "Do you want me to deploy it now?";
+            let (found, asked) = read_with(DEPLOY, &[one("Do you want me to deploy it now?", quote, &["Oui", "Non"])]).await;
+            assert_eq!((asked.len(), found[0].choices.join(" ")), (1, "Yes No".to_string()));
+            let french = one("Veux-tu que je le déploie sur le serveur ?", quote, &["Oui", "Non"]);
+            let (found, asked) = read_with(DEPLOY, &[french.clone(), french]).await;
+            assert_eq!((asked.len(), found[0].text.as_str(), found[0].choices.join(" ")), (2, quote, "Yes No".to_string()));
+        }
+
+        #[tokio::test]
+        async fn a_second_answer_that_is_unusable_or_empty_keeps_the_first_in_the_replys_words() {
+            for second in ["no idea", r#"{"items": []}"#] {
+                let (found, asked) = read_with(CHOOSE, &[french_answer(), second.to_string()]).await;
+                assert_eq!((asked.len(), found[0].text.as_str(), found[0].choices.len()), (2, "Which one do you want?", 0), "{second}");
+            }
+        }
+
+        #[tokio::test]
+        async fn a_reply_of_unknown_language_is_not_asked_again() {
+            let reply = "Deploy now?";
+            assert_eq!(language_of(reply), None);
+            let (_, asked) = read_with(reply, &[one("Veux-tu que je le déploie sur le serveur ?", reply, &["Oui", "Non"])]).await;
+            assert_eq!(asked.len(), 1);
+        }
+
+        #[test]
+        fn the_prompt_ends_by_naming_the_replys_language_outside_its_code_blocks() {
+            let english = "\nWrite every text and every choice in English, the language of the reply.";
+            assert!(prompt(CHOOSE, &[], "t").ends_with(english));
+            assert!(prompt("Deploy?", &[], "t").ends_with("leaves nothing to the person."));
+            let french = "Le test est prêt, tu veux que je le lance sur le serveur ?\n```\nwe want the list of the files that you have to keep for the test\n```";
+            assert!(prompt(french, &[], "t").ends_with("in French, the language of the reply."));
+            assert!(prompt(&format!("{}{CHOOSE}", "x ".repeat(REPLY_CHARS)), &[], "t").ends_with(english), "the whole reply is read, not only what is quoted");
+        }
+
+        #[test]
+        fn the_prompt_asks_for_every_option_and_a_question_understood_alone() {
+            let p = prompt("hi", &[], "t");
+            for rule in [
+                "every option the reply offers and each combination it names or recommends",
+                "the recommended one first and marked, each label saying what it is",
+                "that names what is decided, clear without the reply, never cut",
+            ] {
+                assert!(p.contains(rule), "{rule}\n{p}");
+            }
+        }
 
         #[test]
         fn a_question_in_another_language_than_the_reply_shows_the_replys_own_sentence() {

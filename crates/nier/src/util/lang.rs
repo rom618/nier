@@ -4,6 +4,15 @@ pub enum Lang {
     English,
 }
 
+impl Lang {
+    pub fn name(self) -> &'static str {
+        match self {
+            Lang::French => "French",
+            Lang::English => "English",
+        }
+    }
+}
+
 const FRENCH: &[&str] = &[
     "le", "la", "les", "un", "une", "des", "du", "de", "et", "ou", "je", "tu", "il", "que", "qui", "est", "sur", "dans", "pour", "avec", "ce", "cette", "ces", "ton", "ta", "tes", "mon", "ma", "mes", "pas", "ne", "au", "aux", "en", "veux", "on", "nous", "vous",
     "se", "son", "sa", "ses", "plus", "faut", "dois", "peux",

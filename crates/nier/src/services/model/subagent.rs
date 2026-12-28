@@ -28,4 +28,6 @@ pub struct SubAgentView {
     pub cache_write_tokens: i64,
     pub background: bool,
     pub now: String,
+    #[serde(skip)]
+    pub cut: Option<crate::engine::Cut>,
 }

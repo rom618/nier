@@ -87,6 +87,8 @@ pub fn override_limit(value: &str, window: i64) -> Option<i64> {
     (1..=window).contains(&tokens).then_some(tokens)
 }
 
+const NETWORK_WARNING: &str = "\u{26a0} There was a network issue connecting to the server, please try again.";
+
 impl Parser {
     pub fn new(session: String, scope: String, model: String, link: Link) -> Self {
         Self { session, scope, link, model, text: None, called: HashSet::new(), finished: HashSet::new(), ended: HashSet::new(), window: 0, used: 0, summary_override: None }
@@ -101,6 +103,10 @@ impl Parser {
         let (message_id, body) = self.text.take()?;
         if body.trim().is_empty() {
             return None;
+        }
+        // agy 1.6.4 says so in place of an answer once its own retries are spent, and ends the turn normally.
+        if body.trim() == NETWORK_WARNING {
+            return Some(ev(Some(format!("agy:{}:{message_id}:cut", self.session)), EngineEventKind::Cut { text: format!("Antigravity: {NETWORK_WARNING}") }));
         }
         Some(ev(Some(format!("agy:{}:{message_id}:text", self.session)), EngineEventKind::AssistantText { text: body, message_id: Some(message_id), stop_reason: Some(stop.into()) }))
     }
@@ -342,6 +348,20 @@ mod tests {
         assert!(long.starts_with("1\n2\n3\n4\n5\n6") && long.ends_with("143\n144\n145"), "{long}");
         assert!(link.methods.lock().unwrap().is_empty());
         assert!(!*link.running.lock().unwrap());
+    }
+
+    #[test]
+    fn agys_network_warning_is_a_cut_in_place_of_an_answer() {
+        let (mut p, link) = parser();
+        link.methods.lock().unwrap().insert(3, PROMPT.into());
+        feed(&mut p, chunk("step-7", "Reading it."));
+        let mut out = feed(&mut p, chunk("step-9", "\n\u{26a0} There was a network issue connecting to the server, "));
+        out.extend(feed(&mut p, chunk("step-9", "please try again.\n")));
+        out.extend(feed(&mut p, json!({"jsonrpc": "2.0", "id": 3, "result": {"stopReason": "end_turn"}})));
+        let text = "Antigravity: \u{26a0} There was a network issue connecting to the server, please try again.".into();
+        assert_eq!(kinds(&out)[1..], [&EngineEventKind::Cut { text }, &EngineEventKind::TurnEnd]);
+        assert!(matches!(&out[0].kind, EngineEventKind::AssistantText { text, .. } if text == "Reading it."));
+        assert_eq!(out[1].uuid.as_deref(), Some(format!("agy:{S}:step-9:cut").as_str()));
     }
 
     #[test]

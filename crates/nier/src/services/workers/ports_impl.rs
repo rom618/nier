@@ -2,6 +2,7 @@ use super::*;
 use crate::AppState;
 use crate::error::ServiceResult;
 use crate::services::model::event::{Append, EventView};
+use crate::services::model::subagent::SubAgentView;
 use crate::services::message::Origin;
 use crate::services::ports::{Accepted, WorkerControl};
 
@@ -59,6 +60,10 @@ impl WorkerControl for AppState {
 
     async fn has_open_tool_call(&self, thread_id: i64) -> bool {
         registry::has_open_tool_call(self, thread_id).await
+    }
+
+    async fn cut_subagents(&self, thread_id: i64) -> ServiceResult<Vec<SubAgentView>> {
+        super::subagents::cut(self, thread_id).await
     }
 
     async fn dialog_shown(&self, thread_id: i64) -> bool {
