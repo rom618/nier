@@ -1,0 +1,25 @@
+[Unit]
+Description=Nier interface backend
+After=default.target nier-tmux.service
+Wants=nier-tmux.service
+
+[Service]
+Type=simple
+ExecStart=%h/.local/bin/nier serve
+EnvironmentFile=-%h/.config/nier/nier.env
+Environment=PATH=%h/.local/bin:%h/.pi/agent/bin:/usr/local/bin:/usr/bin
+Environment=NIER_HTTP=127.0.0.1:7340
+Environment=NIER_TOPICS=%h/.local/share/nier/topics
+Environment=NIER_SCRATCH=%h/.cache/nier/topics
+Environment=NIER_METER_KEY=%h/.config/nier/meter-key
+Environment=NIER_PI_BIN=%h/.pi/agent/bin/pi
+Environment=NIER_MODEL=opus
+Environment=NIER_EFFORT=medium
+Environment=NIER_SORT_MODEL=opus
+KillMode=process
+Restart=on-failure
+RestartSec=5
+RestartPreventExitStatus=78
+
+[Install]
+WantedBy=default.target

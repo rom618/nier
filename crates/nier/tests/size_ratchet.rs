@@ -1,0 +1,55 @@
+mod common;
+use common::scan::*;
+use std::collections::BTreeMap;
+
+const MAX_FILE_LINES: usize = 600;
+const MAX_FN_LINES: usize = 80;
+
+const FILES_OVER: &[(&str, usize)] = &[
+    ("services/migrate.rs", 664),
+    ("services/reader.rs", 722),
+    ("services/topic_change/mod.rs", 789),
+    ("services/transcripts.rs", 901),
+];
+
+const FNS_OVER: &[(&str, usize)] = &[
+    ("cli/mcp.rs:call_tool", 82),
+    ("config.rs:from_env", 81),
+    ("lib.rs:person_routes", 96),
+    ("services/buttons.rs:press", 108),
+    ("services/migrate.rs:migrate_topic", 81),
+    ("services/migrate.rs:run", 91),
+    ("services/topic_change/mod.rs:undo", 121),
+    ("services/topic_change/split.rs:apply", 131),
+    ("services/topic_export.rs:export_from", 122),
+    ("services/topic_import.rs:import_rows", 183),
+];
+
+fn measure() -> (BTreeMap<String, usize>, BTreeMap<String, usize>) {
+    let mut files = BTreeMap::new();
+    let mut fns = BTreeMap::new();
+    for f in rust_files() {
+        let prod = prod_part(&f.text);
+        let lines = prod.lines().count();
+        if lines > MAX_FILE_LINES {
+            files.insert(f.rel.clone(), lines);
+        }
+        for (name, len) in fn_lengths(prod) {
+            if len > MAX_FN_LINES {
+                let e = fns.entry(format!("{}:{}", f.rel, name)).or_insert(0);
+                *e = (*e).max(len);
+            }
+        }
+    }
+    (files, fns)
+}
+
+#[test]
+fn production_files_and_functions_stay_within_the_size_limits() {
+    let (files, fns) = measure();
+    print_table("FILES_OVER", &files);
+    print_table("FNS_OVER", &fns);
+    let mut problems = ratchet("FILES_OVER", &files, FILES_OVER);
+    problems.extend(ratchet("FNS_OVER", &fns, FNS_OVER));
+    assert!(problems.is_empty(), "{}", problems.join("\n"));
+}

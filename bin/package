@@ -1,0 +1,44 @@
+#!/usr/bin/env bash
+# Builds the release archive from what is already built.
+set -euo pipefail
+
+usage="usage: bin/package --build ID --commit SHA --subject TEXT --date UNIX_SECONDS --out DIR"
+unset build commit subject date out
+while [ $# -gt 0 ]; do
+  case "$1" in
+    --build) build="$2" ;;
+    --commit) commit="$2" ;;
+    --subject) subject="$2" ;;
+    --date) date="$2" ;;
+    --out) out="$2" ;;
+    *) echo "$usage" >&2; exit 2 ;;
+  esac
+  shift 2
+done
+[ -n "${build+x}" ] && [ -n "${commit+x}" ] && [ -n "${subject+x}" ] && [ -n "${date+x}" ] && [ -n "${out+x}" ] || { echo "$usage" >&2; exit 2; }
+out="$(realpath -m -- "$out")"
+cd "$(dirname "${BASH_SOURCE[0]}")/.."
+
+rm -rf "$out"
+mkdir -p "$out/pkg"
+cp target/release/nier "$out/pkg/nier"
+cp client/src-tauri/target/release/nier-client "$out/pkg/nier-client"
+cp -r client/dist "$out/pkg/web"
+cp -r deploy "$out/pkg/deploy"
+cp -r mods "$out/pkg/mods"
+cp install.sh "$out/pkg/install.sh"
+cp install.sh "$out/install.sh"
+mkdir -p "$out/pkg/desktop/icons"
+cp client/deploy/nier.desktop "$out/pkg/desktop/nier.desktop"
+cp client/src-tauri/icons/32x32.png "$out/pkg/desktop/icons/32.png"
+cp client/src-tauri/icons/64x64.png "$out/pkg/desktop/icons/64.png"
+cp client/src-tauri/icons/128x128.png "$out/pkg/desktop/icons/128.png"
+cp "client/src-tauri/icons/128x128@2x.png" "$out/pkg/desktop/icons/256.png"
+cp client/src-tauri/icons/icon.png "$out/pkg/desktop/icons/512.png"
+printf '%s\n' "$build" > "$out/pkg/BUILD"
+tar -C "$out/pkg" -czf "$out/nier-linux-x86_64.tar.gz" .
+(cd "$out" && sha256sum nier-linux-x86_64.tar.gz > nier-linux-x86_64.tar.gz.sha256)
+sum="$(cut -d' ' -f1 "$out/nier-linux-x86_64.tar.gz.sha256")"
+claude_version="$(jq -r .claude_version crates/nier/tests/fixtures/forms/keys.json)"
+jq -n --arg build "$build" --arg commit "$commit" --arg subject "$subject" --arg sha256 "$sum" --arg claude_version "$claude_version" --argjson committed_at "$date" '{build: $build, commit: $commit, subject: $subject, sha256: $sha256, claude_version: $claude_version, committed_at: $committed_at}' > "$out/latest.json"
+printf '%s\n\n%s\n' "$build" "$subject" > "$out/notes.txt"

@@ -1,0 +1,82 @@
+name: release
+
+on:
+  push:
+    branches: [main]
+    tags: ['v*']
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    runs-on: ubuntu-24.04
+    env:
+      CARGO_TERM_COLOR: never
+    steps:
+      - uses: actions/checkout@v7.0.1
+        with:
+          fetch-depth: 0
+      - name: Addresses and history
+        run: python3 bin/check-public --without-list
+      - name: Tag matches versions
+        if: github.ref_type == 'tag'
+        run: |
+          tag="${GITHUB_REF_NAME#v}"
+          workspace=$(sed -n '/^\[workspace.package\]/,/^\[/s/^version = "\(.*\)"/\1/p' Cargo.toml)
+          client=$(sed -n 's/^version = "\(.*\)"/\1/p' client/src-tauri/Cargo.toml | head -1)
+          tauri=$(jq -r .version client/src-tauri/tauri.conf.json)
+          npm=$(jq -r .version client/package.json)
+          for v in "$workspace" "$client" "$tauri" "$npm"; do
+            [ "$v" = "$tag" ] || { echo "tag v$tag but versions are: workspace $workspace, nier-client $client, tauri.conf $tauri, package.json $npm"; exit 1; }
+          done
+      - name: Build id
+        run: |
+          echo "NIER_BUILD_ID=${GITHUB_SHA::12}" >> "$GITHUB_ENV"
+          echo "NIER_BUILD_TIME=$(git log -1 --format=%ct)" >> "$GITHUB_ENV"
+      - name: Rust toolchain
+        run: rustup toolchain install stable --profile minimal && rustup default stable
+      - uses: Swatinem/rust-cache@v2.9.3
+        with:
+          workspaces: |
+            . -> target
+            client/src-tauri -> target
+      - uses: actions/setup-node@v7.1.0
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: client/package-lock.json
+      - name: System packages
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libwebkit2gtk-4.1-dev libayatana-appindicator3-dev librsvg2-dev patchelf build-essential
+      - name: Build backend
+        run: cargo build --release -p nier
+      - name: Build web client
+        working-directory: client
+        run: npm ci && npm run build
+      - name: Build desktop client
+        working-directory: client
+        run: npm run tauri build -- --no-bundle
+      - name: Package
+        run: |
+          set -euo pipefail
+          subject="$(git log -1 --format=%s)"
+          bin/package --build "$NIER_BUILD_ID" --commit "$GITHUB_SHA" --subject "$subject" --date "$NIER_BUILD_TIME" --out dist-release
+      - name: Publish
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          cd dist-release
+          files="nier-linux-x86_64.tar.gz nier-linux-x86_64.tar.gz.sha256 latest.json install.sh"
+          if [ "$GITHUB_REF_TYPE" = tag ]; then
+            gh release create "$GITHUB_REF_NAME" --verify-tag --title "$GITHUB_REF_NAME" --notes-file notes.txt $files
+          else
+            gh release delete latest --cleanup-tag --yes || true
+            gh release create latest --prerelease --target "$GITHUB_SHA" --title "latest" --notes-file notes.txt $files
+          fi

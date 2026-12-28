@@ -1,0 +1,46 @@
+{
+  "name": "nier-client",
+  "private": true,
+  "version": "0.1.0",
+  "type": "module",
+  "scripts": {
+    "dev": "vite",
+    "fake": "tsx dev/fake-server.ts",
+    "build": "tsc --noEmit -p . && vite build",
+    "check": "tsc --noEmit -p .",
+    "test": "vitest run src e2e-live/forms",
+    "e2e": "playwright test",
+    "forms:record": "tsx e2e-live/forms/record.ts",
+    "forms:keys": "tsx e2e-live/forms/record-keys.ts",
+    "forms:interrupt": "tsx e2e-live/forms/interrupt.ts",
+    "forms:check": "tsx e2e-live/forms/check.ts",
+    "e2e:live": "playwright test -c e2e-live/playwright.config.ts",
+    "lint:colors": "! grep -rnE '#[0-9a-fA-F]{3,8}\\b' src --include=*.tsx",
+    "tauri": "tauri"
+  },
+  "dependencies": {
+    "@fontsource/source-sans-3": "5.3.1",
+    "@tauri-apps/api": "2.12.4",
+    "@tauri-apps/plugin-http": "2.9.0",
+    "@tauri-apps/plugin-notification": "2.8.1",
+    "@tauri-apps/plugin-opener": "2.7.3",
+    "highlight.js": "11.12.0",
+    "katex": "0.19.1",
+    "marked": "18.2.1",
+    "mermaid": "12.3.0",
+    "react": "19.3.1",
+    "react-dom": "19.3.1"
+  },
+  "devDependencies": {
+    "@playwright/test": "1.65.1",
+    "@tauri-apps/cli": "2.12.4",
+    "@types/node": "26.6.6",
+    "@types/react": "19.3.0",
+    "@types/react-dom": "19.3.0",
+    "@vitejs/plugin-react": "6.3.0",
+    "tsx": "4.23.15",
+    "typescript": "7.0.2",
+    "vite": "8.3.8",
+    "vitest": "5.1.0"
+  }
+}

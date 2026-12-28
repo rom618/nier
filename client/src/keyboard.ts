@@ -1,0 +1,341 @@
+import { getState, set } from "./store/store";
+import { drafts } from "./logic/drafts";
+import { digitOf, escAction, globalKeyAction, isTypingTarget, jumpIndex, typesIntoComposer } from "./logic/keys";
+import { answeredThereOnly } from "./logic/outbox";
+import { choicesOf, cursorOf, initialForm, loneFree, refuseIndex, takesComment } from "./logic/promptForm";
+import {
+  backgroundIt,
+  denyPrompt,
+  interrupt,
+  openAgents,
+  openSlot,
+  placeCurrent,
+  reopenClosedSlot,
+  openWalk,
+  promptCommentEnter,
+  promptCursor,
+  promptFreeConfirm,
+  promptNoteEnter,
+  promptTypeOther,
+  promptLeaveField,
+  promptPick,
+  promptGo,
+  promptConfirm,
+  promptReviewEnter,
+  promptReviewMove,
+  promptSelect,
+  promptSubmit,
+  runScript,
+  setFind,
+  setModal,
+  toggleChat,
+  toggleDetail,
+  toggleMeta,
+  showTasks,
+  walkStep,
+  openWaitItem,
+} from "./store/actions";
+import { blockersOf, currentThread } from "./store/selectors";
+
+let lastEsc = 0;
+let altTimer: ReturnType<typeof setTimeout> | undefined;
+
+let ctrlTimer: ReturnType<typeof setTimeout> | undefined;
+
+function ctrlHold(on: boolean) {
+  clearTimeout(ctrlTimer);
+  if (on) ctrlTimer = setTimeout(() => altOn(true), 400);
+}
+
+function altOn(on: boolean) {
+  set({ alt: on });
+  clearTimeout(altTimer);
+  if (on) altTimer = setTimeout(() => set({ alt: false }), 2500);
+}
+
+function jumpMessage(dir: -1 | 1) {
+  const th = document.getElementById("thread");
+  if (!th) return;
+  const base = th.getBoundingClientRect().top;
+  const tops = Array.from(th.querySelectorAll<HTMLElement>(".msg.user")).map((el) => el.getBoundingClientRect().top - base + th.scrollTop);
+  const i = jumpIndex(tops, th.scrollTop, dir);
+  th.scrollTop = i === null ? th.scrollHeight : tops[i];
+  th.dispatchEvent(new Event("scroll"));
+}
+
+export function promptKey(e: KeyboardEvent): boolean {
+  const s = getState();
+  const thread = s.current;
+  const list = blockersOf(s, thread);
+  const n = list.length;
+  const form = (thread !== null && s.forms[thread]) || initialForm();
+  const k = e.key;
+  const digit = digitOf(e);
+  const target = e.target as HTMLElement | null;
+  const field = !!target && (target.tagName === "INPUT" || target.tagName === "TEXTAREA");
+  const take = (run: () => void) => {
+    e.preventDefault();
+    run();
+    return true;
+  };
+  if (k === "Enter" && (e.ctrlKey || e.metaKey)) return take(promptSubmit);
+  if (e.ctrlKey || e.metaKey || e.altKey) return false;
+  if (k === "Escape") return take(() => denyPrompt(true));
+  if (k === "Tab" && field && form.idx >= n) return take(() => promptLeaveField(false));
+  if (k === "Tab") {
+    const only = n === 1 && !list[0].form?.multi ? list[0] : null;
+    if (only && takesComment(only) && !e.shiftKey) return take(() => (field ? promptLeaveField(false) : document.querySelector<HTMLElement>("#prompt .pcom")?.focus()));
+    return take(() => promptGo(e.shiftKey ? -1 : 1));
+  }
+  if (!field && (k === "ArrowRight" || k === "ArrowLeft")) return take(() => promptGo(k === "ArrowRight" ? 1 : -1));
+  if (form.idx >= n) {
+    if (field) return k === "Enter" && !e.shiftKey ? take(promptNoteEnter) : false;
+    if (k === "ArrowDown" || k === "ArrowUp") return take(() => promptReviewMove(k === "ArrowDown" ? 1 : -1));
+    if (k === "Enter") return take(promptReviewEnter);
+    if (digit === 1) return take(promptSubmit);
+    if (digit === 2) return take(() => denyPrompt(true));
+    return false;
+  }
+  const item = list[form.idx];
+  if (item.kind === "script") {
+    const onBtn = !!target && target.tagName === "BUTTON";
+    if (k === "Enter" && !onBtn && !item.run) return take(() => void runScript(item));
+    return false;
+  }
+  if (field) {
+    const fld = target as HTMLTextAreaElement;
+    const lineH = typeof getComputedStyle === "function" ? parseFloat(getComputedStyle(fld).lineHeight) : NaN;
+    const wrapped = Number.isFinite(lineH) && fld.clientHeight > lineH * 1.8;
+    const firstLine = !fld.value.slice(0, fld.selectionStart ?? 0).includes("\n") && (!wrapped || fld.selectionStart === 0);
+    const atEnd = fld.selectionStart === fld.value.length && fld.selectionEnd === fld.value.length;
+    if (k === "ArrowUp" && firstLine) return take(() => promptLeaveField(true));
+    if (k === "ArrowDown" && atEnd && !target?.classList.contains("pcom")) return take(() => promptLeaveField(false, true));
+    if (k === "Enter" && !e.shiftKey) return take(() => (target?.classList.contains("pcom") ? promptCommentEnter() : promptFreeConfirm()));
+    return false;
+  }
+  if (k === "ArrowDown" || k === "ArrowUp") return take(() => promptCursor(k === "ArrowDown" ? 1 : -1));
+  const refuse = refuseIndex(item);
+  if (item.kind === "permission" && digit === 4 && choicesOf(item).length < 4 && refuse >= 0) return take(() => promptPick(refuse));
+  if (!loneFree(item) && digit !== null && digit <= choicesOf(item).length) return take(() => promptPick(digit - 1));
+  if (k === "Enter") return take(promptConfirm);
+  if (k === " " && !loneFree(item)) return take(() => promptSelect(cursorOf(form, item)));
+  if (k.length === 1 && cursorOf(form, item) < choicesOf(item).length && (item.form || item.kind === "question")) return take(() => promptTypeOther(k));
+  return false;
+}
+
+function railKey(e: KeyboardEvent): boolean {
+  const s = getState();
+  if (!s.rail || s.view !== "chat" || s.modal || e.ctrlKey || e.metaKey || e.altKey) return false;
+  const k = e.key;
+  const rows = Array.from(document.querySelectorAll<HTMLElement>("#rb .ri"));
+  if (k === "j" || k === "k") {
+    if (!rows.length) return false;
+    const ids = rows.map((r) => Number(r.dataset.id));
+    let idx = s.railCur === null ? -1 : ids.indexOf(s.railCur);
+    idx = k === "j" ? Math.min(ids.length - 1, idx + 1) : Math.max(0, idx < 0 ? 0 : idx - 1);
+    set({ railCur: ids[idx] });
+    requestAnimationFrame(() => document.querySelector(`#rb .ri[data-id="${ids[idx]}"]`)?.scrollIntoView({ block: "nearest" }));
+    return true;
+  }
+  if (s.railCur === null) return false;
+  const item = s.items.find((t) => t.id === s.railCur);
+  if (!item || item.closed) return false;
+  if (k === "Enter") {
+    if (answeredThereOnly(item)) openWaitItem(item);
+    else set({ openItemId: s.openItemId === item.id ? null : item.id });
+    return true;
+  }
+  if (s.openItemId === item.id && !s.picks[item.id]) {
+    const b = document.querySelector<HTMLButtonElement>(`#rb .ri[data-id="${item.id}"] [data-k="${k.toLowerCase()}"]`);
+    if (b) {
+      e.preventDefault();
+      b.click();
+      return true;
+    }
+  }
+  return false;
+}
+
+function typeIntoComposer(e: KeyboardEvent, target: HTMLElement | null): boolean {
+  const box = document.getElementById("msgbox") as HTMLTextAreaElement | null;
+  if (!box || box.offsetParent === null) return false;
+  const go = typesIntoComposer(e, {
+    typing: isTypingTarget(target),
+    overlay: getState().modal !== null || !!document.querySelector('[role="menu"], [role="dialog"]'),
+    onButton: !!target?.closest('button, a[href], [role="button"], [role="radio"], [role="checkbox"], [role="tab"], [role="menuitem"]'),
+    boxEmpty: !box.value.trim(),
+  });
+  if (!go) return false;
+  box.focus();
+  box.setSelectionRange(box.value.length, box.value.length);
+  return true;
+}
+
+function escapeKey(target: HTMLElement | null) {
+  const s = getState();
+  const away = s.view !== "chat";
+  const inComposer = target?.id === "msgbox";
+  const cur = currentThread(s);
+  const now = Date.now();
+  const value = inComposer ? (target as HTMLTextAreaElement).value : drafts.get(cur?.thread.id ?? null);
+  const working = !!cur && (!!s.activity[cur.thread.id]?.running || s.workers[cur.thread.id] === "working");
+  const act = escAction({
+    menuOpen: !!document.getElementById("ac") || (away && s.modal === null && !!document.querySelector('[role="menu"], [role="dialog"]')),
+    modalOpen: s.modal !== null,
+    away,
+    agentView: !!s.agSel,
+    promptShown: !away && blockersOf(s, s.current).length > 0, inBox: inComposer,
+    working,
+    shell: s.shell,
+    boxEmpty: !value.trim(),
+    doubleEsc: now - lastEsc < 700,
+  });
+  if (act === "back") set({ agSel: null });
+  else if (act === "closeModal") setModal(null);
+  else if (act === "leaveView") {
+    if (isTypingTarget(target)) target?.blur();
+    else set({ view: "chat" });
+  }
+  else if (act === "denyPrompt") denyPrompt();
+  else if (act === "interrupt") interrupt();
+  else if (act === "exitShell") set({ shell: false });
+  else if (act === "clearDraft") window.dispatchEvent(new CustomEvent("nier-fill-composer", { detail: "" }));
+  else if (act === "rewind") setModal("rewind");
+  else if (act === "blur") {
+    if (inComposer) target?.blur();
+    lastEsc = now;
+    return;
+  }
+  lastEsc = act === "clearDraft" || act === "rewind" ? 0 : lastEsc;
+}
+
+function onKeyDown(e: KeyboardEvent) {
+  const s = getState();
+  const target = e.target as HTMLElement | null;
+  const modalOpen = s.modal !== null;
+  const hasPrompt = s.view === "chat" && blockersOf(s, s.current).length > 0;
+  const inComposer = target?.id === "msgbox";
+
+  if (e.key === "Enter" && (e.ctrlKey || e.metaKey) && hasPrompt && !modalOpen && !inComposer) {
+    e.preventDefault();
+    promptSubmit();
+    return;
+  }
+  if (e.key === "Alt" && !e.repeat) {
+    altOn(true);
+    return;
+  }
+  if (e.key === "Control") {
+    if (!e.repeat && !e.altKey && !e.shiftKey && !e.metaKey) ctrlHold(true);
+    return;
+  }
+  ctrlHold(false);
+
+  if (e.key === "Escape") {
+    escapeKey(target);
+    return;
+  }
+
+  const agents = s.current === null ? [] : (s.subagents[s.current] ?? []);
+  const action = globalKeyAction(e, {
+    typing: isTypingTarget(target),
+    inComposer,
+    modalOpen,
+    chatView: s.view === "chat",
+  });
+
+  if (action?.type === "slot" && e.altKey) {
+    e.preventDefault();
+    if (modalOpen) setModal(null);
+    openSlot(action.index);
+    return;
+  }
+  if (action?.type === "chat" && e.altKey) {
+    e.preventDefault();
+    toggleChat();
+    return;
+  }
+  if (action?.type === "tasks" && e.altKey) {
+    e.preventDefault();
+    showTasks();
+    return;
+  }
+  if (action?.type === "meta") {
+    e.preventDefault();
+    toggleMeta();
+    return;
+  }
+  if (action?.type === "jump") {
+    e.preventDefault();
+    jumpMessage(action.dir);
+    return;
+  }
+  if (action?.type === "placeSlot") {
+    e.preventDefault();
+    placeCurrent(action.index);
+    return;
+  }
+
+  if (e.ctrlKey || e.metaKey) {
+    if (typeIntoComposer(e, target)) return;
+    if (!action) return;
+    if (action.type === "killLine") return;
+    e.preventDefault();
+    if (action.type === "switcher") setModal("switcher");
+    else if (action.type === "detail") toggleDetail();
+    else if (action.type === "history") setModal("history");
+    else if (action.type === "find") {
+      setFind(true);
+      document.getElementById("findInput")?.focus();
+    }
+    else if (action.type === "background") backgroundIt();
+    else if (action.type === "reopenSlot") reopenClosedSlot();
+    return;
+  }
+
+  if (hasPrompt && !modalOpen && !isTypingTarget(target) && !e.altKey && !target?.closest("#prompt")) {
+    if (promptKey(e)) return;
+  }
+  if (s.walk && action?.type === "walk") {
+    e.preventDefault();
+    walkStep(1);
+    return;
+  }
+  if (!isTypingTarget(target) && railKey(e)) return;
+  if (typeIntoComposer(e, target)) return;
+  if (!action) return;
+  if (action.type === "chat") toggleChat();
+  else if (action.type === "walk") openWalk();
+  else if (action.type === "switcher") {
+    e.preventDefault();
+    setModal("switcher");
+  } else if (action.type === "help") setModal("help");
+  else if (action.type === "agents" && agents.length) openAgents();
+}
+
+export function installKeyboard(): () => void {
+  const up = (e: KeyboardEvent) => {
+    if (e.key === "Alt") altOn(false);
+    if (e.key === "Control") {
+      ctrlHold(false);
+      altOn(false);
+    }
+  };
+  const blur = () => {
+    ctrlHold(false);
+    altOn(false);
+  };
+  const early = (e: KeyboardEvent) => {
+    if (e.key !== "Control") ctrlHold(false);
+  };
+  window.addEventListener("keydown", early, true);
+  document.addEventListener("keydown", onKeyDown);
+  document.addEventListener("keyup", up);
+  window.addEventListener("blur", blur);
+  return () => {
+    window.removeEventListener("keydown", early, true);
+    document.removeEventListener("keydown", onKeyDown);
+    document.removeEventListener("keyup", up);
+    window.removeEventListener("blur", blur);
+  };
+}

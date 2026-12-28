@@ -1,0 +1,7824 @@
+openapi: 3.1.0
+info:
+  title: nier
+  description: ''
+  license:
+    name: MIT
+    identifier: MIT
+  version: 0.1.0
+paths:
+  /api/accounts/threads:
+    get:
+      tags:
+      - http::stats
+      operationId: thread_accounts
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: '#/components/schemas/ThreadAccount'
+        '500':
+          description: the usage source is not reachable
+  /api/agent:
+    get:
+      tags:
+      - agent
+      operationId: agent_spec_get
+      responses:
+        '200':
+          description: 'this spec: the agent routes, workflows and notes per route'
+  /api/agent-writes:
+    get:
+      tags:
+      - http::agent::writes
+      operationId: web_list
+      parameters:
+      - name: limit
+        in: query
+        required: false
+        schema:
+          type: integer
+          format: int64
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: '#/components/schemas/WriteRow'
+  /api/agent/items:
+    get:
+      tags:
+      - agent
+      operationId: agent_items_list
+      parameters:
+      - name: topic
+        in: query
+        required: false
+        schema:
+          type: string
+      - name: state
+        in: query
+        required: false
+        schema:
+          type: string
+      - name: kind
+        in: query
+        required: false
+        schema:
+          type: string
+      - name: limit
+        in: query
+        required: false
+        schema:
+          type: integer
+          minimum: 0
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: '#/components/schemas/AgentItem'
+        '400': {}
+        '409':
+          description: ambiguous topic name
+    post:
+      tags:
+      - agent
+      operationId: agent_items_create
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/CreateItemIn'
+        required: true
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ItemOut'
+        '400': {}
+        '404': {}
+        '409': {}
+  /api/agent/items/{id}/close:
+    post:
+      tags:
+      - agent
+      operationId: agent_items_close
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: integer
+          format: int64
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/CloseIn'
+        required: true
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ItemOut'
+        '403':
+          description: an imported TODO line
+        '404': {}
+  /api/agent/items/{id}/owner:
+    post:
+      tags:
+      - agent
+      operationId: agent_items_owner
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: integer
+          format: int64
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/OwnerIn'
+        required: true
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ItemOut'
+        '400': {}
+        '403':
+          description: an imported TODO line
+        '404': {}
+        '409':
+          description: the item is not open
+  /api/agent/items/{id}/reopen:
+    post:
+      tags:
+      - agent
+      operationId: agent_items_reopen
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: integer
+          format: int64
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ReopenIn'
+        required: true
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ItemOut'
+        '403':
+          description: an imported TODO line
+        '404': {}
+        '409': {}
+  /api/agent/items/{id}/update:
+    post:
+      tags:
+      - agent
+      operationId: agent_items_update
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: integer
+          format: int64
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/UpdateItemIn'
+        required: true
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ItemOut'
+        '400': {}
+        '403':
+          description: an imported TODO line
+        '404': {}
+        '409':
+          description: the item is not open, or a partial topic name is ambiguous
+  /api/agent/scratch/sweep:
+    post:
+      tags:
+      - agent
+      operationId: agent_scratch_sweep
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/SweepIn'
+        required: true
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SweepReport'
+  /api/agent/search:
+    get:
+      tags:
+      - agent
+      operationId: agent_search
+      parameters:
+      - name: q
+        in: query
+        required: true
+        schema:
+          type: string
+      - name: limit
+        in: query
+        required: false
+        schema:
+          type: integer
+          format: int64
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: '#/components/schemas/AllHit'
+  /api/agent/sort/accept-all:
+    post:
+      tags:
+      - agent
+      operationId: agent_sort_accept_all
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/AcceptAllAgentIn'
+        required: true
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: '#/components/schemas/AcceptAllLine'
+  /api/agent/sort/applied:
+    get:
+      tags:
+      - agent
+      operationId: agent_sort_applied
+      parameters:
+      - name: limit
+        in: query
+        required: false
+        schema:
+          type: integer
+          format: int64
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: '#/components/schemas/AppliedView'
+  /api/agent/sort/proposals:
+    get:
+      tags:
+      - agent
+      operationId: agent_sort_proposals
+      parameters:
+      - name: state
+        in: query
+        required: false
+        schema:
+          type: string
+      - name: run
+        in: query
+        required: false
+        schema:
+          type: integer
+          format: int64
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: '#/components/schemas/ProposalView'
+  /api/agent/sort/proposals/{id}/accept:
+    post:
+      tags:
+      - agent
+      operationId: agent_sort_accept
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: integer
+          format: int64
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/AcceptIn'
+        required: true
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AcceptOut'
+        '400': {}
+        '404': {}
+        '409': {}
+  /api/agent/sort/proposals/{id}/refuse:
+    post:
+      tags:
+      - agent
+      operationId: agent_sort_refuse
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: integer
+          format: int64
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/RefuseIn'
+        required: true
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ProposalView'
+        '404': {}
+        '409': {}
+  /api/agent/sort/propose:
+    post:
+      tags:
+      - agent
+      operationId: agent_sort_propose
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ProposeIn'
+        required: true
+      responses:
+        '200':
+          description: 'dry run: {dry_run, inputs}; real: {dry_run, run}'
+        '409':
+          description: a run is still running
+  /api/agent/sort/runs:
+    get:
+      tags:
+      - agent
+      operationId: agent_sort_runs
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: '#/components/schemas/RunRow'
+  /api/agent/sort/sessions/propose:
+    post:
+      tags:
+      - agent
+      operationId: agent_sort_sessions_propose
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ProposeIn'
+        required: true
+      responses:
+        '200':
+          description: 'dry run: {dry_run, inputs}; real: {dry_run, run}'
+        '400':
+          description: no unsorted sessions
+        '409':
+          description: a run is still running
+  /api/agent/stats:
+    get:
+      tags:
+      - agent
+      operationId: agent_stats
+      responses:
+        '200':
+          description: the same body as GET /api/stats
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/StatsView'
+        '500':
+          description: the usage source is not reachable
+  /api/agent/threads:
+    post:
+      tags:
+      - agent
+      operationId: agent_threads_create
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ThreadCreateIn'
+        required: true
+      responses:
+        '200':
+          description: a thread added to the caller's own topic; its engine is the one given or the topic's default
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ThreadCreateOut'
+        '400':
+          description: the name does not end with " (scratch)", is not a valid thread name, the engine is unknown, or the topic is not an area
+        '403':
+          description: not a worker key
+        '409':
+          description: a thread of the topic has that name; not undoable, archive the thread instead
+  /api/agent/threads/{id}/archive:
+    post:
+      tags:
+      - agent
+      operationId: agent_threads_archive
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: integer
+          format: int64
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/DryRunIn'
+        required: true
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ChangeOut'
+        '404': {}
+        '409':
+          description: the thread has a running session
+  /api/agent/threads/{id}/engine:
+    post:
+      tags:
+      - agent
+      operationId: agent_threads_engine
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: integer
+          format: int64
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ThreadEngineIn'
+        required: true
+      responses:
+        '200':
+          description: the same change as POST /api/threads/{id}/engine (swap rules, engine marker), then model and effort when given; applies is now, after_turn or next_start
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ThreadEngineOut'
+        '400':
+          description: unknown engine, model or effort outside the target engine's lists, or the caller's own thread
+        '403':
+          description: not a worker key, a thread of another topic, or an engine that runs without command checks (neither permission modes nor a configured guard) on a thread whose name does not end with " (scratch)"
+        '404': {}
+        '409':
+          description: the thread is done, its agent is working, waits for an answer or runs a background command; or the engine takes no model or effort
+  /api/agent/threads/{id}/events:
+    get:
+      tags:
+      - agent
+      operationId: agent_threads_events
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: integer
+          format: int64
+      - name: after
+        in: query
+        required: false
+        schema:
+          type: integer
+          format: int64
+      - name: limit
+        in: query
+        required: false
+        schema:
+          type: integer
+          minimum: 0
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: '#/components/schemas/EventView'
+        '400':
+          description: after is not an event of that thread
+        '404': {}
+  /api/agent/threads/{id}/events/move:
+    post:
+      tags:
+      - agent
+      operationId: agent_threads_events_move
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: integer
+          format: int64
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/MoveEventsIn'
+        required: true
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ChangeOut'
+        '400':
+          description: from_event and to_event are not a span of that thread, to_thread is that thread, the span holds a clear or rewind, or it would leave the Chat without a message
+        '404': {}
+        '409':
+          description: a thread of the move works, waits for an answer or receives a message, the target thread is done or its topic archived
+  /api/agent/threads/{id}/move:
+    post:
+      tags:
+      - agent
+      operationId: agent_threads_move
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: integer
+          format: int64
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/MoveThreadIn'
+        required: true
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ChangeOut'
+        '403':
+          description: a scratch thread, or a thread whose engine runs without command checks
+        '404': {}
+        '409':
+          description: the thread works or waits for an answer, is the only thread of its topic, or is already there
+  /api/agent/threads/{id}/rename:
+    post:
+      tags:
+      - agent
+      operationId: agent_threads_rename
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: integer
+          format: int64
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/RenameThreadIn'
+        required: true
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ChangeOut'
+        '400':
+          description: title empty, over 100 characters, or with a slash or newline
+        '403':
+          description: the rename adds or removes the " (scratch)" suffix
+        '404': {}
+        '409':
+          description: another thread of the topic has that title
+  /api/agent/threads/{id}/unarchive:
+    post:
+      tags:
+      - agent
+      operationId: agent_threads_unarchive
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: integer
+          format: int64
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/DryRunIn'
+        required: true
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ChangeOut'
+        '404': {}
+  /api/agent/threads/{id}/worker:
+    get:
+      tags:
+      - agent
+      operationId: agent_threads_worker
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: integer
+          format: int64
+      responses:
+        '200':
+          description: 'the entry GET /api/workers gives for that thread; {"state": "cold"} when no worker runs'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/WorkerSnapshot'
+        '403':
+          description: not a worker key, or a thread of another topic
+        '404': {}
+  /api/agent/todo/import:
+    post:
+      tags:
+      - agent
+      operationId: agent_todo_import
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ImportIn'
+        required: true
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ImportReport'
+        '400':
+          description: bad map key or target
+  /api/agent/topics:
+    get:
+      tags:
+      - agent
+      operationId: agent_topics_list
+      parameters:
+      - name: q
+        in: query
+        required: false
+        schema:
+          type: string
+      - name: state
+        in: query
+        required: false
+        schema:
+          type: string
+      - name: needs_you
+        in: query
+        required: false
+        schema:
+          type: boolean
+      - name: limit
+        in: query
+        required: false
+        schema:
+          type: integer
+          minimum: 0
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: '#/components/schemas/AgentTopic'
+        '401': {}
+        '403': {}
+    post:
+      tags:
+      - agent
+      operationId: agent_topics_create
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/CreateIn'
+        required: true
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/TopicOut'
+        '400': {}
+        '403': {}
+  /api/agent/topics/{reference}:
+    get:
+      tags:
+      - agent
+      operationId: agent_topics_get
+      parameters:
+      - name: reference
+        in: path
+        description: topic id or exact name
+        required: true
+        schema:
+          type: string
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AgentTopic'
+        '404': {}
+        '409':
+          description: ambiguous name, candidates listed
+  /api/agent/topics/{reference}/archive:
+    post:
+      tags:
+      - agent
+      operationId: agent_topics_archive
+      parameters:
+      - name: reference
+        in: path
+        required: true
+        schema:
+          type: string
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/DryRunIn'
+        required: true
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ChangeOut'
+        '404': {}
+  /api/agent/topics/{reference}/folder:
+    get:
+      tags:
+      - agent
+      operationId: agent_topics_folder
+      parameters:
+      - name: reference
+        in: path
+        required: true
+        schema:
+          type: string
+      - name: dir
+        in: query
+        required: true
+        schema:
+          type: string
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: '#/components/schemas/FileEntry'
+        '400':
+          description: dir is not in or out
+        '404': {}
+  /api/agent/topics/{reference}/folder/raw:
+    get:
+      tags:
+      - agent
+      operationId: agent_topics_folder_raw
+      parameters:
+      - name: reference
+        in: path
+        required: true
+        schema:
+          type: string
+      - name: path
+        in: query
+        required: true
+        schema:
+          type: string
+      responses:
+        '200':
+          description: file bytes, content type by extension (not JSON)
+        '400':
+          description: path outside in/ or out/, or hidden
+        '404': {}
+        '413':
+          description: over raw_max_bytes
+  /api/agent/topics/{reference}/info:
+    post:
+      tags:
+      - agent
+      operationId: agent_topics_info
+      parameters:
+      - name: reference
+        in: path
+        required: true
+        schema:
+          type: string
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/InfoIn'
+        required: true
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/TopicOut'
+        '400':
+          description: goal over 300 chars or not one line, notes over 20 KB, doc_page not <repo>/topics/...md of a docs repo
+  /api/agent/topics/{reference}/merge:
+    post:
+      tags:
+      - agent
+      operationId: agent_topics_merge
+      parameters:
+      - name: reference
+        in: path
+        required: true
+        schema:
+          type: string
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/MergeIn'
+        required: true
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ChangeOut'
+        '400': {}
+        '404': {}
+        '409':
+          description: busy worker, name clash or ambiguous name
+  /api/agent/topics/{reference}/move:
+    post:
+      tags:
+      - agent
+      operationId: agent_topics_move_under
+      parameters:
+      - name: reference
+        in: path
+        required: true
+        schema:
+          type: string
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/MoveIn'
+        required: true
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ChangeOut'
+        '400':
+          description: target is not an area
+        '409': {}
+  /api/agent/topics/{reference}/rename:
+    post:
+      tags:
+      - agent
+      operationId: agent_topics_rename
+      parameters:
+      - name: reference
+        in: path
+        required: true
+        schema:
+          type: string
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/RenameIn'
+        required: true
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ChangeOut'
+        '400': {}
+        '409': {}
+  /api/agent/transcripts:
+    get:
+      tags:
+      - agent
+      operationId: agent_transcripts_list
+      parameters:
+      - name: topic
+        in: query
+        required: false
+        schema:
+          type: string
+      - name: state
+        in: query
+        required: false
+        schema:
+          type: string
+      - name: group
+        in: query
+        required: false
+        schema:
+          type: string
+      - name: limit
+        in: query
+        required: false
+        schema:
+          type: integer
+          minimum: 0
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: '#/components/schemas/AgentTranscript'
+        '400': {}
+        '409':
+          description: ambiguous topic name
+  /api/agent/transcripts/groups/attach:
+    post:
+      tags:
+      - agent
+      operationId: agent_transcripts_groups_attach
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/GroupAttachIn'
+        required: true
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/TranscriptChangeOut'
+        '404':
+          description: no unsorted session has that start cwd
+        '409': {}
+  /api/agent/transcripts/scan:
+    post:
+      tags:
+      - agent
+      operationId: agent_transcripts_scan
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ScanBody'
+        required: true
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ScanReport'
+        '400':
+          description: 'private paths file unreadable: the scan refuses to run'
+  /api/agent/transcripts/{id}/attach:
+    post:
+      tags:
+      - agent
+      operationId: agent_transcripts_attach
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: integer
+          format: int64
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/AttachIn'
+        required: true
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/TranscriptChangeOut'
+        '400': {}
+        '404': {}
+        '409': {}
+  /api/agent/transcripts/{id}/cull:
+    post:
+      tags:
+      - agent
+      operationId: agent_transcripts_cull
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: integer
+          format: int64
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/CullIn'
+        required: true
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/TranscriptChangeOut'
+        '400': {}
+        '404': {}
+        '409': {}
+  /api/agent/undo/{id}:
+    post:
+      tags:
+      - agent
+      operationId: agent_sort_undo
+      parameters:
+      - name: id
+        in: path
+        description: sort_applied id from a change answer or GET /api/agent/sort/applied
+        required: true
+        schema:
+          type: integer
+          format: int64
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/UndoIn'
+        required: true
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/UndoOut'
+        '404': {}
+        '409':
+          description: a later change depends on it, or it was undone
+  /api/agent/usage:
+    get:
+      tags:
+      - agent
+      operationId: agent_usage
+      responses:
+        '200':
+          description: the same body as GET /api/usage
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/UsageView'
+        '500':
+          description: the usage source is not reachable
+  /api/agent/writes:
+    get:
+      tags:
+      - agent
+      operationId: agent_writes_list
+      parameters:
+      - name: limit
+        in: query
+        required: false
+        schema:
+          type: integer
+          format: int64
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: '#/components/schemas/WriteRow'
+  /api/chat:
+    get:
+      tags:
+      - http::chat
+      operationId: get
+      responses:
+        '200':
+          description: the one permanent free conversation (kind chat), made by the server at startup
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ChatOut'
+        '404':
+          description: no Chat topic yet
+  /api/dev/root-test:
+    post:
+      tags:
+      - http::dev
+      operationId: root_test
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/RootTestIn'
+        required: true
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ItemView'
+        '404': {}
+  /api/engines:
+    get:
+      tags:
+      - http::topic_ops
+      operationId: engines
+      parameters:
+      - name: refresh
+        in: path
+        required: true
+        schema:
+          type:
+          - boolean
+          - 'null'
+      responses:
+        '200':
+          description: each engine with its label, what it can do (resume, fork, compact, background, tasks, forms, statusline, permission_hold, permission_modes, warming, models, effort, session_id, tool_search), its models (from the models command, cached until refresh=true), efforts and defaults; models_error says why a list is empty
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: '#/components/schemas/EngineView'
+  /api/health:
+    get:
+      tags:
+      - http::health
+      operationId: get
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HealthOut'
+        '503':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HealthOut'
+  /api/items:
+    get:
+      tags:
+      - http::items
+      operationId: list
+      parameters:
+      - name: topic
+        in: path
+        required: true
+        schema:
+          type:
+          - integer
+          - 'null'
+          format: int64
+      - name: blocking
+        in: path
+        required: true
+        schema:
+          type:
+          - boolean
+          - 'null'
+      - name: all
+        in: path
+        required: true
+        schema:
+          type:
+          - boolean
+          - 'null'
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: '#/components/schemas/ItemView'
+  /api/items/closed:
+    get:
+      tags:
+      - http::items
+      operationId: closed
+      parameters:
+      - name: topic
+        in: path
+        description: One topic; every topic when absent.
+        required: true
+        schema:
+          type:
+          - integer
+          - 'null'
+          format: int64
+      responses:
+        '200':
+          description: items closed or dismissed in the last 30 days, newest first
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: '#/components/schemas/ClosedItem'
+  /api/items/{id}/answer:
+    post:
+      tags:
+      - http::items
+      operationId: answer
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: integer
+          format: int64
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ItemAnswer'
+        required: true
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ItemView'
+        '400': {}
+        '404': {}
+        '409': {}
+  /api/items/{id}/dismiss:
+    post:
+      tags:
+      - http::items
+      operationId: dismiss
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: integer
+          format: int64
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ItemView'
+        '404': {}
+        '409': {}
+  /api/items/{id}/preview:
+    get:
+      tags:
+      - http::items
+      operationId: preview
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: integer
+          format: int64
+      responses:
+        '200':
+          description: '{summary}: what accepting the proposal will do; nothing is written'
+        '400':
+          description: not a proposal, or the proposal cannot be applied as it stands
+        '404': {}
+        '409':
+          description: a topic name is taken, or a worker is busy
+  /api/items/{id}/run:
+    post:
+      tags:
+      - http::items
+      operationId: run
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: integer
+          format: int64
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ItemView'
+        '400': {}
+        '404': {}
+        '409':
+          description: already ran, or sudo without a polkit agent
+  /api/items/{id}/undo:
+    post:
+      tags:
+      - http::items
+      operationId: undo
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: integer
+          format: int64
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ItemView'
+        '404': {}
+        '409': {}
+  /api/me:
+    get:
+      tags:
+      - http::me
+      operationId: get
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/MeView'
+  /api/pending:
+    get:
+      tags:
+      - http::pending
+      operationId: list
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: '#/components/schemas/PendingView'
+        '401': {}
+  /api/pending/{id}/answer:
+    post:
+      tags:
+      - http::pending
+      operationId: answer
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: integer
+          format: int64
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/AnswerIn'
+        required: true
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AnswerOut'
+        '401':
+          description: no session
+        '403':
+          description: worker token
+        '404': {}
+        '409':
+          description: already answered
+  /api/reader/repos:
+    get:
+      tags:
+      - http::reader
+      operationId: repos
+      responses:
+        '200':
+          description: the configured repos (NIER_READER_REPOS) with their kind, packages or docs
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: '#/components/schemas/RepoInfo'
+  /api/reader/{repo}/index:
+    get:
+      tags:
+      - http::reader
+      operationId: index
+      parameters:
+      - name: repo
+        in: path
+        required: true
+        schema:
+          type: string
+      responses:
+        '200':
+          description: 'packages: one section per category, one entry per package with its pages; docs: section topics with front matter summary and status'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/RepoIndex'
+        '404':
+          description: repo not in the allow-list or missing
+  /api/reader/{repo}/log:
+    get:
+      tags:
+      - http::reader
+      operationId: log
+      parameters:
+      - name: repo
+        in: path
+        required: true
+        schema:
+          type: string
+      responses:
+        '200':
+          description: the last 10 commits, newest first; empty when the folder is not a git repo and for a packages repo
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: '#/components/schemas/CommitView'
+        '404': {}
+  /api/reader/{repo}/page:
+    get:
+      tags:
+      - http::reader
+      operationId: page
+      parameters:
+      - name: repo
+        in: path
+        required: true
+        schema:
+          type: string
+      - name: path
+        in: path
+        required: true
+        schema:
+          type: string
+      responses:
+        '200':
+          description: a .md page without its front matter; in a packages repo <id>/package.yaml is the package overview
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PageView'
+        '400':
+          description: path outside the repo, hidden, or a link leaving the root
+        '404':
+          description: not found or not a .md file
+        '413':
+          description: over 1 MB
+  /api/reader/{repo}/refresh:
+    post:
+      tags:
+      - http::reader
+      operationId: refresh
+      parameters:
+      - name: repo
+        in: path
+        required: true
+        schema:
+          type: string
+      responses:
+        '200':
+          description: git pull --ff-only with a 20 s timeout, nothing for a packages repo; a failure is reported in the body, never as an error status
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/RefreshOut'
+        '404': {}
+  /api/reader/{repo}/search:
+    get:
+      tags:
+      - http::reader
+      operationId: search
+      parameters:
+      - name: repo
+        in: path
+        required: true
+        schema:
+          type: string
+      - name: q
+        in: path
+        required: true
+        schema:
+          type: string
+      responses:
+        '200':
+          description: file name, title and full-text matches, best first, at most 50, plus package label and description in a packages repo; under 2 characters answers nothing
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: '#/components/schemas/SearchHit'
+        '404': {}
+  /api/roadmap:
+    get:
+      tags:
+      - browser
+      operationId: get
+      parameters:
+      - name: topic
+        in: path
+        description: One topic; every active topic that is not private when absent.
+        required: true
+        schema:
+          type:
+          - integer
+          - 'null'
+          format: int64
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Roadmap'
+        '404': {}
+  /api/search:
+    get:
+      tags:
+      - http::conversation
+      operationId: search
+      parameters:
+      - name: q
+        in: path
+        required: true
+        schema:
+          type: string
+      - name: limit
+        in: path
+        required: true
+        schema:
+          type:
+          - integer
+          - 'null'
+          format: int64
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: '#/components/schemas/SearchHit'
+  /api/search/all:
+    get:
+      tags:
+      - http::conversation
+      operationId: search_all
+      parameters:
+      - name: q
+        in: path
+        required: true
+        schema:
+          type: string
+      - name: limit
+        in: path
+        required: true
+        schema:
+          type:
+          - integer
+          - 'null'
+          format: int64
+      responses:
+        '200':
+          description: 'every topic but private ones: topics whose name and goal hold every word, then sessions whose title or first messages hold them, newest first, then messages (word prefixes, by relevance then newest, one per thread and snippet); archived threads and topics included with archived true; under 2 characters answers nothing'
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: '#/components/schemas/AllHit'
+  /api/slots:
+    get:
+      tags:
+      - http::slots
+      operationId: get
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SlotsView'
+    put:
+      tags:
+      - http::slots
+      operationId: put
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/PutSlots'
+        required: true
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SlotsView'
+        '400': {}
+        '409':
+          description: a pinned slot would change
+  /api/slots/{n}/pin:
+    post:
+      tags:
+      - http::slots
+      operationId: pin
+      parameters:
+      - name: n
+        in: path
+        required: true
+        schema:
+          type: integer
+          format: int64
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/PinIn'
+        required: true
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SlotsView'
+        '404': {}
+        '409': {}
+  /api/sort/accept-all:
+    post:
+      tags:
+      - http::sort
+      operationId: accept_all
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/AcceptAllIn'
+        required: true
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: '#/components/schemas/AcceptAllLine'
+  /api/sort/applied:
+    get:
+      tags:
+      - http::sort
+      operationId: applied
+      parameters:
+      - name: limit
+        in: query
+        required: false
+        schema:
+          type: integer
+          format: int64
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: '#/components/schemas/AppliedView'
+  /api/sort/applied/{id}/undo:
+    post:
+      tags:
+      - http::sort
+      operationId: undo
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: integer
+          format: int64
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/UndoBody'
+        required: true
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/UndoOut'
+        '404': {}
+        '409':
+          description: a later change depends on it, or it was undone
+  /api/sort/proposals:
+    get:
+      tags:
+      - http::sort
+      operationId: list
+      parameters:
+      - name: state
+        in: path
+        required: true
+        schema:
+          type:
+          - string
+          - 'null'
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: '#/components/schemas/ProposalView'
+  /api/sort/proposals/{id}/accept:
+    post:
+      tags:
+      - http::sort
+      operationId: accept
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: integer
+          format: int64
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/Edits'
+        required: true
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ProposalView'
+        '400': {}
+        '404': {}
+        '409': {}
+  /api/sort/proposals/{id}/refuse:
+    post:
+      tags:
+      - http::sort
+      operationId: refuse
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: integer
+          format: int64
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ProposalView'
+        '404': {}
+        '409': {}
+  /api/sort/propose:
+    post:
+      tags:
+      - http::sort
+      operationId: propose
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/RunRow'
+        '409':
+          description: a run is still running
+  /api/sort/runs:
+    get:
+      tags:
+      - http::sort
+      operationId: runs
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: '#/components/schemas/RunRow'
+  /api/sort/sessions/propose:
+    post:
+      tags:
+      - http::sort
+      operationId: propose_sessions
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/RunRow'
+        '400':
+          description: no unsorted sessions
+        '409':
+          description: a run is still running
+  /api/sort/weekly:
+    post:
+      tags:
+      - http::sort
+      operationId: weekly
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/WeeklyReport'
+        '409':
+          description: a worker run is still running
+  /api/stats:
+    get:
+      tags:
+      - http::stats
+      operationId: stats
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/StatsView'
+        '500':
+          description: the usage source is not reachable
+  /api/stream:
+    get:
+      tags:
+      - http::stream
+      operationId: get
+      responses:
+        '200':
+          description: 'SSE: events named hello (first, build and api), event, worker, pending, button; data is the JSON of StreamMsg'
+          content:
+            text/event-stream: {}
+  /api/subagents/{id}/transcript:
+    get:
+      tags:
+      - http::subagents
+      operationId: transcript
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: string
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: '#/components/schemas/Step'
+        '404': {}
+  /api/threads/{id}/activity:
+    get:
+      tags:
+      - http::activity
+      operationId: get
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: integer
+          format: int64
+      responses:
+        '200':
+          description: the live turn, or null when the agent is idle
+          content:
+            application/json:
+              schema:
+                oneOf:
+                - $ref: '#/components/schemas/ActivityView'
+                - type: 'null'
+        '404': {}
+  /api/threads/{id}/archive:
+    post:
+      tags:
+      - http::topic_ops
+      operationId: archive_thread
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: integer
+          format: int64
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ArchiveThreadIn'
+        required: true
+      responses:
+        '200':
+          description: dry_run defaults to true; the thread leaves the thread list for its archived threads; undo through POST /api/sort/applied/{id}/undo
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ChangeOut'
+        '404': {}
+        '409':
+          description: the thread has a running session
+  /api/threads/{id}/background:
+    post:
+      tags:
+      - http::conversation
+      operationId: background
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: integer
+          format: int64
+      responses:
+        '200':
+          description: '{backgrounded}'
+        '404': {}
+        '409':
+          description: no worker running, pi, no foreground command, or Claude Code did not move it to the background within about 3 s (it ignores Ctrl+B in a command younger than about 15 s)
+  /api/threads/{id}/btw:
+    post:
+      tags:
+      - http::conversation
+      operationId: btw
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: integer
+          format: int64
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/BtwIn'
+        required: true
+      responses:
+        '200':
+          description: a throwaway interactive fork of the session answers; nothing is stored in the conversation and the worker is not touched
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/BtwOut'
+        '400': {}
+        '404': {}
+        '409':
+          description: no session yet, or the engine cannot fork a session
+        '504':
+          description: no answer within 120 seconds
+  /api/threads/{id}/command:
+    post:
+      tags:
+      - http::conversation
+      operationId: command
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: integer
+          format: int64
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/CommandIn'
+        required: true
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/CommandOut'
+        '400':
+          description: unknown, blocked or client-only command
+        '404': {}
+        '409':
+          description: 'agent busy, no worker, or (compact, clear) a form of the thread is open: answer or close the form first'
+  /api/threads/{id}/commands:
+    get:
+      tags:
+      - http::conversation
+      operationId: commands
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: integer
+          format: int64
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: '#/components/schemas/CommandView'
+        '404': {}
+  /api/threads/{id}/done:
+    post:
+      tags:
+      - http::topics
+      operationId: done
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: integer
+          format: int64
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ThreadRow'
+        '404': {}
+        '409':
+          description: tool running
+  /api/threads/{id}/engine:
+    post:
+      tags:
+      - http::topic_ops
+      operationId: engine
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: integer
+          format: int64
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/EngineIn'
+        required: true
+      responses:
+        '200':
+          description: applies is now (live worker restarted, from its summary or else from the record) or next_start; a marker of kind engine is added to the conversation; auto is true when this engine runs without any check of its commands
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/EngineOut'
+        '400':
+          description: unknown engine
+        '404': {}
+        '409':
+          description: the thread is done, the agent is working, waits for an answer, or still runs a background command or agent; the error names the reason and the engine is not changed
+  /api/threads/{id}/events:
+    get:
+      tags:
+      - http::conversation
+      operationId: events
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: integer
+          format: int64
+      - name: before_seq
+        in: path
+        required: true
+        schema:
+          type:
+          - integer
+          - 'null'
+          format: int64
+      - name: limit
+        in: path
+        required: true
+        schema:
+          type:
+          - integer
+          - 'null'
+          format: int64
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: '#/components/schemas/EventView'
+        '404': {}
+  /api/threads/{id}/held:
+    get:
+      tags:
+      - http::held
+      operationId: list
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: integer
+          format: int64
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: '#/components/schemas/HeldRow'
+        '404': {}
+  /api/threads/{id}/held/send:
+    post:
+      tags:
+      - http::held
+      operationId: send
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: integer
+          format: int64
+      responses:
+        '200':
+          description: '{event_id}: every held message goes now as one message'
+        '404': {}
+        '409':
+          description: nothing is queued
+  /api/threads/{id}/held/{held_id}:
+    delete:
+      tags:
+      - http::held
+      operationId: take_back
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: integer
+          format: int64
+      - name: held_id
+        in: path
+        required: true
+        schema:
+          type: integer
+          format: int64
+      responses:
+        '200':
+          description: '{text}: the message is taken back and was never sent'
+        '404': {}
+        '409':
+          description: already sent
+  /api/threads/{id}/history:
+    get:
+      tags:
+      - http::history
+      operationId: history
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: integer
+          format: int64
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: '#/components/schemas/HistoryEntry'
+        '404': {}
+  /api/threads/{id}/interrupt:
+    post:
+      tags:
+      - http::conversation
+      operationId: interrupt
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: integer
+          format: int64
+      responses:
+        '200': {}
+        '409':
+          description: no worker running
+  /api/threads/{id}/messages:
+    post:
+      tags:
+      - http::conversation
+      operationId: post_message
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: integer
+          format: int64
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/MessageIn'
+        required: true
+      responses:
+        '200':
+          description: with client_id, a second call with the same id for this thread returns the event already stored instead of sending twice
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/MessageOut'
+        '400':
+          description: empty, over 100000 bytes, or a Nier or blocked slash command
+        '404': {}
+        '409':
+          description: thread done or paused
+  /api/threads/{id}/messages/{event_id}:
+    delete:
+      tags:
+      - http::conversation
+      operationId: withdraw_message
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: integer
+          format: int64
+      - name: event_id
+        in: path
+        required: true
+        schema:
+          type: integer
+          format: int64
+      responses:
+        '200':
+          description: '{withdrawn}'
+        '404': {}
+        '409':
+          description: only a message that failed can be withdrawn
+  /api/threads/{id}/messages/{event_id}/retry:
+    post:
+      tags:
+      - http::conversation
+      operationId: retry_message
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: integer
+          format: int64
+      - name: event_id
+        in: path
+        required: true
+        schema:
+          type: integer
+          format: int64
+      responses:
+        '200':
+          description: '{queued}'
+        '404': {}
+        '409':
+          description: only a message that failed can be retried
+  /api/threads/{id}/mode:
+    post:
+      tags:
+      - http::topic_ops
+      operationId: mode
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: integer
+          format: int64
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ModeIn'
+        required: true
+      responses:
+        '200':
+          description: '{mode, effective}; effective is auto when this thread''s engine has no permission modes; the Claude workers of the topic restart with the new mode on the next message'
+        '400': {}
+        '404': {}
+        '409':
+          description: worker busy
+  /api/threads/{id}/model:
+    post:
+      tags:
+      - http::topic_ops
+      operationId: model
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: integer
+          format: int64
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ModelIn'
+        required: true
+      responses:
+        '200':
+          description: an absent field stays, null returns to the default of the thread's engine; applies is now, after_turn or next_start
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ModelOut'
+        '400':
+          description: model or effort outside the lists of the thread's engine
+        '404': {}
+        '409':
+          description: the thread's engine takes no model or effort from Nier
+        '500':
+          description: the model list could not be read
+  /api/threads/{id}/move:
+    post:
+      tags:
+      - http::topic_ops
+      operationId: move_thread
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: integer
+          format: int64
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/MoveThreadIn'
+        required: true
+      responses:
+        '200':
+          description: dry_run defaults to true; apply with dry_run false, undo through POST /api/sort/applied/{id}/undo
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ChangeOut'
+        '404': {}
+        '409':
+          description: the thread works or waits for an answer, is the only thread of its topic (move the topic instead, merge), or is already there
+  /api/threads/{id}/pause:
+    post:
+      tags:
+      - http::topics
+      operationId: pause
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: integer
+          format: int64
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ThreadRow'
+        '404': {}
+        '409':
+          description: tool running
+  /api/threads/{id}/read:
+    post:
+      tags:
+      - http::conversation
+      operationId: read
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: integer
+          format: int64
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ReadIn'
+        required: true
+      responses:
+        '200':
+          description: '{read_seq}: the thread is read up to this event seq (never moves back); no seq marks everything read'
+        '404': {}
+  /api/threads/{id}/rename:
+    post:
+      tags:
+      - http::topic_ops
+      operationId: rename_thread
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: integer
+          format: int64
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/RenameThreadIn'
+        required: true
+      responses:
+        '200':
+          description: dry_run defaults to true; apply with dry_run false, undo through POST /api/sort/applied/{id}/undo
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ChangeOut'
+        '400':
+          description: title empty, over 100 characters, or with a slash or newline
+        '404': {}
+        '409':
+          description: another thread of the topic has that title
+  /api/threads/{id}/resume:
+    post:
+      tags:
+      - http::topics
+      operationId: resume
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: integer
+          format: int64
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ThreadRow'
+        '404': {}
+  /api/threads/{id}/resume-full:
+    post:
+      tags:
+      - http::conversation
+      operationId: resume_full
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: integer
+          format: int64
+      responses:
+        '202':
+          description: '{resumed}: the worker restarted on the session the last idle swap stopped (full context, no bootstrap)'
+        '404': {}
+        '409':
+          description: the engine cannot resume, no swapped session, cleared or rewound since, thread done or paused, or the agent is working
+  /api/threads/{id}/rewind:
+    post:
+      tags:
+      - http::conversation
+      operationId: rewind
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: integer
+          format: int64
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/RewindIn'
+        required: true
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/RewindOut'
+        '404':
+          description: no such thread or visible user message
+        '409':
+          description: agent working or a prompt is open
+  /api/threads/{id}/subagents:
+    get:
+      tags:
+      - http::subagents
+      operationId: list
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: integer
+          format: int64
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: '#/components/schemas/SubAgentView'
+        '404': {}
+  /api/threads/{id}/tasks:
+    get:
+      tags:
+      - http::tasks
+      operationId: list
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: integer
+          format: int64
+      responses:
+        '200':
+          description: the agent's checklist since the current worker started, empty when none
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: '#/components/schemas/TaskLine'
+        '404': {}
+  /api/threads/{id}/unarchive:
+    post:
+      tags:
+      - http::topic_ops
+      operationId: unarchive_thread
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: integer
+          format: int64
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ArchiveThreadIn'
+        required: true
+      responses:
+        '200':
+          description: dry_run defaults to true; the thread goes back to the thread list
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ChangeOut'
+        '404': {}
+  /api/threads/{id}/warmups:
+    get:
+      tags:
+      - http::stats
+      operationId: warmups
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: integer
+          format: int64
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: '#/components/schemas/WarmupRow'
+        '404': {}
+  /api/todo/import:
+    post:
+      tags:
+      - http::items
+      operationId: import
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/TodoImportIn'
+        required: true
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ImportReport'
+        '400':
+          description: bad map key or target
+  /api/topics:
+    get:
+      tags:
+      - http::topics
+      operationId: list
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: '#/components/schemas/TopicView'
+        '401': {}
+    post:
+      tags:
+      - http::topics
+      operationId: create
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/CreateTopic'
+        required: true
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/TopicView'
+        '400':
+          description: unknown engine
+        '409':
+          description: exists
+  /api/topics/open:
+    post:
+      tags:
+      - http::topics
+      operationId: open
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/OpenTopic'
+        required: true
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/OpenOut'
+        '404': {}
+        '409':
+          description: ambiguous name; the error lists the candidates
+  /api/topics/{id}:
+    patch:
+      tags:
+      - http::topic_files
+      operationId: patch
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: integer
+          format: int64
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/InfoPatch'
+        required: true
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/TopicView'
+        '400':
+          description: goal over 300 chars, notes over 20 KB, bad doc_page
+        '404': {}
+  /api/topics/{id}/archive:
+    post:
+      tags:
+      - http::topics
+      operationId: archive
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: integer
+          format: int64
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/TopicView'
+        '404': {}
+        '409': {}
+  /api/topics/{id}/engine:
+    post:
+      tags:
+      - http::topic_ops
+      operationId: topic_engine
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: integer
+          format: int64
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/EngineIn'
+        required: true
+      responses:
+        '200':
+          description: changes only the engine new threads of the topic start on; existing threads keep theirs
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DefaultEngineOut'
+        '400':
+          description: unknown engine
+        '404': {}
+        '409':
+          description: the Chat topic
+  /api/topics/{id}/files:
+    get:
+      tags:
+      - http::topic_ops
+      operationId: files
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: integer
+          format: int64
+      - name: q
+        in: path
+        required: true
+        schema:
+          type:
+          - string
+          - 'null'
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  type: string
+        '404': {}
+  /api/topics/{id}/folder:
+    get:
+      tags:
+      - http::topic_files
+      operationId: list
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: integer
+          format: int64
+      - name: dir
+        in: path
+        required: true
+        schema:
+          type: string
+      responses:
+        '200':
+          description: dir is in, out, pending, work, scratch-out or outputs (out and scratch-out together); each entry says backed_up
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: '#/components/schemas/FileEntry'
+        '400':
+          description: bad dir
+        '404': {}
+  /api/topics/{id}/folder/in/{name}:
+    put:
+      tags:
+      - http::topic_files
+      operationId: upload
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: integer
+          format: int64
+      - name: name
+        in: path
+        required: true
+        schema:
+          type: string
+      - name: replace
+        in: path
+        required: true
+        schema:
+          type: boolean
+      requestBody:
+        content:
+          application/octet-stream:
+            schema:
+              type: array
+              items:
+                type: integer
+                format: int32
+                minimum: 0
+        required: true
+      responses:
+        '201':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Saved'
+        '400':
+          description: bad name
+        '404': {}
+        '409':
+          description: exists
+        '413': {}
+  /api/topics/{id}/folder/open:
+    post:
+      tags:
+      - http::topic_files
+      operationId: open
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: integer
+          format: int64
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/OpenIn'
+        required: true
+      responses:
+        '200':
+          description: '{opened: true}'
+        '400': {}
+        '404': {}
+        '409':
+          description: no display
+  /api/topics/{id}/folder/preview:
+    post:
+      tags:
+      - http::topic_files
+      operationId: preview
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: integer
+          format: int64
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/PreviewIn'
+        required: true
+      responses:
+        '200':
+          description: 'url is /preview/<token>: valid 60 s and for one load; allowed to a read-only person (it reads)'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PreviewOut'
+        '400':
+          description: path outside the topic or hidden
+        '404': {}
+        '413':
+          description: over raw_max_bytes
+  /api/topics/{id}/folder/raw:
+    get:
+      tags:
+      - http::topic_files
+      operationId: raw
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: integer
+          format: int64
+      - name: path
+        in: path
+        required: true
+        schema:
+          type: string
+      responses:
+        '200':
+          description: file bytes, content type by extension, inline, sandboxed
+          content:
+            application/octet-stream: {}
+        '400':
+          description: path outside the topic or hidden
+        '404': {}
+        '413':
+          description: over raw_max_bytes
+  /api/topics/{id}/items/send:
+    post:
+      tags:
+      - http::items
+      operationId: send
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: integer
+          format: int64
+      responses:
+        '200': {}
+        '404': {}
+  /api/topics/{id}/kind:
+    post:
+      tags:
+      - http::topics
+      operationId: set_kind
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: integer
+          format: int64
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/KindIn'
+        required: true
+      responses:
+        '200':
+          description: applied at once and logged; undo through POST /api/sort/applied/{id}/undo
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ChangeOut'
+        '400':
+          description: the general topic keeps its kind
+        '404': {}
+  /api/topics/{id}/outbox:
+    get:
+      tags:
+      - http::items
+      operationId: outbox
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: integer
+          format: int64
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: '#/components/schemas/ItemView'
+  /api/topics/{id}/permissions:
+    get:
+      tags:
+      - http::perm_rules
+      operationId: get
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: integer
+          format: int64
+      responses:
+        '200':
+          description: the permission mode and the rules saved by Allow always
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PermissionsView'
+        '404': {}
+  /api/topics/{id}/permissions/{rule_id}:
+    delete:
+      tags:
+      - http::perm_rules
+      operationId: remove
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: integer
+          format: int64
+      - name: rule_id
+        in: path
+        required: true
+        schema:
+          type: integer
+          format: int64
+      responses:
+        '200':
+          description: applies is now (idle or no worker), after_turn; a running worker restarts to forget the rule
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/RemovedOut'
+        '404': {}
+  /api/topics/{id}/split:
+    post:
+      tags:
+      - http::topic_ops
+      operationId: split
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: integer
+          format: int64
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/SplitIn'
+        required: true
+      responses:
+        '200':
+          description: dry_run defaults to true; each part makes a task topic and takes whole threads and at most one message range of another thread as its new thread; a topic left with no thread is archived; undo through POST /api/sort/applied/{id}/undo
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SplitOut'
+        '400':
+          description: bad name, unknown thread, a thread in two parts, a range that is not a span of its thread, or Chat losing its conversation
+        '404': {}
+        '409':
+          description: a name is taken, the topic is archived, or a thread works or waits for an answer
+  /api/topics/{id}/unarchive:
+    post:
+      tags:
+      - http::topics
+      operationId: unarchive
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: integer
+          format: int64
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/TopicView'
+        '404': {}
+  /api/transcripts/scan:
+    post:
+      tags:
+      - http::history
+      operationId: scan
+      requestBody:
+        description: optional, dry_run defaults to true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ScanIn'
+        required: true
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ScanReport'
+        '409':
+          description: private paths file unreadable
+  /api/transcripts/{id}/events:
+    get:
+      tags:
+      - http::history
+      operationId: events
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: integer
+          format: int64
+      - name: after
+        in: path
+        required: true
+        schema:
+          type:
+          - integer
+          - 'null'
+          format: int64
+      - name: limit
+        in: path
+        required: true
+        schema:
+          type:
+          - integer
+          - 'null'
+          format: int64
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: '#/components/schemas/EventView'
+        '404': {}
+  /api/update:
+    get:
+      tags:
+      - http::update
+      operationId: get
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/StatusView'
+    post:
+      tags:
+      - http::update
+      operationId: start
+      responses:
+        '202':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/StartedOut'
+        '404':
+          description: this machine does not update itself
+        '409':
+          description: an update is already running
+  /api/upkeep/culled:
+    post:
+      tags:
+      - http::upkeep
+      operationId: culled
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/RetentionIn'
+        required: true
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/CulledReport'
+  /api/upkeep/large:
+    post:
+      tags:
+      - http::upkeep
+      operationId: large
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/RetentionIn'
+        required: true
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/LargeReport'
+  /api/upkeep/retention:
+    post:
+      tags:
+      - http::upkeep
+      operationId: retention
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/RetentionIn'
+        required: true
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/RetentionReport'
+  /api/usage:
+    get:
+      tags:
+      - http::stats
+      operationId: usage
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/UsageView'
+        '500':
+          description: the usage source is not reachable
+  /api/workers:
+    get:
+      tags:
+      - http::workers
+      operationId: snapshot
+      responses:
+        '200':
+          description: map of thread id to {state, turn}; threads without a running worker are absent (cold)
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties:
+                  $ref: '#/components/schemas/WorkerSnapshot'
+                propertyNames:
+                  type: integer
+                  format: int64
+  /auth/sso:
+    get:
+      tags:
+      - http::auth
+      operationId: sso
+      parameters:
+      - name: code
+        in: query
+        required: true
+        schema:
+          type: string
+      responses:
+        '303':
+          description: sets the session cookie, redirects to /
+        '401':
+          description: bad code
+        '403':
+          description: user not allowed
+  /preview/{token}:
+    get:
+      tags:
+      - http::topic_files
+      operationId: preview_page
+      parameters:
+      - name: token
+        in: path
+        required: true
+        schema:
+          type: string
+      responses:
+        '200':
+          description: 'the file bytes once, content type by extension, Content-Security-Policy sandbox allow-scripts, no auth: the token is the credential'
+        '404':
+          description: unknown, used or expired token
+components:
+  schemas:
+    AcceptAllAgentIn:
+      type: object
+      properties:
+        dry_run:
+          type: boolean
+        run_id:
+          type:
+          - integer
+          - 'null'
+          format: int64
+      additionalProperties: false
+    AcceptAllIn:
+      type: object
+      properties:
+        dry_run:
+          type: boolean
+        run_id:
+          type:
+          - integer
+          - 'null'
+          format: int64
+    AcceptAllLine:
+      type: object
+      required:
+      - proposal_id
+      - action
+      - result
+      properties:
+        action:
+          type: string
+        proposal_id:
+          type: integer
+          format: int64
+        result:
+          type: string
+        target:
+          type:
+          - string
+          - 'null'
+    AcceptIn:
+      type: object
+      properties:
+        action:
+          type:
+          - string
+          - 'null'
+        dry_run:
+          type: boolean
+        target:
+          type:
+          - string
+          - 'null'
+      additionalProperties: false
+    AcceptOut:
+      type: object
+      required:
+      - dry_run
+      - proposal_id
+      - state
+      - change
+      properties:
+        change:
+          $ref: '#/components/schemas/ChangeOut'
+        dry_run:
+          type: boolean
+        proposal_id:
+          type: integer
+          format: int64
+        state:
+          type: string
+    ActivityTool:
+      type: object
+      required:
+      - id
+      - name
+      - arg
+      - res
+      - out
+      - running
+      - background
+      properties:
+        arg:
+          type: string
+        background:
+          type: boolean
+        id:
+          type: string
+        name:
+          type: string
+        out:
+          type: array
+          items:
+            type: string
+        res:
+          type: string
+        running:
+          type: boolean
+    ActivityView:
+      type: object
+      required:
+      - thread_id
+      - running
+      - verb
+      - started
+      - elapsed_ms
+      - tokens
+      - tools
+      - queued
+      properties:
+        catch_up:
+          oneOf:
+          - $ref: '#/components/schemas/CatchUpProgress'
+          - type: 'null'
+        elapsed_ms:
+          type: integer
+          format: int64
+        queued:
+          type: integer
+          format: int64
+        running:
+          type: boolean
+        started:
+          type: integer
+          format: int64
+        thread_id:
+          type: integer
+          format: int64
+        tokens:
+          type: integer
+          format: int64
+        tools:
+          type: array
+          items:
+            $ref: '#/components/schemas/ActivityTool'
+        verb:
+          type: string
+    AgentItem:
+      type: object
+      required:
+      - id
+      - kind
+      - short
+      - text
+      - state
+      - blocking
+      - created
+      - owner
+      - due
+      properties:
+        after_item:
+          type:
+          - integer
+          - 'null'
+          format: int64
+        blocking:
+          type: boolean
+        closed_line:
+          type:
+          - string
+          - 'null'
+        created:
+          type: integer
+          format: int64
+        due:
+          type: boolean
+        id:
+          type: integer
+          format: int64
+        kind:
+          type: string
+        not_before:
+          type:
+          - integer
+          - 'null'
+          format: int64
+        owner:
+          type: string
+        short:
+          type: string
+        state:
+          type: string
+        text:
+          type: string
+        topic_id:
+          type:
+          - integer
+          - 'null'
+          format: int64
+    AgentThread:
+      type: object
+      required:
+      - id
+      - title
+      - state
+      - archived
+      properties:
+        archived:
+          type: boolean
+        id:
+          type: integer
+          format: int64
+        last_activity:
+          type:
+          - integer
+          - 'null'
+          format: int64
+        state:
+          type: string
+        title:
+          type: string
+    AgentTopic:
+      type: object
+      required:
+      - id
+      - name
+      - kind
+      - state
+      - updated
+      - open_items
+      - blocking_items
+      - needs_you
+      - started
+      - default_engine
+      - threads
+      properties:
+        blocking_items:
+          type: integer
+          format: int64
+        default_engine:
+          type: string
+        doc_page:
+          type:
+          - string
+          - 'null'
+        goal:
+          type:
+          - string
+          - 'null'
+        id:
+          type: integer
+          format: int64
+        kind:
+          type: string
+        last_activity:
+          type:
+          - integer
+          - 'null'
+          format: int64
+        last_line:
+          type:
+          - string
+          - 'null'
+        moved_to:
+          oneOf:
+          - $ref: '#/components/schemas/MovedTo'
+          - type: 'null'
+        name:
+          type: string
+        needs_you:
+          type: boolean
+        notes:
+          type:
+          - string
+          - 'null'
+        open_items:
+          type: integer
+          format: int64
+        started:
+          type: boolean
+        state:
+          type: string
+        threads:
+          type: array
+          items:
+            $ref: '#/components/schemas/AgentThread'
+        updated:
+          type: integer
+          format: int64
+    AgentTranscript:
+      type: object
+      required:
+      - id
+      - engine
+      - session_id
+      - origin
+      - state
+      - started
+      - user_msgs
+      - bytes
+      - first_user
+      properties:
+        bytes:
+          type: integer
+          format: int64
+        cull_reason:
+          type:
+          - string
+          - 'null'
+        ended:
+          type:
+          - integer
+          - 'null'
+          format: int64
+        engine:
+          type: string
+        first_user:
+          type: array
+          items:
+            type: string
+        id:
+          type: integer
+          format: int64
+        origin:
+          type: string
+        session_id:
+          type: string
+        start_cwd:
+          type:
+          - string
+          - 'null'
+        started:
+          type: integer
+          format: int64
+        state:
+          type: string
+        thread_id:
+          type:
+          - integer
+          - 'null'
+          format: int64
+        title:
+          type:
+          - string
+          - 'null'
+        topic_id:
+          type:
+          - integer
+          - 'null'
+          format: int64
+        user_msgs:
+          type: integer
+          format: int64
+    AllHit:
+      type: object
+      required:
+      - kind
+      - topic_id
+      - topic_name
+      - ts
+      - snippet
+      - archived
+      properties:
+        archived:
+          type: boolean
+        event_id:
+          type:
+          - integer
+          - 'null'
+          format: int64
+        kind:
+          type: string
+        seq:
+          type:
+          - integer
+          - 'null'
+          format: int64
+        snippet:
+          type: string
+        thread_id:
+          type:
+          - integer
+          - 'null'
+          format: int64
+        thread_title:
+          type:
+          - string
+          - 'null'
+        topic_id:
+          type: integer
+          format: int64
+        topic_name:
+          type: string
+        transcript_id:
+          type:
+          - integer
+          - 'null'
+          format: int64
+        ts:
+          type: integer
+          format: int64
+    AnswerIn:
+      type: object
+      properties:
+        allow:
+          type:
+          - boolean
+          - 'null'
+        answers:
+          type:
+          - object
+          - 'null'
+          additionalProperties:
+            type: string
+          propertyNames:
+            type: string
+        choice:
+          type:
+          - string
+          - 'null'
+        text:
+          type:
+          - string
+          - 'null'
+    AnswerOut:
+      type: object
+      required:
+      - answered
+      - delivered
+      properties:
+        answered:
+          type: boolean
+        delivered:
+          type: boolean
+    AppSender:
+      oneOf:
+      - type: object
+        required:
+        - topic_id
+        - topic
+        - thread_id
+        - thread
+        - kind
+        properties:
+          kind:
+            type: string
+            enum:
+            - agent
+          thread:
+            type: string
+          thread_id:
+            type: integer
+            format: int64
+          topic:
+            type: string
+          topic_id:
+            type: integer
+            format: int64
+      - type: object
+        required:
+        - kind
+        properties:
+          kind:
+            type: string
+            enum:
+            - app
+    AppliedView:
+      type: object
+      required:
+      - id
+      - action
+      - actor
+      - applied
+      - summary
+      properties:
+        action:
+          type: string
+        actor:
+          type: string
+        applied:
+          type: integer
+          format: int64
+        id:
+          type: integer
+          format: int64
+        proposal_id:
+          type:
+          - integer
+          - 'null'
+          format: int64
+        summary:
+          type: string
+        target:
+          type:
+          - string
+          - 'null'
+        topic:
+          type:
+          - string
+          - 'null'
+        topic_id:
+          type:
+          - integer
+          - 'null'
+          format: int64
+        undone:
+          type:
+          - integer
+          - 'null'
+          format: int64
+    ArchiveThreadIn:
+      type: object
+      properties:
+        dry_run:
+          type: boolean
+    AttachIn:
+      type: object
+      required:
+      - topic
+      properties:
+        dry_run:
+          type: boolean
+        thread:
+          type:
+          - string
+          - 'null'
+        topic:
+          type: string
+      additionalProperties: false
+    BootHealthOut:
+      type: object
+      required:
+      - ok
+      - phase
+      - step
+      - since
+      - pid
+      - build
+      - api
+      - error
+      properties:
+        api:
+          type: integer
+          format: int32
+          minimum: 0
+        build:
+          type: string
+        done:
+          type:
+          - integer
+          - 'null'
+          format: int64
+          minimum: 0
+        error:
+          type: string
+        io:
+          type:
+          - integer
+          - 'null'
+          format: int64
+          minimum: 0
+        ok:
+          type: boolean
+        pending:
+          type: array
+          items:
+            type: integer
+            format: int64
+        phase:
+          $ref: '#/components/schemas/HealthPhase'
+        pid:
+          type: integer
+          format: int32
+          minimum: 0
+        since:
+          type: integer
+          format: int64
+        step:
+          $ref: '#/components/schemas/BootStep'
+        total:
+          type:
+          - integer
+          - 'null'
+          format: int64
+          minimum: 0
+    BootStep:
+      type: string
+      enum:
+      - open
+      - backup
+      - migrate
+      - startup
+    BtwIn:
+      type: object
+      required:
+      - question
+      properties:
+        question:
+          type: string
+    BtwOut:
+      type: object
+      required:
+      - answer
+      properties:
+        answer:
+          type: string
+    CatchUpProgress:
+      type: object
+      description: Bytes of the transcript read since the worker was re-attached, out of the bytes it gained while Nier was away.
+      required:
+      - done
+      - total
+      properties:
+        done:
+          type: integer
+          format: int64
+          minimum: 0
+        total:
+          type: integer
+          format: int64
+          minimum: 0
+    ChangeOut:
+      type: object
+      required:
+      - dry_run
+      - changed
+      - action
+      - summary
+      - plan
+      properties:
+        action:
+          type: string
+        changed:
+          type: boolean
+        dry_run:
+          type: boolean
+        hint:
+          type:
+          - string
+          - 'null'
+        id:
+          type:
+          - integer
+          - 'null'
+          format: int64
+        plan:
+          type: array
+          items:
+            type: string
+        summary:
+          type: string
+        topic_id:
+          type:
+          - integer
+          - 'null'
+          format: int64
+        transcript_ids:
+          type: array
+          items:
+            type: integer
+            format: int64
+    ChatOut:
+      type: object
+      required:
+      - topic_id
+      - thread_id
+      properties:
+        thread_id:
+          type: integer
+          format: int64
+        topic_id:
+          type: integer
+          format: int64
+    ChildPage:
+      type: object
+      required:
+      - path
+      - title
+      properties:
+        path:
+          type: string
+        summary:
+          type:
+          - string
+          - 'null'
+        title:
+          type: string
+    Choice:
+      type: object
+      required:
+      - id
+      - label
+      properties:
+        id:
+          type: string
+        label:
+          type: string
+    CloseIn:
+      type: object
+      properties:
+        dry_run:
+          type: boolean
+        note:
+          type:
+          - string
+          - 'null'
+      additionalProperties: false
+    ClosedItem:
+      type: object
+      required:
+      - id
+      - kind
+      - short
+      - text
+      - topic_id
+      - state
+      - line
+      - fail
+      - can_run_again
+      - sudo
+      - owner
+      - at
+      properties:
+        at:
+          type: integer
+          format: int64
+          description: When it was closed (ms).
+        by:
+          type:
+          - string
+          - 'null'
+          description: '`person`, `agent` or `nier`; null when no closer was recorded.'
+        can_run_again:
+          type: boolean
+          description: A script whose last run failed, which can be run again.
+        fail:
+          type: boolean
+        id:
+          type: integer
+          format: int64
+        kind:
+          type: string
+        line:
+          type: string
+          description: 'What closing it did ("applied: ...", "sent to art", "replied"); `dismissed` for an item dismissed without one.'
+        owner:
+          type: string
+        short:
+          type: string
+        state:
+          type: string
+          description: '`closed` or `dismissed`.'
+        sudo:
+          type: boolean
+          description: Running it again asks for the password first.
+        text:
+          type: string
+        topic_id:
+          type: integer
+          format: int64
+    ClosedView:
+      type: object
+      required:
+      - line
+      - fail
+      - blocking
+      - log
+      properties:
+        blocking:
+          type: boolean
+        fail:
+          type: boolean
+        line:
+          type: string
+        log:
+          type: array
+          items:
+            type: string
+    CommandIn:
+      type: object
+      required:
+      - name
+      properties:
+        arg:
+          type:
+          - string
+          - 'null'
+        name:
+          type: string
+    CommandOut:
+      type: object
+      required:
+      - done
+      properties:
+        done:
+          type: boolean
+        note:
+          type:
+          - string
+          - 'null'
+    CommandView:
+      type: object
+      required:
+      - name
+      - desc
+      - kind
+      - client
+      properties:
+        client:
+          type: boolean
+        desc:
+          type: string
+        kind:
+          type: string
+        name:
+          type: string
+    CommitView:
+      type: object
+      required:
+      - hash
+      - subject
+      - date
+      properties:
+        date:
+          type: integer
+          format: int64
+        hash:
+          type: string
+        subject:
+          type: string
+    CreateIn:
+      type: object
+      required:
+      - name
+      - kind
+      properties:
+        dry_run:
+          type: boolean
+        engine:
+          type:
+          - string
+          - 'null'
+        goal:
+          type:
+          - string
+          - 'null'
+        kind:
+          type: string
+        name:
+          type: string
+        state:
+          type:
+          - string
+          - 'null'
+      additionalProperties: false
+    CreateItemIn:
+      type: object
+      required:
+      - topic
+      - kind
+      - text
+      - owner
+      properties:
+        after_item:
+          type:
+          - integer
+          - 'null'
+          format: int64
+          description: 'owner `agent` only: the to-do is due once this item is over.'
+        dry_run:
+          type: boolean
+        kind:
+          type: string
+        not_before:
+          type:
+          - string
+          - 'null'
+          description: 'owner `agent` only: the to-do is not due before this date.'
+        owner:
+          $ref: '#/components/schemas/Owner'
+          description: '`person`: the user must do or check it (their Later list); `agent`: a to-do for the topic''s sessions, shown with its tasks.'
+        text:
+          type: string
+        topic:
+          type: string
+      additionalProperties: false
+    CreateTopic:
+      type: object
+      required:
+      - name
+      - kind
+      properties:
+        engine:
+          type:
+          - string
+          - 'null'
+        kind:
+          $ref: '#/components/schemas/TopicKind'
+        name:
+          type: string
+        parent_topic:
+          type:
+          - integer
+          - 'null'
+          format: int64
+    CullIn:
+      type: object
+      required:
+      - reason
+      properties:
+        dry_run:
+          type: boolean
+        reason:
+          type: string
+      additionalProperties: false
+    Culled:
+      type: object
+      required:
+      - empty
+      - aborted
+      - internal
+      - mirror
+      properties:
+        aborted:
+          type: integer
+          format: int64
+        empty:
+          type: integer
+          format: int64
+        internal:
+          type: integer
+          format: int64
+        mirror:
+          type: integer
+          format: int64
+    CulledReport:
+      type: object
+      required:
+      - dry_run
+      - sessions
+      - files
+      - bytes
+      - skipped
+      properties:
+        bytes:
+          type: integer
+          format: int64
+        dry_run:
+          type: boolean
+        files:
+          type: integer
+          minimum: 0
+        sessions:
+          type: integer
+          minimum: 0
+        skipped:
+          type: integer
+          minimum: 0
+    DefaultEngineOut:
+      type: object
+      required:
+      - default_engine
+      properties:
+        default_engine:
+          type: string
+    Deletion:
+      type: object
+      required:
+      - topic_id
+      - path
+      - age_days
+      properties:
+        age_days:
+          type: integer
+          format: int64
+        path:
+          type: string
+        topic_id:
+          type: integer
+          format: int64
+    DiskView:
+      type: object
+      required:
+      - full
+      - low
+      - free_bytes
+      - path
+      properties:
+        free_bytes:
+          type: integer
+          format: int64
+          minimum: 0
+        full:
+          type: boolean
+        low:
+          type: boolean
+        path:
+          type: string
+    DryRunIn:
+      type: object
+      properties:
+        dry_run:
+          type: boolean
+      additionalProperties: false
+    Edits:
+      type: object
+      properties:
+        action:
+          type:
+          - string
+          - 'null'
+        target:
+          type:
+          - string
+          - 'null'
+    EngineIn:
+      type: object
+      required:
+      - engine
+      properties:
+        engine:
+          type: string
+    EngineOut:
+      type: object
+      required:
+      - engine
+      - applies
+      - auto
+      properties:
+        applies:
+          type: string
+        auto:
+          type: boolean
+        engine:
+          type: string
+    EngineView:
+      type: object
+      required:
+      - name
+      - label
+      - capabilities
+      - models
+      - efforts
+      properties:
+        capabilities:
+          type: array
+          items:
+            type: string
+        default_effort:
+          type:
+          - string
+          - 'null'
+        default_model:
+          type:
+          - string
+          - 'null'
+        efforts:
+          type: array
+          items:
+            type: string
+        label:
+          type: string
+        models:
+          type: array
+          items:
+            $ref: '#/components/schemas/ModelChoice'
+        models_error:
+          type:
+          - string
+          - 'null'
+        name:
+          type: string
+    EventView:
+      type: object
+      required:
+      - id
+      - thread_id
+      - seq
+      - ts
+      - kind
+      - role
+      - body
+      properties:
+        body: {}
+        from_app:
+          oneOf:
+          - $ref: '#/components/schemas/AppSender'
+          - type: 'null'
+        id:
+          type: integer
+          format: int64
+        kind:
+          type: string
+        role:
+          type: string
+        seq:
+          type: integer
+          format: int64
+        thread_id:
+          type: integer
+          format: int64
+        ts:
+          type: integer
+          format: int64
+    FileEntry:
+      type: object
+      required:
+      - path
+      - size
+      - mtime
+      - dir
+      - backed_up
+      properties:
+        backed_up:
+          type: boolean
+        dir:
+          type: string
+        mtime:
+          type: integer
+          format: int64
+        path:
+          type: string
+        size:
+          type: integer
+          format: int64
+    FolderRow:
+      type: object
+      required:
+      - id
+      - topic_id
+      - path
+      - kind
+      properties:
+        id:
+          type: integer
+          format: int64
+        kind:
+          type: string
+        moved_at:
+          type:
+          - integer
+          - 'null'
+          format: int64
+        path:
+          type: string
+        topic_id:
+          type: integer
+          format: int64
+    Front:
+      type: object
+      properties:
+        name:
+          type:
+          - string
+          - 'null'
+        status:
+          type:
+          - string
+          - 'null'
+        summary:
+          type:
+          - string
+          - 'null'
+    GroupAttachIn:
+      type: object
+      required:
+      - group
+      - topic
+      properties:
+        dry_run:
+          type: boolean
+        group:
+          type: string
+        thread:
+          type:
+          - string
+          - 'null'
+        topic:
+          type: string
+      additionalProperties: false
+    HealthOut:
+      type: object
+      required:
+      - ok
+      - phase
+      - pid
+      - workers
+      - db
+      - disk_full
+      - disk_free
+      - delivering
+      - build
+      - api
+      properties:
+        api:
+          type: integer
+          format: int32
+          minimum: 0
+        as_of:
+          type:
+          - integer
+          - 'null'
+          format: int64
+        build:
+          type: string
+        db:
+          type: boolean
+        delivering:
+          type: integer
+          minimum: 0
+        disk_free:
+          type: integer
+          format: int64
+          minimum: 0
+        disk_full:
+          type: boolean
+        mirror:
+          type:
+          - boolean
+          - 'null'
+        ok:
+          type: boolean
+        phase:
+          $ref: '#/components/schemas/HealthPhase'
+        pid:
+          type: integer
+          format: int32
+          minimum: 0
+        workers:
+          type: integer
+          minimum: 0
+    HealthPhase:
+      type: string
+      enum:
+      - migrating
+      - ready
+    HeldRow:
+      type: object
+      required:
+      - id
+      - text
+      - created
+      properties:
+        created:
+          type: integer
+          format: int64
+        id:
+          type: integer
+          format: int64
+        text:
+          type: string
+    HistoryEntry:
+      type: object
+      required:
+      - transcript_id
+      - engine
+      - session_id
+      - origin
+      - started
+      - user_msgs
+      - events
+      - import_state
+      properties:
+        ended:
+          type:
+          - integer
+          - 'null'
+          format: int64
+        engine:
+          type: string
+        events:
+          type: integer
+          format: int64
+        import_state:
+          type: string
+        last_change:
+          type:
+          - integer
+          - 'null'
+          format: int64
+        origin:
+          type: string
+        session_id:
+          type: string
+        settles_at:
+          type:
+          - integer
+          - 'null'
+          format: int64
+        started:
+          type: integer
+          format: int64
+        title:
+          type:
+          - string
+          - 'null'
+        transcript_id:
+          type: integer
+          format: int64
+        user_msgs:
+          type: integer
+          format: int64
+    ImportIn:
+      type: object
+      properties:
+        dry_run:
+          type: boolean
+        map:
+          type: object
+          additionalProperties:
+            type: string
+          propertyNames:
+            type: string
+      additionalProperties: false
+    ImportReport:
+      type: object
+      required:
+      - dry_run
+      - lines
+      - created_topics
+      - added
+      - adopted
+      - skipped_other_owner
+      properties:
+        added:
+          type: integer
+          minimum: 0
+        adopted:
+          type: integer
+          minimum: 0
+        created_topics:
+          type: integer
+          minimum: 0
+        dry_run:
+          type: boolean
+        lines:
+          type: array
+          items:
+            $ref: '#/components/schemas/PlanLine'
+        skipped_other_owner:
+          type: integer
+          minimum: 0
+    IndexEntry:
+      type: object
+      required:
+      - path
+      - title
+      - tools
+      - children
+      properties:
+        audience:
+          type:
+          - string
+          - 'null'
+        children:
+          type: array
+          items:
+            $ref: '#/components/schemas/ChildPage'
+        path:
+          type: string
+        status:
+          type:
+          - string
+          - 'null'
+        summary:
+          type:
+          - string
+          - 'null'
+        title:
+          type: string
+        tools:
+          type: array
+          items:
+            type: string
+    IndexSection:
+      type: object
+      required:
+      - id
+      - title
+      - entries
+      properties:
+        entries:
+          type: array
+          items:
+            $ref: '#/components/schemas/IndexEntry'
+        id:
+          type: string
+        title:
+          type: string
+    InfoIn:
+      type: object
+      properties:
+        doc_page:
+          type:
+          - string
+          - 'null'
+        dry_run:
+          type: boolean
+        goal:
+          type:
+          - string
+          - 'null'
+        notes:
+          type:
+          - string
+          - 'null'
+      additionalProperties: false
+    InfoPatch:
+      type: object
+      properties:
+        doc_page:
+          type:
+          - string
+          - 'null'
+        goal:
+          type:
+          - string
+          - 'null'
+        notes:
+          type:
+          - string
+          - 'null'
+    ItemAnswer:
+      type: object
+      properties:
+        also:
+          type:
+          - string
+          - 'null'
+        answers:
+          type:
+          - object
+          - 'null'
+          additionalProperties:
+            type: string
+          propertyNames:
+            type: string
+        choice:
+          type:
+          - string
+          - 'null'
+        note:
+          type:
+          - string
+          - 'null'
+        text:
+          type:
+          - string
+          - 'null'
+        topic_id:
+          type:
+          - integer
+          - 'null'
+          format: int64
+    ItemOut:
+      type: object
+      required:
+      - dry_run
+      - changed
+      properties:
+        changed:
+          type: boolean
+        dry_run:
+          type: boolean
+        hint:
+          type:
+          - string
+          - 'null'
+        id:
+          type:
+          - integer
+          - 'null'
+          format: int64
+        item:
+          oneOf:
+          - $ref: '#/components/schemas/AgentItem'
+          - type: 'null'
+        plan:
+          type: array
+          items:
+            type: string
+    ItemResult:
+      type: object
+      required:
+      - summary
+      - created
+      properties:
+        created:
+          type: boolean
+        name:
+          type:
+          - string
+          - 'null'
+        summary:
+          type: string
+        thread_id:
+          type:
+          - integer
+          - 'null'
+          format: int64
+        topic_id:
+          type:
+          - integer
+          - 'null'
+          format: int64
+    ItemView:
+      type: object
+      required:
+      - id
+      - kind
+      - text
+      - short
+      - topic_id
+      - thread_id
+      - blocking
+      - state
+      - created
+      - choices
+      - allow_other
+      - sudo
+      - topic_closed
+      - owner
+      - after
+      properties:
+        after:
+          type: array
+          items:
+            type: integer
+            format: int64
+          description: Ids of the items this one comes after.
+        allow_other:
+          type: boolean
+        blocking:
+          type: boolean
+        body:
+          type:
+          - string
+          - 'null'
+        choices:
+          type: array
+          items:
+            $ref: '#/components/schemas/Choice'
+        closed:
+          oneOf:
+          - $ref: '#/components/schemas/ClosedView'
+          - type: 'null'
+        cmd:
+          type:
+          - string
+          - 'null'
+        created:
+          type: integer
+          format: int64
+        event_id:
+          type:
+          - integer
+          - 'null'
+          format: int64
+        id:
+          type: integer
+          format: int64
+        kind:
+          type: string
+        name:
+          type:
+          - string
+          - 'null'
+        origin:
+          type:
+          - string
+          - 'null'
+          description: '`auto` for an item Nier made from a question or to-do left in a reply (the reply''s event is `event_id`, the sentence is `body`), `task` for a task from a checklist; null otherwise.'
+        owner:
+          type: string
+          description: '`person`: the person''s to-do (Later, needs you); `agent`: a session''s own to-do, shown with the topic''s tasks.'
+        plain:
+          type:
+          - string
+          - 'null'
+          description: A plain-words line for a permission (what the tool does); null when the tool has none.
+        plan:
+          type:
+          - string
+          - 'null'
+          description: The plan (markdown) of a plan approval; null for every other item.
+        preface:
+          type:
+          - string
+          - 'null'
+          description: The assistant text Claude Code drew above an open question but has not yet written to its transcript; null for every other item.
+        progress:
+          type:
+          - integer
+          - 'null'
+          format: int32
+          description: 0 to 5.
+          minimum: 0
+        questions: {}
+        result:
+          oneOf:
+          - $ref: '#/components/schemas/ItemResult'
+          - type: 'null'
+        run:
+          oneOf:
+          - $ref: '#/components/schemas/RunView'
+          - type: 'null'
+        run_note:
+          type:
+          - string
+          - 'null'
+        selected:
+          oneOf:
+          - $ref: '#/components/schemas/Selected'
+          - type: 'null'
+        short:
+          type: string
+        similar:
+          oneOf:
+          - $ref: '#/components/schemas/SimilarTopic'
+          - type: 'null'
+        source:
+          oneOf:
+          - $ref: '#/components/schemas/SourceRef'
+          - type: 'null'
+        state:
+          type: string
+        sudo:
+          type: boolean
+        task_note:
+          type:
+          - string
+          - 'null'
+        task_state:
+          oneOf:
+          - $ref: '#/components/schemas/TaskState'
+            description: '`todo` or `run` for a task (an agent''s own to-do); null for other items. A closed item is done, whatever this says.'
+          - type: 'null'
+        text:
+          type: string
+        thread_id:
+          type: integer
+          format: int64
+        tool:
+          oneOf:
+          - $ref: '#/components/schemas/ToolView'
+          - type: 'null'
+        topic_closed:
+          type: boolean
+        topic_id:
+          type: integer
+          format: int64
+        wait:
+          oneOf:
+          - $ref: '#/components/schemas/WaitView'
+            description: What an agent's own to-do waits for; null without a wait and for every other item.
+          - type: 'null'
+        what:
+          type:
+          - string
+          - 'null'
+    KindIn:
+      type: object
+      required:
+      - kind
+      properties:
+        kind:
+          $ref: '#/components/schemas/TopicKind'
+    LargeMove:
+      type: object
+      required:
+      - topic_id
+      - path
+      - size
+      - to
+      - status
+      properties:
+        path:
+          type: string
+        size:
+          type: integer
+          format: int64
+        status:
+          type: string
+        to:
+          type: string
+        topic_id:
+          type: integer
+          format: int64
+    LargeReport:
+      type: object
+      required:
+      - dry_run
+      - moves
+      - moved
+      - bytes
+      properties:
+        bytes:
+          type: integer
+          format: int64
+        dry_run:
+          type: boolean
+        moved:
+          type: integer
+          minimum: 0
+        moves:
+          type: array
+          items:
+            $ref: '#/components/schemas/LargeMove'
+    LowDiskReport:
+      type: object
+      required:
+      - mode
+      - dry_run
+      - free_before
+      - freed
+      - removed
+      - not_needed
+      - kept_process
+      - kept_live
+      - kept_recent
+      - errors
+      - entries
+      - skipped
+      properties:
+        dry_run:
+          type: boolean
+        entries:
+          type: array
+          items:
+            $ref: '#/components/schemas/SweepEntry'
+        errors:
+          type: integer
+          minimum: 0
+        free_before:
+          type: integer
+          format: int64
+          minimum: 0
+        freed:
+          type: integer
+          format: int64
+          minimum: 0
+        kept_live:
+          type: integer
+          minimum: 0
+        kept_process:
+          type: integer
+          minimum: 0
+        kept_recent:
+          type: integer
+          minimum: 0
+        mode:
+          $ref: '#/components/schemas/Mode'
+        not_needed:
+          type: integer
+          minimum: 0
+        removed:
+          type: integer
+          minimum: 0
+        skipped:
+          type: array
+          items:
+            $ref: '#/components/schemas/SweepSkip'
+    MeView:
+      type: object
+      required:
+      - read_only
+      - mirror
+      properties:
+        as_of:
+          type:
+          - integer
+          - 'null'
+          format: int64
+        host_label:
+          type:
+          - string
+          - 'null'
+        mirror:
+          type: boolean
+        read_only:
+          type: boolean
+    MergeIn:
+      type: object
+      required:
+      - into
+      properties:
+        dry_run:
+          type: boolean
+        into:
+          type: string
+      additionalProperties: false
+    MessageIn:
+      type: object
+      required:
+      - text
+      properties:
+        client_id:
+          type:
+          - string
+          - 'null'
+        now:
+          type:
+          - boolean
+          - 'null'
+        text:
+          type: string
+    MessageOut:
+      type: object
+      properties:
+        event_id:
+          type:
+          - integer
+          - 'null'
+          format: int64
+        held_id:
+          type:
+          - integer
+          - 'null'
+          format: int64
+        overtaken:
+          type: array
+          items:
+            type: integer
+            format: int64
+    Mode:
+      type: string
+      enum:
+      - low
+      - urgent
+      - size
+    ModeIn:
+      type: object
+      required:
+      - mode
+      properties:
+        mode:
+          type: string
+    ModelChoice:
+      type: object
+      required:
+      - id
+      - label
+      - group
+      properties:
+        group:
+          type: string
+        id:
+          type: string
+        label:
+          type: string
+        provider:
+          type:
+          - string
+          - 'null'
+    ModelIn:
+      type: object
+      properties:
+        effort:
+          type:
+          - string
+          - 'null'
+        model:
+          type:
+          - string
+          - 'null'
+    ModelOut:
+      type: object
+      required:
+      - applies
+      properties:
+        applies:
+          type: string
+        effort:
+          type:
+          - string
+          - 'null'
+        model:
+          type:
+          - string
+          - 'null'
+    MoveEventsIn:
+      type: object
+      required:
+      - from_event
+      - to_thread
+      properties:
+        dry_run:
+          type: boolean
+        from_event:
+          type: integer
+          format: int64
+        to_event:
+          type:
+          - integer
+          - 'null'
+          format: int64
+        to_thread:
+          type: integer
+          format: int64
+      additionalProperties: false
+    MoveIn:
+      type: object
+      required:
+      - area
+      properties:
+        area:
+          type: string
+        dry_run:
+          type: boolean
+        thread_name:
+          type:
+          - string
+          - 'null'
+      additionalProperties: false
+    MoveThreadIn:
+      type: object
+      required:
+      - to
+      properties:
+        dry_run:
+          type: boolean
+        to:
+          type: string
+      additionalProperties: false
+    MovedTo:
+      type: object
+      required:
+      - topic_id
+      - thread_id
+      properties:
+        thread_id:
+          type: integer
+          format: int64
+        topic_id:
+          type: integer
+          format: int64
+    OpenIn:
+      type: object
+      required:
+      - path
+      properties:
+        path:
+          type: string
+    OpenOut:
+      type: object
+      required:
+      - id
+      - folder
+      - created
+      - live_worker
+      properties:
+        created:
+          type: boolean
+        folder:
+          type: string
+        id:
+          type: integer
+          format: int64
+        live_worker:
+          type: boolean
+    OpenTopic:
+      type: object
+      required:
+      - name
+      properties:
+        create:
+          type: boolean
+        name:
+          type: string
+    Owner:
+      type: string
+      description: 'Who an item is for: the person (Later, needs you) or the agent sessions of its topic (their own to-do).'
+      enum:
+      - person
+      - agent
+    OwnerIn:
+      type: object
+      required:
+      - owner
+      properties:
+        dry_run:
+          type: boolean
+        owner:
+          $ref: '#/components/schemas/Owner'
+          description: '`person`: the user''s Later list; `agent`: a to-do for the topic''s sessions.'
+      additionalProperties: false
+    PageView:
+      type: object
+      required:
+      - repo
+      - path
+      - title
+      - text
+      - size
+      - mtime
+      properties:
+        front:
+          oneOf:
+          - $ref: '#/components/schemas/Front'
+          - type: 'null'
+        mtime:
+          type: integer
+          format: int64
+        path:
+          type: string
+        repo:
+          type: string
+        size:
+          type: integer
+          format: int64
+        text:
+          type: string
+        title:
+          type: string
+    PendingView:
+      type: object
+      required:
+      - id
+      - thread_id
+      - kind
+      - summary
+      - choices
+      - allow_other
+      - payload
+      - created
+      - needs_you
+      properties:
+        allow_other:
+          type: boolean
+        choices:
+          type: array
+          items:
+            $ref: '#/components/schemas/Choice'
+        created:
+          type: integer
+          format: int64
+        id:
+          type: integer
+          format: int64
+        kind:
+          type: string
+        needs_you:
+          type: boolean
+        payload: {}
+        summary:
+          type: string
+        thread_id:
+          type: integer
+          format: int64
+    PermissionsView:
+      type: object
+      required:
+      - mode
+      - rules
+      properties:
+        mode:
+          type: string
+        rules:
+          type: array
+          items:
+            $ref: '#/components/schemas/RuleView'
+    Phase:
+      type: string
+      enum:
+      - running
+      - done
+      - failed
+      - rolled_back
+    PinIn:
+      type: object
+      required:
+      - pinned
+      properties:
+        pinned:
+          type: boolean
+    PlanLine:
+      type: object
+      required:
+      - file
+      - line
+      - text
+      - kind
+      - target
+      - action
+      properties:
+        action:
+          type: string
+        file:
+          type: string
+        kind:
+          type: string
+        line:
+          type: integer
+          format: int64
+        skipped:
+          type:
+          - string
+          - 'null'
+        target:
+          $ref: '#/components/schemas/Target'
+        text:
+          type: string
+    PoolCap:
+      type: object
+      required:
+      - name
+      - used_pct
+      properties:
+        name:
+          type: string
+        resets_at:
+          type:
+          - integer
+          - 'null'
+          format: int64
+        used_pct:
+          type: number
+          format: double
+    PoolDay:
+      type: object
+      required:
+      - ts
+      - account_pct
+      - eur
+      properties:
+        account_pct:
+          type: number
+          format: double
+        eur:
+          type: number
+          format: double
+        ts:
+          type: integer
+          format: int64
+    PoolFamily:
+      type: object
+      required:
+      - name
+      - today_pct
+      - today_eur
+      - week_pct
+      - week_eur
+      - days
+      - serving
+      - total
+      - on_credits
+      - banked
+      - caps
+      - status
+      properties:
+        banked:
+          type: integer
+          format: int64
+        caps:
+          type: array
+          items:
+            $ref: '#/components/schemas/PoolCap'
+        days:
+          type: array
+          items:
+            $ref: '#/components/schemas/PoolDay'
+        forecast:
+          oneOf:
+          - $ref: '#/components/schemas/PoolForecast'
+          - type: 'null'
+        name:
+          type: string
+        on_credits:
+          type: integer
+          format: int64
+        serving:
+          type: integer
+          format: int64
+        status:
+          $ref: '#/components/schemas/PoolStatus'
+        today_eur:
+          type: number
+          format: double
+        today_pct:
+          type: number
+          format: double
+        total:
+          type: integer
+          format: int64
+        week_eur:
+          type: number
+          format: double
+        week_pct:
+          type: number
+          format: double
+        why:
+          type:
+          - string
+          - 'null'
+    PoolForecast:
+      type: object
+      required:
+      - left_accounts
+      - holds_with_banked
+      properties:
+        dry_at:
+          type:
+          - integer
+          - 'null'
+          format: int64
+        holds_with_banked:
+          type: boolean
+        left_accounts:
+          type: number
+          format: double
+        next_week_have:
+          type:
+          - number
+          - 'null'
+          format: double
+        next_week_needed:
+          type:
+          - number
+          - 'null'
+          format: double
+        shortfall_pct:
+          type:
+          - number
+          - 'null'
+          format: double
+    PoolStatus:
+      type: string
+      enum:
+      - green
+      - amber
+      - red
+    PreviewIn:
+      type: object
+      required:
+      - path
+      properties:
+        path:
+          type: string
+    PreviewOut:
+      type: object
+      required:
+      - url
+      properties:
+        url:
+          type: string
+    ProposalRow:
+      type: object
+      required:
+      - id
+      - run_id
+      - subject
+      - action
+      - reason
+      - state
+      - created
+      properties:
+        action:
+          type: string
+        applied_note:
+          type:
+          - string
+          - 'null'
+        created:
+          type: integer
+          format: int64
+        decided:
+          type:
+          - integer
+          - 'null'
+          format: int64
+        group_key:
+          type:
+          - string
+          - 'null'
+        id:
+          type: integer
+          format: int64
+        reason:
+          type: string
+        run_id:
+          type: integer
+          format: int64
+        state:
+          type: string
+        subject:
+          type: string
+        target:
+          type:
+          - string
+          - 'null'
+        topic_id:
+          type:
+          - integer
+          - 'null'
+          format: int64
+        topic_state:
+          type:
+          - string
+          - 'null'
+        transcript_ids:
+          type:
+          - string
+          - 'null'
+    ProposalView:
+      allOf:
+      - $ref: '#/components/schemas/ProposalRow'
+      - type: object
+        required:
+        - topic
+        properties:
+          topic:
+            type: string
+    ProposeIn:
+      type: object
+      properties:
+        dry_run:
+          type: boolean
+      additionalProperties: false
+    PutSlots:
+      type: object
+      required:
+      - slots
+      properties:
+        slots:
+          type: array
+          items:
+            type:
+            - integer
+            - 'null'
+            format: int64
+    ReadIn:
+      type: object
+      properties:
+        seq:
+          type:
+          - integer
+          - 'null'
+          format: int64
+    RefreshOut:
+      type: object
+      required:
+      - ok
+      - outcome
+      properties:
+        ok:
+          type: boolean
+        outcome:
+          type: string
+    RefuseIn:
+      type: object
+      properties:
+        dry_run:
+          type: boolean
+        reason:
+          type:
+          - string
+          - 'null'
+      additionalProperties: false
+    RemovedOut:
+      type: object
+      required:
+      - removed
+      - applies
+      properties:
+        applies:
+          type: string
+        removed:
+          type: boolean
+    RenameIn:
+      type: object
+      required:
+      - name
+      properties:
+        dry_run:
+          type: boolean
+        name:
+          type: string
+      additionalProperties: false
+    RenameThreadIn:
+      type: object
+      required:
+      - title
+      properties:
+        dry_run:
+          type: boolean
+        title:
+          type: string
+      additionalProperties: false
+    ReopenIn:
+      type: object
+      properties:
+        dry_run:
+          type: boolean
+      additionalProperties: false
+    RepoIndex:
+      type: object
+      required:
+      - repo
+      - sections
+      properties:
+        repo:
+          type: string
+        sections:
+          type: array
+          items:
+            $ref: '#/components/schemas/IndexSection'
+    RepoInfo:
+      type: object
+      required:
+      - name
+      - available
+      - kind
+      properties:
+        available:
+          type: boolean
+        kind:
+          type: string
+        name:
+          type: string
+    RetentionIn:
+      type: object
+      properties:
+        dry_run:
+          type:
+          - boolean
+          - 'null'
+    RetentionReport:
+      type: object
+      required:
+      - dry_run
+      - deletions
+      properties:
+        deletions:
+          type: array
+          items:
+            $ref: '#/components/schemas/Deletion'
+        dry_run:
+          type: boolean
+    RewindIn:
+      type: object
+      required:
+      - event_id
+      properties:
+        dry_run:
+          type: boolean
+        event_id:
+          type: integer
+          format: int64
+    RewindOut:
+      type: object
+      required:
+      - dry_run
+      - hidden
+      - text
+      properties:
+        dry_run:
+          type: boolean
+        hidden:
+          type: integer
+          format: int64
+        text:
+          type: string
+    Roadmap:
+      type: object
+      required:
+      - chapters
+      properties:
+        chapters:
+          type: array
+          items:
+            $ref: '#/components/schemas/RoadmapChapter'
+    RoadmapChapter:
+      type: object
+      required:
+      - topic_id
+      - name
+      - done
+      - total
+      - nodes
+      - loose
+      properties:
+        done:
+          type: integer
+          format: int32
+          minimum: 0
+        loose:
+          type: array
+          items:
+            $ref: '#/components/schemas/RoadmapNode'
+          description: Open tasks with no link and no date.
+        name:
+          type: string
+        nodes:
+          type: array
+          items:
+            $ref: '#/components/schemas/RoadmapNode'
+        topic_id:
+          type: integer
+          format: int64
+        total:
+          type: integer
+          format: int32
+          minimum: 0
+    RoadmapKind:
+      type: string
+      enum:
+      - task
+      - question
+      - option
+      - script
+      - gate
+    RoadmapNode:
+      type: object
+      required:
+      - id
+      - kind
+      - text
+      - state
+      - after
+      - topic_id
+      properties:
+        after:
+          type: array
+          items:
+            type: string
+          description: Ids of the nodes this one comes after.
+        at:
+          type:
+          - integer
+          - 'null'
+          format: int64
+          description: The date (ms) of a gate and of the task behind it.
+        event_id:
+          type:
+          - integer
+          - 'null'
+          format: int64
+        id:
+          type: string
+        item_id:
+          type:
+          - integer
+          - 'null'
+          format: int64
+        kind:
+          $ref: '#/components/schemas/RoadmapKind'
+        state:
+          $ref: '#/components/schemas/RoadmapState'
+        sub:
+          type:
+          - string
+          - 'null'
+        text:
+          type: string
+        thread_id:
+          type:
+          - integer
+          - 'null'
+          format: int64
+        topic_id:
+          type: integer
+          format: int64
+    RoadmapState:
+      type: string
+      enum:
+      - done
+      - run
+      - you
+      - ready
+      - lock
+      - skip
+      - gate
+    RootTestIn:
+      type: object
+      required:
+      - topic
+      properties:
+        topic:
+          type: string
+    RuleView:
+      type: object
+      required:
+      - id
+      - rule
+      properties:
+        id:
+          type: integer
+          format: int64
+        rule:
+          type: string
+    RunRow:
+      type: object
+      required:
+      - id
+      - state
+      - folders
+      - created
+      - kind
+      properties:
+        created:
+          type: integer
+          format: int64
+        finished:
+          type:
+          - integer
+          - 'null'
+          format: int64
+        folders:
+          type: integer
+          format: int64
+        id:
+          type: integer
+          format: int64
+        kind:
+          type: string
+        state:
+          type: string
+        topic_id:
+          type:
+          - integer
+          - 'null'
+          format: int64
+    RunView:
+      type: object
+      required:
+      - state
+      - lines
+      properties:
+        exit_code:
+          type:
+          - integer
+          - 'null'
+          format: int64
+        lines:
+          type: array
+          items:
+            type: string
+        log_path:
+          type:
+          - string
+          - 'null'
+        state:
+          type: string
+    Saved:
+      type: object
+      required:
+      - path
+      - size
+      properties:
+        path:
+          type: string
+        size:
+          type: integer
+          format: int64
+    ScanBody:
+      type: object
+      properties:
+        dry_run:
+          type: boolean
+      additionalProperties: false
+    ScanIn:
+      type: object
+      properties:
+        dry_run:
+          type: boolean
+    ScanReport:
+      type: object
+      required:
+      - dry_run
+      - found
+      - linked
+      - imported_events
+      - culled
+      - redacted_events
+      - job
+      - unsorted_groups
+      properties:
+        culled:
+          $ref: '#/components/schemas/Culled'
+        dry_run:
+          type: boolean
+        found:
+          type: integer
+          format: int64
+        imported_events:
+          type: integer
+          format: int64
+        job:
+          type: integer
+          format: int64
+        linked:
+          type: integer
+          format: int64
+        redacted_events:
+          type: integer
+          format: int64
+        unsorted_groups:
+          type: integer
+          format: int64
+    SearchHit:
+      type: object
+      required:
+      - event_id
+      - thread_id
+      - topic_id
+      - seq
+      - ts
+      - snippet
+      properties:
+        event_id:
+          type: integer
+          format: int64
+        seq:
+          type: integer
+          format: int64
+        snippet:
+          type: string
+        thread_id:
+          type: integer
+          format: int64
+        topic_id:
+          type: integer
+          format: int64
+        ts:
+          type: integer
+          format: int64
+    Selected:
+      type: object
+      properties:
+        choice:
+          type:
+          - string
+          - 'null'
+        note:
+          type:
+          - string
+          - 'null'
+    SimilarTopic:
+      type: object
+      required:
+      - topic_id
+      - name
+      properties:
+        name:
+          type: string
+        topic_id:
+          type: integer
+          format: int64
+    SlotsView:
+      type: object
+      required:
+      - slots
+      - pinned
+      properties:
+        pinned:
+          type: array
+          items:
+            type: boolean
+        slots:
+          type: array
+          items:
+            type:
+            - integer
+            - 'null'
+            format: int64
+    SourceRef:
+      type: object
+      required:
+      - file
+      - line
+      properties:
+        file:
+          type: string
+        line:
+          type: integer
+          format: int64
+    SplitIn:
+      type: object
+      required:
+      - parts
+      properties:
+        dry_run:
+          type: boolean
+        parts:
+          type: array
+          items:
+            $ref: '#/components/schemas/SplitPart'
+    SplitOut:
+      type: object
+      required:
+      - dry_run
+      - summary
+      - plan
+      - topics
+      properties:
+        dry_run:
+          type: boolean
+        id:
+          type:
+          - integer
+          - 'null'
+          format: int64
+        plan:
+          type: array
+          items:
+            type: string
+        summary:
+          type: string
+        topics:
+          type: array
+          items:
+            $ref: '#/components/schemas/SplitTopic'
+    SplitPart:
+      type: object
+      required:
+      - name
+      properties:
+        goal:
+          type:
+          - string
+          - 'null'
+        name:
+          type: string
+        range:
+          oneOf:
+          - $ref: '#/components/schemas/SplitRange'
+          - type: 'null'
+        threads:
+          type: array
+          items:
+            type: integer
+            format: int64
+    SplitRange:
+      type: object
+      required:
+      - thread_id
+      - from_event
+      properties:
+        from_event:
+          type: integer
+          format: int64
+        thread_id:
+          type: integer
+          format: int64
+        to_event:
+          type:
+          - integer
+          - 'null'
+          format: int64
+    SplitTopic:
+      type: object
+      required:
+      - topic_id
+      - name
+      - thread_id
+      properties:
+        name:
+          type: string
+        thread_id:
+          type: integer
+          format: int64
+        topic_id:
+          type: integer
+          format: int64
+    StartedOut:
+      type: object
+      required:
+      - started
+      properties:
+        started:
+          type: boolean
+    StatsAccountUse:
+      type: object
+      properties:
+        label:
+          type:
+          - string
+          - 'null'
+        plan:
+          oneOf:
+          - $ref: '#/components/schemas/StatsPlan'
+          - type: 'null'
+        week_eur:
+          type:
+          - number
+          - 'null'
+          format: double
+        week_pct:
+          type:
+          - number
+          - 'null'
+          format: double
+        week_resets_ms:
+          type:
+          - integer
+          - 'null'
+          format: int64
+    StatsDay:
+      type: object
+      required:
+      - ts
+      - topics
+      properties:
+        eur:
+          type:
+          - number
+          - 'null'
+          format: double
+        pct:
+          type:
+          - number
+          - 'null'
+          format: double
+        topics:
+          type: array
+          items:
+            $ref: '#/components/schemas/StatsDayTopic'
+        ts:
+          type: integer
+          format: int64
+    StatsDayTopic:
+      type: object
+      required:
+      - name
+      properties:
+        eur:
+          type:
+          - number
+          - 'null'
+          format: double
+        name:
+          type: string
+        pct:
+          type:
+          - number
+          - 'null'
+          format: double
+    StatsGroup:
+      type: object
+      required:
+      - key
+      - label
+      - week_start_ms
+      - days
+      - topics
+      - outside
+      - accounts
+      properties:
+        accounts:
+          type: array
+          items:
+            $ref: '#/components/schemas/StatsAccountUse'
+        currency:
+          type:
+          - string
+          - 'null'
+        days:
+          type: array
+          items:
+            $ref: '#/components/schemas/StatsDay'
+        key:
+          type: string
+        label:
+          type: string
+        outside:
+          type: array
+          items:
+            $ref: '#/components/schemas/StatsOutside'
+        shared:
+          oneOf:
+          - $ref: '#/components/schemas/StatsShared'
+          - type: 'null'
+        today_eur:
+          type:
+          - number
+          - 'null'
+          format: double
+        today_pct:
+          type:
+          - number
+          - 'null'
+          format: double
+        topics:
+          type: array
+          items:
+            $ref: '#/components/schemas/StatsTopic'
+        total_eur:
+          type:
+          - number
+          - 'null'
+          format: double
+        total_pct:
+          type:
+          - number
+          - 'null'
+          format: double
+        warm_eur:
+          type:
+          - number
+          - 'null'
+          format: double
+        warm_pct:
+          type:
+          - number
+          - 'null'
+          format: double
+        week_eur:
+          type:
+          - number
+          - 'null'
+          format: double
+        week_pct:
+          type:
+          - number
+          - 'null'
+          format: double
+        week_start_ms:
+          type: integer
+          format: int64
+    StatsModel:
+      type: object
+      required:
+      - model
+      properties:
+        eur:
+          type:
+          - number
+          - 'null'
+          format: double
+        model:
+          type: string
+        pct:
+          type:
+          - number
+          - 'null'
+          format: double
+    StatsOutside:
+      type: object
+      required:
+      - label
+      - hint
+      properties:
+        eur:
+          type:
+          - number
+          - 'null'
+          format: double
+        hint:
+          type: string
+        label:
+          type: string
+        pct:
+          type:
+          - number
+          - 'null'
+          format: double
+    StatsPage:
+      type: object
+      required:
+      - group_label
+      - groups
+      - pending
+      properties:
+        group_label:
+          type: string
+        groups:
+          type: array
+          items:
+            $ref: '#/components/schemas/StatsGroup'
+        pending:
+          type: boolean
+    StatsPlan:
+      type: object
+      properties:
+        bonus:
+          type:
+          - number
+          - 'null'
+          format: double
+        capacity:
+          type:
+          - number
+          - 'null'
+          format: double
+        month_end_ms:
+          type:
+          - integer
+          - 'null'
+          format: int64
+        month_label:
+          type:
+          - string
+          - 'null'
+        month_used:
+          type:
+          - number
+          - 'null'
+          format: double
+        net_eur:
+          type:
+          - number
+          - 'null'
+          format: double
+        price_eur:
+          type:
+          - number
+          - 'null'
+          format: double
+        rate:
+          type:
+          - number
+          - 'null'
+          format: double
+        unused:
+          type:
+          - number
+          - 'null'
+          format: double
+        used:
+          type:
+          - number
+          - 'null'
+          format: double
+        used_eur:
+          type:
+          - number
+          - 'null'
+          format: double
+    StatsShared:
+      type: object
+      required:
+      - serving
+      - total
+      - banked
+      - on_credits
+      - caps
+      - status
+      properties:
+        banked:
+          type: integer
+          format: int64
+        caps:
+          type: array
+          items:
+            $ref: '#/components/schemas/PoolCap'
+        forecast:
+          oneOf:
+          - $ref: '#/components/schemas/PoolForecast'
+          - type: 'null'
+        on_credits:
+          type: integer
+          format: int64
+        serving:
+          type: integer
+          format: int64
+        status:
+          $ref: '#/components/schemas/PoolStatus'
+        total:
+          type: integer
+          format: int64
+        why:
+          type:
+          - string
+          - 'null'
+    StatsTopic:
+      type: object
+      required:
+      - name
+      properties:
+        conversations:
+          type:
+          - integer
+          - 'null'
+          format: int64
+        eur:
+          type:
+          - number
+          - 'null'
+          format: double
+        models:
+          type:
+          - array
+          - 'null'
+          items:
+            $ref: '#/components/schemas/StatsModel'
+        name:
+          type: string
+        pct:
+          type:
+          - number
+          - 'null'
+          format: double
+        warm_eur:
+          type:
+          - number
+          - 'null'
+          format: double
+    StatsView:
+      oneOf:
+      - type: object
+        required:
+        - model
+        properties:
+          model:
+            type: string
+            enum:
+            - none
+      - type: object
+        required:
+        - page
+        - model
+        properties:
+          model:
+            type: string
+            enum:
+            - stats
+          page:
+            $ref: '#/components/schemas/StatsPage'
+    StatusView:
+      type: object
+      required:
+      - enabled
+      - current
+      - available
+      - checked_with
+      - claude_newer
+      properties:
+        available:
+          type: boolean
+        checked_with:
+          type: string
+        claude_newer:
+          type: boolean
+        claude_version:
+          type:
+          - string
+          - 'null'
+        current:
+          type: string
+        enabled:
+          type: boolean
+        latest:
+          type:
+          - string
+          - 'null'
+        state:
+          oneOf:
+          - $ref: '#/components/schemas/UpdateState'
+          - type: 'null'
+    Step:
+      type: object
+      properties:
+        arg:
+          type:
+          - string
+          - 'null'
+        m:
+          type:
+          - string
+          - 'null'
+        note:
+          type:
+          - string
+          - 'null'
+        out:
+          type:
+          - string
+          - 'null'
+        res:
+          type:
+          - string
+          - 'null'
+        tool:
+          type:
+          - string
+          - 'null'
+    StreamMsg:
+      oneOf:
+      - type: object
+        required:
+        - thread_id
+        - event
+        - type
+        properties:
+          event:
+            $ref: '#/components/schemas/EventView'
+          thread_id:
+            type: integer
+            format: int64
+          type:
+            type: string
+            enum:
+            - event
+      - type: object
+        required:
+        - thread_id
+        - state
+        - type
+        properties:
+          state:
+            type: string
+          thread_id:
+            type: integer
+            format: int64
+          type:
+            type: string
+            enum:
+            - worker
+      - type: object
+        required:
+        - pending_id
+        - thread_id
+        - kind
+        - open
+        - type
+        properties:
+          kind:
+            type: string
+          open:
+            type: boolean
+          pending_id:
+            type: integer
+            format: int64
+          thread_id:
+            type: integer
+            format: int64
+          type:
+            type: string
+            enum:
+            - pending
+      - type: object
+        required:
+        - thread_id
+        - verb
+        - text
+        - type
+        properties:
+          text:
+            type: string
+          thread_id:
+            type: integer
+            format: int64
+          type:
+            type: string
+            enum:
+            - button
+          verb:
+            type: string
+      - allOf:
+        - $ref: '#/components/schemas/ItemView'
+        - type: object
+          required:
+          - type
+          properties:
+            type:
+              type: string
+              enum:
+              - item
+      - type: object
+        required:
+        - thread_id
+        - agents
+        - type
+        properties:
+          agents:
+            type: array
+            items:
+              $ref: '#/components/schemas/SubAgentView'
+          thread_id:
+            type: integer
+            format: int64
+          type:
+            type: string
+            enum:
+            - subagents
+      - allOf:
+        - $ref: '#/components/schemas/ActivityView'
+        - type: object
+          required:
+          - type
+          properties:
+            type:
+              type: string
+              enum:
+              - activity
+      - type: object
+        required:
+        - slots
+        - pinned
+        - type
+        properties:
+          pinned:
+            type: array
+            items:
+              type: boolean
+          slots:
+            type: array
+            items:
+              type:
+              - integer
+              - 'null'
+              format: int64
+          type:
+            type: string
+            enum:
+            - slots
+      - type: object
+        required:
+        - thread_id
+        - event_id
+        - state
+        - type
+        properties:
+          error:
+            type:
+            - string
+            - 'null'
+          event_id:
+            type: integer
+            format: int64
+          state:
+            type: string
+          thread_id:
+            type: integer
+            format: int64
+          type:
+            type: string
+            enum:
+            - delivery
+      - type: object
+        required:
+        - thread_id
+        - meta
+        - type
+        properties:
+          meta:
+            $ref: '#/components/schemas/WorkerMeta'
+          thread_id:
+            type: integer
+            format: int64
+          type:
+            type: string
+            enum:
+            - worker_meta
+      - type: object
+        required:
+        - thread_id
+        - items
+        - type
+        properties:
+          items:
+            type: array
+            items:
+              $ref: '#/components/schemas/HeldRow'
+          thread_id:
+            type: integer
+            format: int64
+          type:
+            type: string
+            enum:
+            - held
+      - type: object
+        required:
+        - thread_id
+        - tasks
+        - type
+        properties:
+          tasks:
+            type: array
+            items:
+              $ref: '#/components/schemas/TaskLine'
+          thread_id:
+            type: integer
+            format: int64
+          type:
+            type: string
+            enum:
+            - tasks
+      - type: object
+        required:
+        - as_of
+        - type
+        properties:
+          as_of:
+            type: integer
+            format: int64
+          type:
+            type: string
+            enum:
+            - snapshot
+      - type: object
+        required:
+        - type
+        properties:
+          type:
+            type: string
+            enum:
+            - topics
+      - type: object
+        required:
+        - full
+        - low
+        - free_bytes
+        - path
+        - type
+        properties:
+          free_bytes:
+            type: integer
+            format: int64
+            minimum: 0
+          full:
+            type: boolean
+          low:
+            type: boolean
+          path:
+            type: string
+          type:
+            type: string
+            enum:
+            - disk
+      - type: object
+        required:
+        - build
+        - api
+        - disk
+        - type
+        properties:
+          api:
+            type: integer
+            format: int32
+            minimum: 0
+          build:
+            type: string
+          disk:
+            $ref: '#/components/schemas/DiskView'
+          type:
+            type: string
+            enum:
+            - hello
+    SubAgentView:
+      type: object
+      required:
+      - id
+      - thread_id
+      - type
+      - kind
+      - desc
+      - prompt
+      - model
+      - effort
+      - depth
+      - state
+      - started
+      - active_ms
+      - last_active
+      - turns
+      - tokens
+      - input_tokens
+      - output_tokens
+      - cache_read_tokens
+      - cache_write_tokens
+      - background
+      - now
+      properties:
+        active_ms:
+          type: integer
+          format: int64
+        active_until:
+          type:
+          - integer
+          - 'null'
+          format: int64
+        background:
+          type: boolean
+        cache_read_tokens:
+          type: integer
+          format: int64
+        cache_write_tokens:
+          type: integer
+          format: int64
+        depth:
+          type: integer
+          format: int64
+        desc:
+          type: string
+        effort:
+          type: string
+        ended:
+          type:
+          - integer
+          - 'null'
+          format: int64
+        id:
+          type: string
+        input_tokens:
+          type: integer
+          format: int64
+        kind:
+          type: string
+        last_active:
+          type: integer
+          format: int64
+        model:
+          type: string
+        now:
+          type: string
+        output_tokens:
+          type: integer
+          format: int64
+        parent:
+          type:
+          - string
+          - 'null'
+        prompt:
+          type: string
+        started:
+          type: integer
+          format: int64
+        state:
+          type: string
+        thread_id:
+          type: integer
+          format: int64
+        tokens:
+          type: integer
+          format: int64
+        turns:
+          type: integer
+          format: int64
+        type:
+          type: string
+    SweepEntry:
+      type: object
+      required:
+      - topic_id
+      - kind
+      - path
+      - bytes
+      - status
+      properties:
+        bytes:
+          type: integer
+          format: int64
+        kind:
+          type: string
+        path:
+          type: string
+        status:
+          type: string
+        topic_id:
+          type: integer
+          format: int64
+    SweepIn:
+      type: object
+      properties:
+        dry_run:
+          type: boolean
+        low_disk:
+          type: boolean
+          description: Run one low-disk pass instead of the sweep; the answer is then a LowDiskReport.
+      additionalProperties: false
+    SweepReport:
+      type: object
+      required:
+      - dry_run
+      - worktrees
+      - targets
+      - asked
+      - bytes
+      - errors
+      - entries
+      - skipped
+      properties:
+        asked:
+          type: integer
+          minimum: 0
+        bytes:
+          type: integer
+          format: int64
+        dry_run:
+          type: boolean
+        entries:
+          type: array
+          items:
+            $ref: '#/components/schemas/SweepEntry'
+        errors:
+          type: integer
+          minimum: 0
+        skipped:
+          type: array
+          items:
+            $ref: '#/components/schemas/SweepSkip'
+        targets:
+          type: integer
+          minimum: 0
+        worktrees:
+          type: integer
+          minimum: 0
+    SweepSkip:
+      type: object
+      required:
+      - topic_id
+      - path
+      - reason
+      properties:
+        path:
+          type: string
+        reason:
+          type: string
+        topic_id:
+          type: integer
+          format: int64
+    Target:
+      type: object
+      required:
+      - general
+      properties:
+        general:
+          type: boolean
+        new_topic:
+          type:
+          - string
+          - 'null'
+        topic_id:
+          type:
+          - integer
+          - 'null'
+          format: int64
+    TaskLine:
+      type: object
+      required:
+      - id
+      - text
+      - state
+      properties:
+        id:
+          type: string
+        note:
+          type:
+          - string
+          - 'null'
+        progress:
+          type:
+          - integer
+          - 'null'
+          format: int32
+          minimum: 0
+        state:
+          $ref: '#/components/schemas/TaskState'
+        text:
+          type: string
+    TaskState:
+      type: string
+      enum:
+      - todo
+      - run
+      - done
+    ThreadAccount:
+      type: object
+      required:
+      - thread_id
+      properties:
+        account:
+          type:
+          - string
+          - 'null'
+        last_at:
+          type:
+          - integer
+          - 'null'
+          format: int64
+        next:
+          type:
+          - string
+          - 'null'
+        reason:
+          type:
+          - string
+          - 'null'
+        sticky_until:
+          type:
+          - integer
+          - 'null'
+          format: int64
+        thread_id:
+          type: integer
+          format: int64
+    ThreadCreateIn:
+      type: object
+      required:
+      - name
+      properties:
+        dry_run:
+          type: boolean
+        engine:
+          type:
+          - string
+          - 'null'
+        name:
+          type: string
+      additionalProperties: false
+    ThreadCreateOut:
+      type: object
+      required:
+      - dry_run
+      - changed
+      - topic_id
+      - name
+      - engine
+      - plan
+      properties:
+        changed:
+          type: boolean
+        dry_run:
+          type: boolean
+        engine:
+          type: string
+        name:
+          type: string
+        plan:
+          type: array
+          items:
+            type: string
+        thread_id:
+          type:
+          - integer
+          - 'null'
+          format: int64
+        topic_id:
+          type: integer
+          format: int64
+    ThreadEngineIn:
+      type: object
+      required:
+      - engine
+      properties:
+        dry_run:
+          type: boolean
+        effort:
+          type:
+          - string
+          - 'null'
+        engine:
+          type: string
+        model:
+          type:
+          - string
+          - 'null'
+      additionalProperties: false
+    ThreadEngineOut:
+      type: object
+      required:
+      - dry_run
+      - changed
+      - thread_id
+      - engine
+      - auto
+      - plan
+      properties:
+        applies:
+          type:
+          - string
+          - 'null'
+          description: now, after_turn or next_start; null on a dry run
+        auto:
+          type: boolean
+        changed:
+          type: boolean
+        dry_run:
+          type: boolean
+        effort:
+          type:
+          - string
+          - 'null'
+        engine:
+          type: string
+        model:
+          type:
+          - string
+          - 'null'
+        plan:
+          type: array
+          items:
+            type: string
+        thread_id:
+          type: integer
+          format: int64
+    ThreadRow:
+      type: object
+      required:
+      - id
+      - topic_id
+      - title
+      - state
+      - depth
+      - created
+      - archived
+      - engine
+      properties:
+        archived:
+          type: boolean
+        created:
+          type: integer
+          format: int64
+        depth:
+          type: integer
+          format: int64
+        effort:
+          type:
+          - string
+          - 'null'
+        engine:
+          type: string
+        id:
+          type: integer
+          format: int64
+        model:
+          type:
+          - string
+          - 'null'
+        parent_thread_id:
+          type:
+          - integer
+          - 'null'
+          format: int64
+        state:
+          type: string
+        title:
+          type: string
+        topic_id:
+          type: integer
+          format: int64
+    ThreadView:
+      allOf:
+      - $ref: '#/components/schemas/ThreadRow'
+      - type: object
+        required:
+        - live
+        properties:
+          effort_effective:
+            type:
+            - string
+            - 'null'
+          last_activity:
+            type:
+            - integer
+            - 'null'
+            format: int64
+          live:
+            type: string
+          model_effective:
+            type:
+            - string
+            - 'null'
+    TodoImportIn:
+      type: object
+      properties:
+        dry_run:
+          type:
+          - boolean
+          - 'null'
+        map:
+          type:
+          - object
+          - 'null'
+          additionalProperties:
+            type: string
+          propertyNames:
+            type: string
+    ToolView:
+      type: object
+      required:
+      - name
+      - input
+      properties:
+        input: {}
+        name:
+          type: string
+    TopicKind:
+      type: string
+      enum:
+      - area
+      - task
+      - general
+      - chat
+    TopicOut:
+      type: object
+      required:
+      - dry_run
+      - changed
+      properties:
+        changed:
+          type: boolean
+        dry_run:
+          type: boolean
+        hint:
+          type:
+          - string
+          - 'null'
+        plan:
+          type: array
+          items:
+            type: string
+        topic:
+          oneOf:
+          - $ref: '#/components/schemas/AgentTopic'
+          - type: 'null'
+    TopicRow:
+      type: object
+      required:
+      - id
+      - name
+      - kind
+      - state
+      - folder
+      - perm_mode
+      - created
+      - updated
+      - private
+      - default_engine
+      properties:
+        created:
+          type: integer
+          format: int64
+        default_engine:
+          type: string
+        doc_page:
+          type:
+          - string
+          - 'null'
+        folder:
+          type: string
+        goal:
+          type:
+          - string
+          - 'null'
+        id:
+          type: integer
+          format: int64
+        kind:
+          type: string
+        name:
+          type: string
+        notes:
+          type:
+          - string
+          - 'null'
+        perm_mode:
+          type: string
+        private:
+          type: boolean
+        state:
+          type: string
+        updated:
+          type: integer
+          format: int64
+    TopicView:
+      allOf:
+      - $ref: '#/components/schemas/TopicRow'
+      - type: object
+        required:
+        - threads
+        - open_items
+        - blocking_items
+        - needs_you
+        - started
+        - scratch
+        - home
+        properties:
+          blocking_items:
+            type: integer
+            format: int64
+          home:
+            type: string
+          last_activity:
+            type:
+            - integer
+            - 'null'
+            format: int64
+          last_line:
+            type:
+            - string
+            - 'null'
+          moved_to:
+            oneOf:
+            - $ref: '#/components/schemas/MovedTo'
+            - type: 'null'
+          needs_you:
+            type: boolean
+          open_items:
+            type: integer
+            format: int64
+          scratch:
+            type: string
+          started:
+            type: boolean
+          threads:
+            type: array
+            items:
+              $ref: '#/components/schemas/ThreadView'
+    TranscriptChangeOut:
+      type: object
+      required:
+      - dry_run
+      - changed
+      - action
+      - transcript_ids
+      - summary
+      - plan
+      properties:
+        action:
+          type: string
+        changed:
+          type: boolean
+        dry_run:
+          type: boolean
+        hint:
+          type:
+          - string
+          - 'null'
+        id:
+          type:
+          - integer
+          - 'null'
+          format: int64
+        plan:
+          type: array
+          items:
+            type: string
+        summary:
+          type: string
+        transcript_ids:
+          type: array
+          items:
+            type: integer
+            format: int64
+    UndoBody:
+      type: object
+      properties:
+        dry_run:
+          type: boolean
+    UndoIn:
+      type: object
+      properties:
+        dry_run:
+          type: boolean
+      additionalProperties: false
+    UndoOut:
+      type: object
+      required:
+      - applied_id
+      - dry_run
+      - undone
+      - changes
+      properties:
+        applied_id:
+          type: integer
+          format: int64
+        changes:
+          type: array
+          items:
+            type: string
+        dry_run:
+          type: boolean
+        hint:
+          type:
+          - string
+          - 'null'
+        undone:
+          type: boolean
+    UpdateItemIn:
+      type: object
+      properties:
+        after_item:
+          type:
+          - integer
+          - 'null'
+          format: int64
+          description: absent keeps, null clears.
+        dry_run:
+          type: boolean
+        not_before:
+          type:
+          - string
+          - 'null'
+          description: absent keeps, null clears.
+        text:
+          type:
+          - string
+          - 'null'
+        topic:
+          type:
+          - string
+          - 'null'
+          description: topic id or name to move the item to.
+      additionalProperties: false
+    UpdateState:
+      type: object
+      required:
+      - state
+      - build
+      - step
+      - at
+      properties:
+        at:
+          type: integer
+          format: int64
+        build:
+          type: string
+        error:
+          type:
+          - string
+          - 'null'
+        state:
+          $ref: '#/components/schemas/Phase'
+        step:
+          type: string
+    UsageAccount:
+      type: object
+      required:
+      - name
+      - rows
+      properties:
+        name:
+          type: string
+        rows:
+          type: array
+          items:
+            $ref: '#/components/schemas/UsageRow'
+    UsageRow:
+      type: object
+      required:
+      - l
+      - p
+      - r
+      properties:
+        l:
+          type: string
+        p:
+          type: number
+          format: double
+        r:
+          type: string
+    UsageView:
+      oneOf:
+      - type: object
+        required:
+        - model
+        properties:
+          model:
+            type: string
+            enum:
+            - none
+      - type: object
+        required:
+        - accounts
+        - model
+        properties:
+          accounts:
+            type: array
+            items:
+              $ref: '#/components/schemas/UsageAccount'
+          model:
+            type: string
+            enum:
+            - accounts
+      - type: object
+        required:
+        - families
+        - model
+        properties:
+          families:
+            type: array
+            items:
+              $ref: '#/components/schemas/PoolFamily'
+          model:
+            type: string
+            enum:
+            - pool
+    WaitView:
+      type: object
+      required:
+      - due
+      - text
+      properties:
+        after_item:
+          type:
+          - integer
+          - 'null'
+          format: int64
+        due:
+          type: boolean
+        not_before:
+          type:
+          - integer
+          - 'null'
+          format: int64
+        text:
+          type: string
+          description: '`due`, `from 2027-01-05 09:00`, `after #12` or both.'
+    WarmupRow:
+      type: object
+      required:
+      - id
+      - thread_id
+      - topic_id
+      - session_id
+      - ts
+      - ok
+      - cache_read
+      - input
+      - output
+      properties:
+        cache_read:
+          type: integer
+          format: int64
+        id:
+          type: integer
+          format: int64
+        input:
+          type: integer
+          format: int64
+        ok:
+          type: boolean
+        output:
+          type: integer
+          format: int64
+        reason:
+          type:
+          - string
+          - 'null'
+        session_id:
+          type: string
+        thread_id:
+          type: integer
+          format: int64
+        topic_id:
+          type: integer
+          format: int64
+        ts:
+          type: integer
+          format: int64
+    WeeklyReport:
+      type: object
+      required:
+      - archive
+      - merges
+      - new_folders
+      properties:
+        archive:
+          type: integer
+          minimum: 0
+        merges:
+          type: integer
+          minimum: 0
+        new_folders:
+          type: integer
+          minimum: 0
+        run_id:
+          type:
+          - integer
+          - 'null'
+          format: int64
+        worker_run:
+          type:
+          - integer
+          - 'null'
+          format: int64
+    WorkerMeta:
+      type: object
+      required:
+      - model_id
+      - model_name
+      - effort
+      - ctx_used
+      - ctx_size
+      - cache_warm
+      properties:
+        cache_expires_at:
+          type:
+          - integer
+          - 'null'
+          format: int64
+        cache_until:
+          type:
+          - integer
+          - 'null'
+          format: int64
+        cache_warm:
+          type: boolean
+        ctx_pct:
+          type:
+          - number
+          - 'null'
+          format: double
+        ctx_size:
+          type: integer
+          format: int64
+        ctx_used:
+          type: integer
+          format: int64
+        effort:
+          type: string
+        model_id:
+          type: string
+        model_name:
+          type: string
+        source:
+          type: string
+        warm_until:
+          type:
+          - integer
+          - 'null'
+          format: int64
+    WorkerSnapshot:
+      type: object
+      required:
+      - state
+      - turn
+      - meta
+      - hold
+      - bg
+      properties:
+        bg:
+          type: integer
+          format: int32
+          minimum: 0
+        hold:
+          type: boolean
+        meta:
+          $ref: '#/components/schemas/WorkerMeta'
+        state:
+          type: string
+        turn:
+          type: boolean
+    WriteRow:
+      type: object
+      required:
+      - id
+      - ts
+      - key_name
+      - route
+      - status
+      - summary
+      properties:
+        applied_id:
+          type:
+          - integer
+          - 'null'
+          format: int64
+        id:
+          type: integer
+          format: int64
+        key_name:
+          type: string
+        route:
+          type: string
+        status:
+          type: integer
+          format: int64
+        summary:
+          type: string
+        ts:
+          type: integer
+          format: int64

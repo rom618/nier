@@ -1,0 +1,5 @@
+{
+  "name": "keepalive-fork",
+  "version": "0.1.0",
+  "description": "Keeps the prompt cache of an idle conversation warm, when Nier asks, with an invisible fork of the session"
+}

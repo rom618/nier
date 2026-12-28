@@ -1,0 +1,49 @@
+import { describe, expect, it } from "vitest";
+import type { ClosedItem, Item } from "../api/types";
+import { closedMatches, closerLabel, forPerson } from "./closed";
+
+const closed = (o: Partial<ClosedItem>): ClosedItem => ({
+  id: 1,
+  can_run_again: false,
+  sudo: false,
+  kind: "proposal",
+  short: "set tulip kind",
+  text: "Set the kind of tulip to area",
+  topic_id: 3,
+  state: "closed",
+  line: "applied: set the kind of tulip to area",
+  fail: false,
+  by: "person",
+  owner: "person",
+  at: 1,
+  ...o,
+});
+const item = (o: Partial<Item>): Item => ({ id: 1, kind: "later", text: "x", short: "x", topic_id: 1, thread_id: 1, blocking: false, created: 1, ...o });
+
+describe("closed history", () => {
+  it("names who closed an item", () => {
+    expect([closerLabel("person"), closerLabel("agent"), closerLabel("nier"), closerLabel(null)]).toEqual(["you", "the agent", "Nier", "unknown"]);
+  });
+
+  it("matches every word of the search in the item, its result, the closer or the topic", () => {
+    const c = closed({});
+    expect(closedMatches(c, "")).toBe(true);
+    expect(closedMatches(c, "TULIP area")).toBe(true);
+    expect(closedMatches(c, "applied")).toBe(true);
+    expect(closedMatches(c, "you")).toBe(true);
+    expect(closedMatches(closed({ by: "agent", line: "done by the agent: ok" }), "agent ok")).toBe(true);
+    expect(closedMatches(c, "tulip art")).toBe(false);
+    expect(closedMatches(c, "infra", "infra-printer")).toBe(true);
+  });
+});
+
+describe("who an item is for", () => {
+  it("keeps an agent's own to-do out of the person's lists", () => {
+    const list = [
+      item({ id: 1 }),
+      item({ id: 2, owner: "agent" }),
+      item({ id: 3, owner: "person" }),
+    ];
+    expect(list.filter(forPerson).map((i) => i.id)).toEqual([1, 3]);
+  });
+});

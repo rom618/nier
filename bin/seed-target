@@ -1,0 +1,35 @@
+#!/usr/bin/env bash
+# Copies compiled dependencies into a worktree's target folder, building them once per Cargo.lock and Rust version.
+set -euo pipefail
+
+[ $# -eq 1 ] || { echo "usage: bin/seed-target WORKTREE" >&2; exit 2; }
+cd "$1"
+worktree="$PWD"
+
+case "$(uname)" in
+  Darwin) root="$HOME/Library/Caches/nier-seed" ;;
+  *) root="${XDG_CACHE_HOME:-$HOME/.cache}/nier-seed" ;;
+esac
+mkdir -p "$root"
+
+exec 9>"$root/lock"
+perl -MFcntl=:flock -e 'open(my $lock, ">&=", 9) or die; flock($lock, LOCK_EX) or die'
+
+version="$(rustc -vV)"
+key="$({ cat Cargo.lock; echo "$version"; } | git hash-object --stdin)"
+seed="$root/$key"
+
+did="reused"
+if [ ! -e "$seed/complete" ]; then
+  cargo test --locked -p nier --lib --no-run --target-dir "$seed/target"
+  cargo clean --quiet -p nier --target-dir "$seed/target"
+  touch "$seed/complete"
+  did="built"
+  for old in "$root"/*/; do
+    [ "$old" = "$seed/" ] || rm -rf "$old"
+  done
+fi
+
+mkdir -p "$worktree/target"
+rsync -a --ignore-existing "$seed/target/" "$worktree/target/"
+echo "seed-target: $did seed ${key:0:12} and copied it into $worktree/target"

@@ -1,0 +1,448 @@
+#!/usr/bin/env python3
+"""Refuses names, e-mail addresses and machine details that must not become public.
+
+  bin/check-public [REV]                  REV (default HEAD): its files and its whole history
+  bin/check-public --pre-push REMOTE URL  as the git pre-push hook: what is being pushed
+  --mode public|company                   default: `git config checkpublic.company`, else public
+  --without-list                          without rule 5: the list is not read (CI; refused by the hook)
+
+Rules: 1 one single start of history, 2 authors, committers and taggers, 3 e-mail addresses,
+4 home folders and private network addresses, 5 the private list, 6 no line crediting Claude as an
+author in commit and tag messages (Claude, the engine, may be named). The text found is never printed;
+in CI (GITHUB_ACTIONS), whose logs are public, it is also hidden in file and branch names.
+
+Private list: ~/.config/nier/private-names.txt (NIER_PRIVATE_NAMES names another file). It stays on
+your computer, never in a repository. Without it nothing passes, except --without-list.
+One regular expression per line, matched as whole words (camelCase and _ separate words), any case.
+"!expression" accepts what it covers (rules 3 to 5), "#" starts a comment. A line "# company" opens
+the company section, where "@domain" names the company's e-mail domain.
+
+Company mode, for a private copy of the repository (`git config checkpublic.company true`): the
+company section is not refused, and addresses of the company's domain (and GitLab's noreply ones
+for commits) are accepted. Public mode refuses both sections.
+
+The hook, once per clone, for all its worktrees:
+  cp bin/pre-push "$(git rev-parse --git-common-dir)/hooks/pre-push"
+
+Exit: 0 nothing found, 1 found, 2 could not check.
+"""
+
+import os
+import re
+import subprocess
+import sys
+from bisect import bisect_left
+from pathlib import Path
+
+FIRST_COMMIT = ""  # added by the second commit of the public repository
+
+PRIVATE_ADDRESS = "71142302+rom618@users.noreply.github.com"
+WEB_ADDRESS = "noreply@" + "github.com"
+DUMMY_ADDRESSES = {"t@t.t", "a@b.c"}
+DUMMY_DOMAINS = {"example.com", "example.org"}
+GITLAB_ADDRESS = "noreply@" + "gitlab.com"
+GITLAB_DOMAINS = {"users.noreply.gitlab.com", "noreply.gitlab.com"}
+COMPANY_SECTION = re.compile(r"#\s*company", re.I)
+INVENTED_HOMES = {"a", "ana", "ann", "anna", "annabel", "dev", "éva", "jo", "sam", "someone", "u", "user", "x", "xy", "zoé"}
+PICTURES = {"png", "jpg", "jpeg", "gif", "webp", "bmp", "ico", "icns", "tif", "tiff", "avif"}
+
+EMAIL = re.compile(r"(?<![\w.%+-])[\w.%+-]+@(?:[\w-]+\.)+[^\W\d_]+(?![\w-])")
+ATTRIBUTION = re.compile(
+    r"^\W*[\w-]+-by\s*:(?:\W*(?:claude|anthropic)\b|.*@anthropic\.com)"
+    r"|\bgenerated (?:with|by|using)\W+claude code\b|claude\.com/claude-code",
+    re.I,
+)
+HOME = re.compile(r"(?:/home/|/Users/|(?<![^\W_])[A-Za-z]:\\+(?i:users)\\+)(\w[\w.-]*)")
+NETWORK = re.compile(
+    r"(?<![\w.])(?:10\.\d{1,3}|192\.168|169\.254|172\.(?:1[6-9]|2\d|3[01])|100\.(?:6[4-9]|[7-9]\d|1[01]\d|12[0-7]))"
+    r"(?:\.\d{1,3}){2}(?!\w|\.\d)"
+    r"|(?<![\w:])(?i:f[cd][0-9a-f]{2}):(?:[0-9a-fA-F]{0,4}:)+[0-9a-fA-F]{0,4}"
+)
+INTEGRITY = re.compile(r"sha(?:1|256|384|512)-[A-Za-z0-9+/=]{20,}")
+
+CAMEL = r"(?-i:(?<=[a-z])(?=[A-Z]))"
+WORD_START = rf"(?:(?<![^\W_])|(?![^\W_])|{CAMEL})"
+WORD_END = rf"(?:(?![^\W_])|(?<![^\W_])|{CAMEL})"
+
+
+class CannotCheck(Exception):
+    pass
+
+
+def git(*args, stdin=None):
+    run = subprocess.run(
+        ["git", *args], input=stdin, capture_output=True, env={**os.environ, "GIT_NO_REPLACE_OBJECTS": "1"}
+    )
+    if run.returncode:
+        raise CannotCheck(f"git {args[0]} failed: {run.stderr.decode('utf-8', 'replace').strip()}")
+    return run.stdout
+
+
+def text_of(data):
+    return data.decode("utf-8", "replace")
+
+
+def objects(shas):
+    """{sha: (type, content)}"""
+    shas = list(dict.fromkeys(shas))
+    if not shas:
+        return {}
+    out = git("cat-file", "--batch", stdin="".join(f"{s}\n" for s in shas).encode())
+    found, at = {}, 0
+    for sha in shas:
+        end = out.index(b"\n", at)
+        head = out[at:end].split()
+        if len(head) != 3:
+            raise CannotCheck(f"object {sha} is missing")
+        size = int(head[2])
+        found[sha] = (head[1].decode(), out[end + 1 : end + 1 + size])
+        at = end + 1 + size + 1
+    return found
+
+
+def literal_start(expression):
+    """Text every match starts with, to search quickly; empty when unsure."""
+    if "|" in expression:
+        return ""
+    start = re.match(r"(?:[^\\.^$*+?{}\[\]()|]|\\[^\w\s])*", expression).group()
+    tokens = re.findall(r"\\.|.", start)
+    if expression[len(start) :][:1] in ("?", "*", "{"):
+        tokens = tokens[:-1]
+    return "".join(t[-1] for t in tokens).lower()
+
+
+def occurrences(rx, start, text, low):
+    """rx.finditer, only trying the places where the text every match starts with stands."""
+    if not start or len(low) != len(text):
+        yield from rx.finditer(text)
+        return
+    at = low.find(start)
+    while at >= 0:
+        m = rx.match(text, at)
+        if m:
+            yield m
+        at = low.find(start, max(at + 1, m.end() if m else 0))
+
+
+class Names:
+    def __init__(self, content="", company=False):
+        self.company = company
+        self.entries, self.accepted, self.domains = [], [], set()
+        section = False
+        for number, line in enumerate(content.split("\n"), 1):
+            line = line.strip()
+            if COMPANY_SECTION.fullmatch(line):
+                section = True
+                continue
+            if not line or line.startswith("#"):
+                continue
+            if section and line.startswith("@"):
+                if company:
+                    self.domains.add(line[1:].lower())
+                continue
+            accept = line.startswith("!")
+            if company and section and not accept:
+                continue
+            expression = line[1:] if accept else line
+            try:
+                if accept:
+                    self.accepted.append(re.compile(expression, re.I))
+                else:
+                    rx = re.compile(f"{WORD_START}(?:{expression}){WORD_END}", re.I)
+                    self.entries.append((number, rx, literal_start(expression)))
+            except re.error:
+                raise CannotCheck(f"private list line {number} is not a valid expression") from None
+        if company and content and not section:
+            raise CannotCheck("company mode needs a `# company` section in the private list")
+
+    @staticmethod
+    def load(company):
+        path = Path(os.environ.get("NIER_PRIVATE_NAMES") or Path.home() / ".config/nier/private-names.txt")
+        names = Names(path.read_text("utf-8-sig") if path.is_file() else "", company)
+        if not names.entries:
+            raise CannotCheck("no private list of names, or an empty one: names cannot be checked")
+        return names
+
+
+class Check:
+    def __init__(self, names):
+        self.names = names
+        self.findings = {}
+        self.seen = set()
+        self.unreadable = {}
+        self.scanned = {}
+
+    def matches(self, text):
+        """(rule, start, end) for everything refused in a text."""
+        low = text.lower()
+        found, company_addresses = [], []
+        if "@" in text:
+            for m in EMAIL.finditer(text):
+                address = m.group().lower()
+                domain = address.rsplit("@", 1)[1]
+                if (
+                    address in DUMMY_ADDRESSES
+                    or address == PRIVATE_ADDRESS
+                    or domain in DUMMY_DOMAINS
+                    or domain.rsplit(".", 1)[1] in PICTURES
+                ):
+                    continue
+                if domain in self.names.domains:
+                    company_addresses.append(m.span())
+                    continue
+                found.append(("rule 3", *m.span()))
+        if "home" in low or "users" in low:
+            for m in HOME.finditer(text):
+                if m.group(1).rstrip(".-").casefold() not in INVENTED_HOMES:
+                    found.append(("rule 4", *m.span()))
+        found.extend(("rule 4", *m.span()) for m in NETWORK.finditer(text))
+        for number, rx, start in self.names.entries:
+            found.extend((f"rule 5, list line {number}", *m.span()) for m in occurrences(rx, start, text, low))
+        if not found:
+            return found
+        accepted = company_addresses + [m.span() for rx in self.names.accepted for m in rx.finditer(text)]
+        return [f for f in found if not any(a <= f[1] and f[2] <= b for a, b in accepted)]
+
+    def lines(self, text):
+        """[(line number, line, rules)] of a text."""
+        text = INTEGRITY.sub(" ", text)
+        found = self.matches(text)
+        if not found:
+            return []
+        breaks = [m.start() for m in re.finditer("\n", text)]
+        rules = {}
+        for rule, start, _ in found:
+            rules.setdefault(bisect_left(breaks, start), {})[rule] = None
+        split = text.split("\n")
+        return [(n + 1, split[n], list(rules[n])) for n in sorted(rules)]
+
+    def masked(self, text):
+        if os.environ.get("GITHUB_ACTIONS") != "true":
+            return text
+        out, done = "", 0
+        for start, end in sorted(m[1:] for m in self.matches(text)):
+            if start >= done:
+                out += text[done:start] + "***"
+            done = max(done, end)
+        return out + text[done:]
+
+    def report(self, where, rule):
+        self.findings[f"{where}: {rule}"] = None
+
+    def name(self, what, value):
+        for rule in dict.fromkeys(m[0] for m in self.matches(value)):
+            self.report(f"{what} {self.masked(value)}", rule)
+
+    def message(self, where, text):
+        for number, _, rules in self.lines(text):
+            for rule in rules:
+                self.report(f"{where}: message line {number}", rule)
+        for number, line in enumerate(text.split("\n"), 1):
+            if ATTRIBUTION.search(line):
+                self.report(f"{where}: message line {number}", "rule 6")
+
+    def person(self, where, role, value):
+        m = re.match(r"(.*?) ?<([^>]*)>", value)
+        name, address = m.groups() if m else (value, "")
+        domain = address.lower().rpartition("@")[2]
+        if self.names.company and (
+            domain in self.names.domains or domain in GITLAB_DOMAINS or address == GITLAB_ADDRESS
+        ):
+            return
+        allowed = {PRIVATE_ADDRESS, WEB_ADDRESS} if role == "committer" else {PRIVATE_ADDRESS}
+        if address not in allowed:
+            self.report(f"{where}: {role}", "rule 2")
+        if address != WEB_ADDRESS:
+            for rule, _, _ in self.matches(f"{name} <{address}>"):
+                if rule.startswith("rule 5"):
+                    self.report(f"{where}: {role}", rule)
+
+    def header_and_message(self, where, data):
+        head, _, message = text_of(data).partition("\n\n")
+        key = ""
+        for line in head.split("\n"):
+            if not line.startswith(" "):
+                key, _, value = line.partition(" ")
+            else:
+                value = line[1:]
+            if key in ("author", "committer", "tagger") and not line.startswith(" "):
+                self.person(where, key, value)
+            elif key not in ("tree", "parent", "object", "type") and not key.startswith("gpgsig"):
+                for rule in dict.fromkeys(m[0] for m in self.matches(value)):
+                    self.report(f"{where}: header", rule)
+        self.message(where, message.split("-----BEGIN ", 1)[0])
+
+    def files(self, prefix, entries):
+        """entries: [(blob sha or None, path)]"""
+        wanted = [sha for sha, _ in entries if sha and sha not in self.scanned]
+        for sha, (_, data) in objects(wanted).items():
+            binary = b"\0" in data[:8000]
+            self.scanned[sha] = None if binary else self.lines(text_of(data))
+        for sha, path in entries:
+            shown = self.masked(path)
+            for rule in dict.fromkeys(m[0] for m in self.matches(path)):
+                if (rule, path, None) not in self.seen:
+                    self.seen.add((rule, path, None))
+                    self.report(f"{prefix}file name {shown}", rule)
+            if not sha:
+                continue
+            if self.scanned[sha] is None:
+                self.unreadable[shown] = None
+                continue
+            reported = set()
+            for number, line, rules in self.scanned[sha]:
+                for rule in rules:
+                    if (rule, path, line) not in self.seen:
+                        reported.add((rule, path, line))
+                        self.report(f"{prefix}{shown}:{number}", rule)
+            self.seen |= reported
+
+    def tree(self, tip):
+        entries = []
+        for entry in git("ls-tree", "-r", "-z", "--full-tree", tip).split(b"\0"):
+            if entry:
+                meta, path = entry.split(b"\t", 1)
+                _, kind, sha = meta.decode().split()
+                entries.append((sha if kind == "blob" else None, text_of(path)))
+        self.files("", entries)
+
+    def commits(self, shas):
+        for sha, (_, data) in objects(shas).items():
+            self.header_and_message(f"commit {sha[:12]}", data)
+        if not shas:
+            return
+        out = git(
+            "diff-tree", "--stdin", "-r", "-m", "--root", "--no-renames", "--diff-filter=AMT", "-z",
+            stdin="".join(f"{s}\n" for s in shas).encode(),
+        )
+        changed, commit = {}, None
+        tokens = iter(out.split(b"\0"))
+        for token in tokens:
+            if token.startswith(b":"):
+                _, mode, _, sha, _ = token.decode().split()
+                changed[commit].append((None if mode == "160000" else sha, text_of(next(tokens))))
+            elif token:
+                commit = token.decode().split()[0]
+                changed.setdefault(commit, [])
+        for commit, entries in changed.items():
+            self.files(f"commit {commit[:12]}: ", entries)
+
+    def tag(self, sha):
+        """Checks an annotated tag and the tags it points to."""
+        while text_of(git("cat-file", "-t", sha)).strip() == "tag":
+            data = git("cat-file", "tag", sha)
+            self.header_and_message(f"tag {sha[:12]}", data)
+            sha = text_of(data).split(None, 2)[1]
+
+    def start(self, tip):
+        first = FIRST_COMMIT
+        if not first:
+            run = subprocess.run(["git", "config", "--get", "checkpublic.firstcommit"], capture_output=True, text=True)
+            first = run.stdout.strip()
+        if text_of(git("rev-parse", "--is-shallow-repository")).strip() == "true":
+            raise CannotCheck("shallow clone: the history is not all here")
+        starts = text_of(git("rev-list", "--max-parents=0", tip)).split()
+        if first:
+            if starts != [first]:
+                self.report(f"history of {tip[:12]} does not start at the first public commit only", "rule 1")
+        else:
+            print("first commit not recorded (git config checkpublic.firstcommit): only one single start is checked")
+            if len(starts) != 1:
+                self.report(f"history of {tip[:12]} has {len(starts)} starts", "rule 1")
+
+
+def commit_of(rev):
+    return text_of(git("rev-parse", "--verify", f"{rev}^{{commit}}")).strip()
+
+
+def check_revision(check, rev):
+    tip = commit_of(rev)
+    check.start(tip)
+    ref = text_of(git("rev-parse", "--symbolic-full-name", rev)).strip()
+    branches = [ref.removeprefix("refs/heads/").removeprefix("refs/remotes/")] if ref and ref != "HEAD" else []
+    branches += [os.environ[v] for v in ("GITHUB_REF_NAME", "GITHUB_HEAD_REF") if os.environ.get(v)]
+    for branch in branches:
+        check.name("branch name", branch)
+    listing = git("for-each-ref", f"--merged={tip}", "--format=%(objectname) %(refname:short)", "refs/tags")
+    for line in text_of(listing).splitlines():
+        sha, tag = line.split(" ", 1)
+        check.name("tag name", tag)
+        check.tag(sha)
+    check.tree(tip)
+    check.commits(text_of(git("rev-list", tip)).split())
+
+
+def check_push(check, remote):
+    pushed = []
+    for line in sys.stdin.read().splitlines():
+        _, local, ref, there = line.split()
+        if set(local) == {"0"}:
+            continue
+        check.name("ref name", ref.removeprefix("refs/heads/").removeprefix("refs/tags/"))
+        check.tag(local)
+        tip = commit_of(local)
+        check.start(tip)
+        known = []
+        if set(there) != {"0"}:
+            run = subprocess.run(["git", "cat-file", "-e", f"{there}^{{commit}}"], capture_output=True)
+            known = [there] if run.returncode == 0 else []
+        new = text_of(git("rev-list", tip, "--not", *known, f"--remotes={remote}")).split()
+        pushed.append((tip, new))
+    for tip, _ in pushed:
+        check.tree(tip)
+    check.commits(list(dict.fromkeys(sha for _, new in pushed for sha in new)))
+
+
+def company_mode(mode):
+    if mode is None:
+        run = subprocess.run(["git", "config", "--type=bool", "--get", "checkpublic.company"], capture_output=True, text=True)
+        if run.returncode not in (0, 1):
+            raise CannotCheck("git config checkpublic.company is neither true nor false")
+        return run.stdout.strip() == "true"
+    if mode not in ("public", "company"):
+        raise CannotCheck("unknown mode: it is public or company")
+    return mode == "company"
+
+
+def main(args):
+    sys.stdout.reconfigure(encoding="utf-8", errors="replace")
+    unlisted = "--without-list" in args
+    args = [a for a in args if a != "--without-list"]
+    mode = None
+    if "--mode" in args:
+        at = args.index("--mode")
+        mode = "".join(args[at + 1 : at + 2])
+        del args[at : at + 2]
+    push = args[:1] == ["--pre-push"]
+    if not push and (len(args) > 1 or args[:1] and args[0].startswith("-")):
+        print(__doc__)
+        return 2
+    try:
+        if push and unlisted:
+            raise CannotCheck("the hook always uses the private list: --without-list is refused")
+        company = company_mode(mode)
+        if company:
+            print("company mode: the company section of the list is accepted")
+        if unlisted:
+            print("names NOT checked (--without-list), every other rule is")
+        check = Check(Names(company=company) if unlisted else Names.load(company))
+        if push:
+            check_push(check, args[1])
+        else:
+            check_revision(check, args[0] if args else "HEAD")
+    except CannotCheck as error:
+        print(f"check-public could not check: {error}")
+        return 2
+    for finding in check.findings:
+        print(finding)
+    if check.unreadable:
+        print("Pictures and other binary files cannot be read, look at them:")
+        for path in check.unreadable:
+            print(f"  {path}")
+    result = f"{len(check.findings)} findings" if check.findings else "nothing found"
+    print(f"check-public: {result}" + (" (names not checked)" if unlisted else ""))
+    return 1 if check.findings else 0
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))

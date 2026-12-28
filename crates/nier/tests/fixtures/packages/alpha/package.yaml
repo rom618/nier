@@ -1,0 +1,12 @@
+id: alpha
+label: Alpha rules
+description: >-
+  The working rules shared by every session: look at the pictures before
+  reasoning, prove before concluding.
+icon: compass
+version: "1.0"
+audience: everyone
+category: agents
+os: [linux, macos, windows]
+tools: null
+requires: []

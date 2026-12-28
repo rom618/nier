@@ -1,0 +1,10 @@
+id: gamma
+label: Gamma tools
+description: >-
+  The reference pages of the gamma setup, readable from any conversation in the
+  gamma wiki: hosts, network and backups.
+version: "1.0"
+audience: tech, ops
+category: development
+tools: all
+requires: []

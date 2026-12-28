@@ -1,0 +1,120 @@
+use crate::AppState;
+use crate::db::workers;
+use crate::error::ServiceResult;
+use crate::platform::files;
+use std::path::{Path, PathBuf};
+
+pub use crate::services::procs::{ProcFs, ProcInfo, ProcessLister, claude_processes};
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct Check {
+    pub name: String,
+    pub detail: String,
+    pub ok: bool,
+}
+
+impl Check {
+    fn new(name: &str, detail: impl Into<String>, ok: bool) -> Self {
+        Self { name: name.to_string(), detail: detail.into(), ok }
+    }
+
+    pub fn line(&self) -> String {
+        format!("CHECK {:.<28} {}{}", format!("{} ", self.name), self.detail, if self.ok { "" } else { "  FAILED" })
+    }
+}
+
+pub async fn http_answers(addr: &str) -> bool {
+    let connect = tokio::net::TcpStream::connect(addr);
+    matches!(tokio::time::timeout(std::time::Duration::from_secs(2), connect).await, Ok(Ok(_)))
+}
+
+pub fn processes_in(procs: &[ProcInfo], dir: &Path, own_pid: u32) -> Vec<ProcInfo> {
+    procs.iter().filter(|p| p.pid != own_pid && p.cwd.starts_with(dir)).cloned().collect()
+}
+
+
+pub fn nier_tmux(sessions: &[String]) -> Vec<String> {
+    sessions.iter().filter(|s| s.starts_with("nier-")).cloned().collect()
+}
+
+fn nearest_existing(path: &Path) -> Option<PathBuf> {
+    path.ancestors().find(|a| a.exists()).map(Path::to_path_buf)
+}
+
+pub fn same_device(a: &Path, b: &Path) -> Option<bool> {
+    let a = files::file_id(&nearest_existing(a)?).ok()?.volume;
+    let b = files::file_id(&nearest_existing(b)?).ok()?.volume;
+    Some(a == b)
+}
+
+pub async fn run(state: &AppState, procs: &dyn ProcessLister, own_pid: u32) -> ServiceResult<Vec<Check>> {
+    let cfg = &state.config;
+    let legacy = crate::services::migrate::legacy_dir(cfg)?;
+    let mut checks = Vec::new();
+    let answers = http_answers(&cfg.http_addr).await;
+    checks.push(Check::new("service stopped", if answers { format!("something answers on {}", cfg.http_addr) } else { "ok".into() }, !answers));
+    let live = workers::all_live(&state.pool).await?;
+    checks.push(Check::new("live workers", live.len().to_string(), live.is_empty()));
+    let tmux = nier_tmux(&procs.tmux_sessions());
+    checks.push(Check::new("tmux nier-* sessions", if tmux.is_empty() { "none".into() } else { tmux.join(" ") }, tmux.is_empty()));
+    let all = procs.processes();
+    let busy = processes_in(&all, legacy, own_pid);
+    let label = format!("processes in {}", legacy.display());
+    let mut c = Check::new(&label, if busy.is_empty() { "none".into() } else { busy.len().to_string() }, busy.is_empty());
+    for p in &busy {
+        c.detail.push_str(&format!("\n  pid {} {} cwd {}", p.pid, p.comm, p.cwd.display()));
+    }
+    checks.push(c);
+    let same = if legacy.exists() { same_device(legacy, &cfg.topics_dir) } else { Some(true) };
+    checks.push(Check::new("same filesystem", match same { Some(true) => "ok", Some(false) => "legacy dir and topics dir are on different filesystems", None => "cannot stat" }, same == Some(true)));
+    let scratch_same = if legacy.exists() { same_device(legacy, &cfg.scratch_dir).zip(same_device(&cfg.topics_dir, &cfg.scratch_dir)).map(|(a, b)| a && b) } else { Some(true) };
+    checks.push(Check::new("same filesystem (scratch)", match scratch_same { Some(true) => "ok", Some(false) => "the scratch dir and the legacy or topics dir are on different filesystems", None => "cannot stat" }, scratch_same == Some(true)));
+    Ok(checks)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn finds_processes_under_the_dir_except_self() {
+        let procs = vec![
+            ProcInfo { pid: 1, comm: "a".into(), cwd: PathBuf::from("/h/old/issues/x") },
+            ProcInfo { pid: 2, comm: "b".into(), cwd: PathBuf::from("/h/old/issues") },
+            ProcInfo { pid: 3, comm: "c".into(), cwd: PathBuf::from("/h/old/issues2") },
+            ProcInfo { pid: 4, comm: "me".into(), cwd: PathBuf::from("/h/old/issues/y") },
+        ];
+        let found = processes_in(&procs, Path::new("/h/old/issues"), 4);
+        assert_eq!(found.iter().map(|p| p.pid).collect::<Vec<_>>(), vec![1, 2]);
+    }
+
+    #[test]
+    fn claude_processes_are_found_anywhere_except_self() {
+        let procs = vec![
+            ProcInfo { pid: 1, comm: "claude".into(), cwd: PathBuf::from("/elsewhere") },
+            ProcInfo { pid: 2, comm: "node".into(), cwd: PathBuf::from("/h") },
+            ProcInfo { pid: 3, comm: "claude".into(), cwd: PathBuf::from("/h") },
+        ];
+        assert_eq!(claude_processes(&procs, 3).iter().map(|p| p.pid).collect::<Vec<_>>(), vec![1]);
+    }
+
+    #[test]
+    fn tmux_filter_takes_nier_and_pi_sessions() {
+        let s = vec!["nier-3".to_string(), "nier-pi-4".to_string(), "work".to_string()];
+        assert_eq!(nier_tmux(&s), vec!["nier-3", "nier-pi-4"]);
+    }
+
+    #[test]
+    fn check_line_format() {
+        let c = Check::new("live workers", "0", true);
+        assert!(c.line().starts_with("CHECK live workers "));
+        assert!(c.line().ends_with(" 0"));
+        assert!(Check::new("x", "bad", false).line().ends_with("FAILED"));
+    }
+
+    #[test]
+    fn same_device_walks_up_to_an_existing_parent() {
+        let d = tempfile::tempdir().unwrap();
+        assert_eq!(same_device(d.path(), &d.path().join("a/b/c")), Some(true));
+    }
+}

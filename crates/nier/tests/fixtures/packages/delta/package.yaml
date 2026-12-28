@@ -1,0 +1,6 @@
+id: delta
+label: Delta work
+description: Wait for a long job without a home-made loop.
+audience: everyone
+category: agents
+tools: [claude-code, pi]

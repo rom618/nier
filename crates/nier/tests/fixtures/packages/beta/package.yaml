@@ -1,0 +1,13 @@
+id: beta
+label: Beta agents
+description: >-
+  Good use of helper agents in Claude Code, Codex and pi.
+version: "3.1"
+audience: everyone
+category: agents
+tools: [claude-code, codex, pi]
+requires: [epsilon]
+config:
+  - id: models
+    label: Models of the helper agents
+    type: text

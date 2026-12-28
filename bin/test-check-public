@@ -1,0 +1,372 @@
+#!/usr/bin/env python3
+"""Tests of bin/check-public and bin/pre-push on throwaway repositories. Every name here is invented."""
+
+import os
+import runpy
+import shutil
+import subprocess
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+
+BIN = Path(__file__).resolve().parent
+SCRIPT = BIN / "check-public"
+CONSTANTS = runpy.run_path(str(SCRIPT), run_name="constants")
+ME = CONSTANTS["PRIVATE_ADDRESS"]
+WEB = CONSTANTS["WEB_ADDRESS"]
+CLAUDE = "noreply" + "@anthropic.com"
+CI = {"GITHUB_ACTIONS": "true"}
+AT = "@"
+OTHER = f"someone.else{AT}corp.test"
+LIST = """# invented
+zorblax
+quill[ _-]?feather
+moth
+!moth\\.example
+# company
+gizmo
+@acme.test
+"""
+
+
+class Repo(unittest.TestCase):
+    def setUp(self):
+        self.root = Path(tempfile.mkdtemp(prefix="check-public-"))
+        self.addCleanup(shutil.rmtree, self.root)
+        self.list = self.root / "names.txt"
+        self.list.write_text(LIST)
+        self.dir = self.root / "repo"
+        self.env = {
+            "PATH": os.environ["PATH"],
+            "HOME": str(self.root),
+            "GIT_CONFIG_NOSYSTEM": "1",
+            "NIER_PRIVATE_NAMES": str(self.list),
+            "GIT_AUTHOR_NAME": "tester",
+            "GIT_AUTHOR_EMAIL": ME,
+            "GIT_COMMITTER_NAME": "tester",
+            "GIT_COMMITTER_EMAIL": ME,
+        }
+        self.git("init", "-q", "-b", "main", str(self.dir), cwd=self.root)
+        self.commit("first", {"readme.txt": "hello\n"})
+
+    def git(self, *args, cwd=None, env=None, ok=True):
+        run = subprocess.run(["git", *args], cwd=cwd or self.dir, env={**self.env, **(env or {})}, capture_output=True, text=True)
+        if ok:
+            self.assertEqual(run.returncode, 0, run.stderr)
+        return run
+
+    def commit(self, message, files=None, remove=(), env=None):
+        for name, content in (files or {}).items():
+            path = self.dir / name
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_bytes(content if isinstance(content, bytes) else content.encode())
+        for name in remove:
+            (self.dir / name).unlink()
+        self.git("add", "-A")
+        self.git("commit", "-q", "--allow-empty", "-m", message, env=env)
+        return self.git("rev-parse", "HEAD").stdout.strip()
+
+    def check(self, *args, env=None):
+        run = subprocess.run(
+            [sys.executable, str(SCRIPT), *args], cwd=self.dir, env={**self.env, **(env or {})}, capture_output=True, text=True
+        )
+        return run.returncode, run.stdout + run.stderr
+
+    def assertFound(self, *wanted, args=(), env=None, absent=("zorblax", "quill", OTHER)):
+        code, out = self.check(*args, env=env)
+        self.assertEqual(code, 1, out)
+        for text in wanted:
+            self.assertIn(text, out)
+        for text in absent:
+            self.assertNotIn(text, out.lower())
+        return out
+
+    def assertClean(self, *args, env=None):
+        code, out = self.check(*args, env=env)
+        self.assertEqual(code, 0, out)
+        return out
+
+
+class Revision(Repo):
+    def test_clean(self):
+        self.commit(
+            "more\n\nclaude engine: read what claude --version says",
+            {
+                "a.txt": f"t{AT}example.com x{AT}example.org {ME}\n/home/ann C:\\Users\\Jo 127.0.0.1 192.0.2.7 10.2\n"
+                "mothership moth618 zorblaxes icon@2x.png cache@v5.0.1\n"
+            },
+        )
+        self.assertClean()
+
+    def test_name_in_file(self):
+        self.commit("more", {"a.txt": "one\nthe Zorblax, a QUILL-feather\n"})
+        self.assertFound("a.txt:2: rule 5, list line 2", "a.txt:2: rule 5, list line 3")
+
+    def test_every_line_is_reported_once_per_history(self):
+        self.commit("add", {"a.txt": "zorblax\nzorblax\n"})
+        out = self.assertFound("a.txt:1:", "a.txt:2:")
+        self.assertNotRegex(out, r"commit \w+:")
+
+    def test_words_in_identifiers(self):
+        self.commit("more", {"a.txt": "useZorblax\nZORBLAX_URL\nzorblaxCards\nQuillFeather\n"})
+        self.assertFound("a.txt:1:", "a.txt:2:", "a.txt:3:", "a.txt:4:")
+
+    def test_name_in_file_name(self):
+        self.commit("more", {"docs/zorblax/n.txt": "moth\n"})
+        self.assertFound("file name docs/***/n.txt: rule 5, list line 2", "docs/***/n.txt:1: rule 5, list line 4", env=CI)
+        self.assertFound("file name docs/zorblax/n.txt: rule 5", "docs/zorblax/n.txt:1: rule 5", absent=())
+
+    def test_name_in_message(self):
+        sha = self.commit("subject\n\nasked by zorblax")
+        self.assertFound(f"commit {sha[:12]}: message line 3: rule 5, list line 2")
+
+    def test_attribution(self):
+        lines = [
+            f"Co-Authored-By: Claude Opus 5.6 <{CLAUDE}>",
+            f"co-authored-by: Claude <{ME}>",
+            "Assisted-by: Claude",
+            "\U0001f916 Generated with [Claude Code](https://claude.com/claude-code)",
+            "Generated by Claude Code",
+        ]
+        shas = [self.commit(f"subject\n\n{line}") for line in lines]
+        self.git("tag", "-a", "-m", f"v1\n\n{lines[0]}", "v1")
+        tag = self.git("rev-parse", "v1").stdout.strip()
+        for mode in ("public", "company"):
+            out = self.assertFound(
+                *(f"commit {sha[:12]}: message line 3: rule 6" for sha in shas),
+                f"tag {tag[:12]}: message line 3: rule 6",
+                args=["--mode", mode],
+            )
+            self.assertNotIn("claude", out.lower())
+
+    def test_claude_the_engine(self):
+        self.commit("Claude engine: the claude command", {"docs/claude.md": "Works with Claude Code. Options generated by claude --help.\n"})
+        self.assertClean()
+        self.commit("Forms generated with claude --version\n\nChecked-by: the runner, on Claude Code 2.1")
+        self.assertClean()
+
+    def test_author(self):
+        sha = self.commit("more", env={"GIT_AUTHOR_NAME": "Zorblax", "GIT_AUTHOR_EMAIL": OTHER})
+        self.assertFound(f"commit {sha[:12]}: author: rule 2", f"commit {sha[:12]}: author: rule 5, list line 2")
+
+    def test_web_committer_only(self):
+        self.commit("web edit", env={"GIT_COMMITTER_NAME": "GitHub", "GIT_COMMITTER_EMAIL": WEB})
+        self.assertClean()
+        sha = self.commit("more", env={"GIT_AUTHOR_EMAIL": WEB})
+        self.assertFound(f"commit {sha[:12]}: author: rule 2")
+
+    def test_name_removed_later(self):
+        sha = self.commit("add", {"a.txt": "zorblax\n"})
+        self.commit("remove", remove=["a.txt"])
+        self.assertFound(f"commit {sha[:12]}: a.txt:1: rule 5, list line 2")
+
+    def test_name_on_a_merged_branch(self):
+        self.git("checkout", "-q", "-b", "side")
+        sha = self.commit("add", {"a.txt": "zorblax\n"})
+        self.commit("remove", remove=["a.txt"])
+        self.git("checkout", "-q", "main")
+        self.git("merge", "-q", "--no-ff", "-m", "merge", "side")
+        self.assertFound(f"commit {sha[:12]}: a.txt:1:")
+
+    def test_branch_and_tag(self):
+        self.git("checkout", "-q", "-b", "fix/zorblax")
+        self.git("tag", "-a", "-m", "for zorblax", "v1", env={"GIT_COMMITTER_EMAIL": OTHER})
+        self.assertFound("branch name fix/***: rule 5", ": tagger: rule 2", ": message line 1: rule 5", env=CI)
+
+    def test_addresses_homes_networks(self):
+        homes = ["/home/" + "quorvan/x", "C:\\\\Users\\\\" + "Quorvan", "/Users/" + "quorvan"]
+        networks = [".".join(a.split()) for a in ("10 0 3 4", "192 168 1 20", "172 20 0 1", "100 101 2 3")]
+        lines = [OTHER, CLAUDE, *homes, *networks, "fd7a" + ":115c::1"]
+        self.commit("more", {"a.txt": "\n".join(lines) + "\n"})
+        out = self.assertFound("a.txt:1: rule 3", "a.txt:2: rule 3", *(f"a.txt:{n}: rule 4" for n in range(3, 11)))
+        self.assertNotIn("quorvan", out.lower())
+
+    def test_accepted_exception(self):
+        self.commit("more", {"a.txt": "see moth.example\n"})
+        self.assertClean()
+        self.commit("more", {"b.txt": "moth.example and a moth\n"})
+        self.assertFound("b.txt:1: rule 5, list line 4")
+
+    def test_pictures_are_listed(self):
+        self.commit("more", {"shot.png": b"\x89PNG\r\n\x1a\n\0\0zorblax"})
+        out = self.assertClean()
+        self.assertIn("look at them:\n  shot.png", out)
+
+    def test_lock_file_integrity(self):
+        self.commit("more", {"package-lock.json": '"integrity": "sha512-aaaaaaaaaaaaaaaaaaaa+moth/bbbbbbbbbbbbbbbbbbbb=="\n'})
+        self.assertClean()
+
+    def test_second_start(self):
+        self.git("checkout", "-q", "--orphan", "other")
+        self.commit("other start")
+        self.git("merge", "-q", "--allow-unrelated-histories", "-m", "join", "main")
+        self.assertFound("has 2 starts: rule 1")
+
+    def test_first_commit(self):
+        first = self.git("rev-parse", "HEAD").stdout.strip()
+        self.git("config", "checkpublic.firstcommit", first)
+        self.assertClean()
+        self.git("config", "checkpublic.firstcommit", "0" * 40)
+        self.assertFound("rule 1")
+
+    def test_no_list(self):
+        self.list.unlink()
+        code, out = self.check()
+        self.assertEqual(code, 2, out)
+        self.assertIn("names cannot be checked", out)
+
+    def test_without_list(self):
+        self.commit("more", {"a.txt": "zorblax\n"})
+        out = self.assertClean("--without-list")
+        self.assertIn("names NOT checked", out)
+        self.assertIn("nothing found (names not checked)", out)
+        self.commit("more", {"b.txt": f"{OTHER}\n"})
+        out = self.assertFound("b.txt:1: rule 3", args=["--without-list"])
+        self.assertIn("1 findings (names not checked)", out)
+        self.assertNotIn("rule 5", out)
+
+    def test_the_hook_refuses_without_list(self):
+        for args in (["--pre-push", "origin", "url", "--without-list"], ["--without-list", "--pre-push", "origin", "url"]):
+            code, out = self.check(*args)
+            self.assertEqual(code, 2, out)
+            self.assertIn("--without-list is refused", out)
+
+    def test_shallow_clone(self):
+        self.commit("more")
+        clone = self.root / "shallow"
+        self.git("clone", "-q", "--depth", "1", self.dir.as_uri(), str(clone))
+        self.dir = clone
+        code, out = self.check()
+        self.assertEqual(code, 2, out)
+        self.assertIn("shallow", out)
+
+
+class Modes(Repo):
+    COMPANY = ["--mode", "company"]
+    COLLEAGUE = f"casey{AT}acme.test"
+
+    def company_commit(self):
+        identity = {"GIT_AUTHOR_NAME": "Gizmo", "GIT_AUTHOR_EMAIL": self.COLLEAGUE, "GIT_COMMITTER_EMAIL": self.COLLEAGUE}
+        return self.commit("for gizmo", {"gizmo/a.txt": f"gizmo, ask {self.COLLEAGUE}\n"}, env=identity)
+
+    def test_same_commit_in_both_modes(self):
+        sha = self.company_commit()
+        for args in ([], ["--mode", "public"]):
+            self.assertFound(
+                f"commit {sha[:12]}: author: rule 2", "gizmo/a.txt:1: rule 3", "gizmo/a.txt:1: rule 5", args=args
+            )
+        self.assertIn("company mode", self.assertClean(*self.COMPANY))
+        self.git("config", "checkpublic.company", "true")
+        self.assertClean()
+        self.assertFound("gizmo/a.txt:1: rule 3", args=["--mode", "public"])
+
+    def test_gitlab_addresses(self):
+        address = f"7-casey{AT}users.noreply.gitlab.com"
+        sha = self.commit("merge", env={"GIT_AUTHOR_EMAIL": address, "GIT_COMMITTER_EMAIL": address})
+        self.assertFound(f"commit {sha[:12]}: author: rule 2")
+        self.assertClean(*self.COMPANY)
+
+    def test_personal_name_refused_in_both(self):
+        self.company_commit()
+        self.commit("more", {"b.txt": "zorblax gizmo\n"})
+        self.assertFound("b.txt:1: rule 5, list line 2", args=self.COMPANY)
+        self.assertFound("b.txt:1: rule 5, list line 2", "b.txt:1: rule 5, list line 7")
+
+    def test_other_addresses_refused_in_company_mode(self):
+        sha = self.commit("more", {"a.txt": f"{OTHER}\n"}, env={"GIT_AUTHOR_EMAIL": OTHER})
+        self.assertFound(f"commit {sha[:12]}: author: rule 2", "a.txt:1: rule 3", args=self.COMPANY)
+
+    def test_unknown_mode(self):
+        for args in (["--mode", "other"], ["--mode"], ["--company"]):
+            self.assertEqual(self.check(*args)[0], 2, args)
+        self.git("config", "checkpublic.company", "maybe")
+        code, out = self.check()
+        self.assertEqual(code, 2, out)
+
+    def test_list_without_sections_is_strict(self):
+        self.list.write_text("zorblax\ngizmo\n")
+        self.commit("more", {"a.txt": "gizmo\n"})
+        self.assertFound("a.txt:1: rule 5, list line 2")
+        code, out = self.check(*self.COMPANY)
+        self.assertEqual(code, 2, out)
+        self.assertIn("# company", out)
+
+
+class Hook(Repo):
+    def setUp(self):
+        super().setUp()
+        self.commit("tools", {f"bin/{n}": (BIN / n).read_bytes() for n in ("check-public", "pre-push")})
+        for n in ("check-public", "pre-push"):
+            (self.dir / "bin" / n).chmod(0o755)
+        self.commit("modes")
+        self.remote = self.root / "remote.git"
+        self.git("init", "-q", "--bare", str(self.remote))
+        self.git("remote", "add", "origin", str(self.remote))
+        shutil.copy(BIN / "pre-push", self.dir / ".git/hooks/pre-push")
+        (self.dir / ".git/hooks/pre-push").chmod(0o755)
+
+    def push(self, *refs, cwd=None):
+        run = self.git("push", "origin", *refs, cwd=cwd, ok=False)
+        return run.returncode, run.stdout + run.stderr
+
+    def assertPushed(self, *refs, cwd=None):
+        code, out = self.push(*refs, cwd=cwd)
+        self.assertEqual(code, 0, out)
+
+    def assertRefused(self, wanted, *refs, cwd=None):
+        code, out = self.push(*refs, cwd=cwd)
+        self.assertNotEqual(code, 0, out)
+        self.assertIn(wanted, out)
+
+    def test_clean_push(self):
+        self.assertPushed("main")
+        self.commit("more", {"a.txt": "fine\n"})
+        self.assertPushed("main")
+        self.assertPushed(":main")
+
+    def test_old_commit_of_the_pushed_range(self):
+        self.assertPushed("main")
+        sha = self.commit("add", {"a.txt": "zorblax\n"})
+        self.commit("remove", remove=["a.txt"])
+        self.commit("last")
+        self.assertRefused(f"commit {sha[:12]}: a.txt:1: rule 5, list line 2", "main")
+
+    def test_only_what_is_pushed(self):
+        sha = self.commit("by zorblax")
+        self.git("push", "--no-verify", "-q", "origin", "main")
+        self.commit("more")
+        self.assertPushed("main")
+        self.assertPushed("main:other")
+        self.assertIn(sha[:12], self.check()[1])
+
+    def test_ref_names_and_tags(self):
+        self.assertRefused("ref name fix/zorblax: rule 5", "main:fix/zorblax")
+        self.git("tag", "-a", "-m", "by zorblax", "v1")
+        self.assertRefused("message line 1: rule 5", "v1")
+
+    def test_from_a_linked_worktree(self):
+        other = self.root / "linked"
+        self.git("worktree", "add", "-q", "-b", "topic", str(other))
+        (other / "a.txt").write_text("zorblax\n")
+        self.git("add", "-A", cwd=other)
+        self.git("commit", "-q", "-m", "add", cwd=other)
+        self.assertRefused("a.txt:1: rule 5", "topic", cwd=other)
+
+    def test_company_clone(self):
+        self.commit("for gizmo", {"a.txt": "gizmo\n"})
+        self.assertRefused("a.txt:1: rule 5", "main")
+        self.git("config", "checkpublic.company", "true")
+        self.assertPushed("main")
+
+    def test_no_list_refuses(self):
+        self.list.unlink()
+        self.assertRefused("names cannot be checked", "main")
+
+    def test_branch_without_the_script_refuses(self):
+        self.git("checkout", "-q", "-b", "older", "HEAD~2")
+        self.assertRefused("check-public", "older")
+
+
+if __name__ == "__main__":
+    unittest.main()
