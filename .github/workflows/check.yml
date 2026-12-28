@@ -2,6 +2,8 @@ name: check
 
 on:
   pull_request:
+  push:
+    branches: ['next/**']
 
 permissions:
   contents: read
@@ -13,6 +15,6 @@ jobs:
       - uses: actions/checkout@v7.0.1
         with:
           fetch-depth: 0
-          ref: ${{ github.event.pull_request.head.sha }}
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
       - name: Addresses and history
         run: python3 bin/check-public --without-list
