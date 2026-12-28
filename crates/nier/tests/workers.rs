@@ -81,8 +81,9 @@ async fn a_worker_found_again_after_a_restart_is_swapped_by_its_own_context() {
     env.engine.set_context("nier-1", "claude-opus-5-5", 120_000);
     let fresh = nier::AppState::new(env.state.pool.clone(), env.state.config.clone(), env.engine.clone(), env.sink.clone());
     workers::rebuild(&fresh).await.unwrap();
-    let soon = nier::db::now_ms() + 4000 * 1000;
-    assert_eq!(workers::sweep_once(&fresh, soon).await.swapped, 0);
+    let soon = nier::db::now_ms() + 3400 * 1000;
+    std::fs::write(&env.state.config.rate_limits_path, format!(r#"{{"five_hour":{{"used_percentage":20}},"seven_day":{{"used_percentage":10}},"updated_at":{}}}"#, soon / 1000)).unwrap();
+    assert_eq!(workers::sweep_once(&fresh, soon).await.swapped, 0, "large enough to be warmed, unlike a small one");
     assert_eq!(workers::sweep_once(&fresh, soon + 4000 * 1000).await.swapped, 1);
     let marker = env.events(t).await.into_iter().find(|e| e["kind"] == "marker").unwrap();
     assert_eq!(marker["body"]["context_tokens"], 120_000);
@@ -427,7 +428,7 @@ async fn a_status_line_figure_is_dropped_when_the_transcript_says_it_was_just_co
     env.wait_events(t, 2).await;
     let running = env.state.workers.get(t).unwrap();
     let status = nier::services::live::estimate_meta("claude-code", "claude-opus-5-5", "medium", 380_000, Some(1_000_000), Some(95.0));
-    workers::set_meta(&env.state, t, running.worker_id, status, 380_000);
+    workers::set_meta(&env.state, t, running.worker_id, status, None, 380_000);
     env.engine.set_context("nier-1", "", 0);
     let meta = nier::services::live::meta_of(&env.state, &running).await;
     assert_eq!((meta.ctx_used, meta.ctx_pct), (0, None));

@@ -64,6 +64,8 @@ pub struct Config {
     pub rate_limits_path: PathBuf,
     pub net_dir: PathBuf,
     pub usage: UsageConfig,
+    /// Whether limits are read from the tools' own sign-ins; tests start no real tool.
+    pub sign_in_readers: bool,
     pub warm_wait_secs: u64,
     pub side_timeout_ms: u64,
     pub auto_items_retry_ms: u64,
@@ -382,7 +384,7 @@ impl Config {
             worker_plugin_dirs: worker_plugin_dirs(std::env::var("NIER_WORKER_PLUGIN_DIRS").ok(), std::env::current_exe().ok().and_then(|p| dirs::canonical(&p).ok()).as_deref()),
             net_dir: PathBuf::from("/sys/class/net"), rate_limits_path: env_path("NIER_RATE_LIMITS", || home.join(".claude/claude-rate-limits.json")),
             usage: parse_usage(std::env::var("NIER_USAGE").ok().as_deref(), |name| std::env::var(name).ok(), &home).unwrap_or_else(|e| bad_setting("NIER_USAGE", &e)),
-            warm_wait_secs: 90,
+            sign_in_readers: true, warm_wait_secs: 90,
             side_timeout_ms: 120_000, auto_items_retry_ms: 60_000,
             auto_items: true,
             hold_engines: std::env::var("NIER_HOLD_ENGINES").map(|v| v.split(',').map(|s| s.trim().to_string()).filter(|s| !s.is_empty()).collect()).unwrap_or_default(),
@@ -444,6 +446,7 @@ impl Config {
         c.worker_plugin_dirs = Vec::new();
         c.rate_limits_path = dir.join("rate-limits.json");
         c.usage = UsageConfig::Meter { url: "http://meter.invalid".into(), key_path: dir.join("meter-key") };
+        c.sign_in_readers = false;
         c.warm_wait_secs = 3;
         c.gate_secret = None;
         c.gate_secret_file = dir.join("gate-secret");

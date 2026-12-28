@@ -99,7 +99,7 @@ export function streamInitial(): StreamSlice {
     live: true,
     boot: null,
     loadError: null,
-    usage: { model: "none" },
+    usage: { engines: [] },
     workers: {},
     turn: {},
     bg: {},

@@ -3,10 +3,25 @@ import type { Hook, Register, Timer } from 'claude-code'
 type Api = Parameters<Hook<'session.start'>>[0]
 
 const POLL_MS = 5000
+const WARM_ENOUGH_MS = 10 * 60 * 1000
 
 let timer: Timer | undefined
 let busy = false
 let handled = -1
+
+// Why no fork may be sent now: someone else just warmed the cache, or the plan limits Nier asks to respect are not met.
+async function refusal($: Api, maxUsed: number | undefined) {
+  const { promptCache, rateLimits } = await $.session.usage()
+  const now = await $.clock.now()
+  const until = promptCache?.expiresAt
+  if (until !== undefined && until - now > WARM_ENOUGH_MS) return { reason: 'already warm', expires_at: until }
+  if (maxUsed === undefined) return undefined
+  const used = rateLimits
+    .filter(w => (w.kind === 'five_hour' || w.kind === 'seven_day') && !(w.resetsAt && Date.parse(w.resetsAt) <= now))
+    .map(w => w.percentUsed)
+  if (used.length > 0 && used.every(p => p < maxUsed)) return undefined
+  return { reason: 'limits unknown or too high' }
+}
 
 async function answer($: Api, dir: string) {
   if (busy) return
@@ -17,16 +32,23 @@ async function answer($: Api, dir: string) {
     if (!(await $.fs.exists(req))) return
     let id = -1
     let notAfter = Infinity
+    let maxUsed: number | undefined
     try {
       const body = JSON.parse(await $.fs.read(req))
       id = Number(body.id)
       if (body.not_after !== undefined) notAfter = Number(body.not_after)
+      if (body.max_used !== undefined) maxUsed = Number(body.max_used)
     } catch {
       return
     }
     if (!Number.isFinite(id) || id === handled) return
     handled = id
     if (Date.now() / 1000 > notAfter) return
+    const no = await refusal($, maxUsed)
+    if (no) {
+      await $.fs.write(`${dir}/${sid}.answer`, JSON.stringify({ id, ok: false, ...no }) + '\n')
+      return
+    }
     await $.fs.write(`${dir}/${sid}.taken`, JSON.stringify({ id }) + '\n')
     const r = await $.model.fork({ prompt: 'Reply with only: ok', effort: 'low' })
     const reply = r.isAnswered

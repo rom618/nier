@@ -93,7 +93,7 @@ export function navInitial(): NavSlice {
   };
 }
 
-export type Modal = null | "switcher" | "help" | "history" | "rewind" | "info" | "meta" | "move" | "perms" | "side" | "split" | "rename" | "closed";
+export type Modal = null | "switcher" | "help" | "history" | "rewind" | "info" | "meta" | "move" | "perms" | "side" | "split" | "rename" | "closed" | "options";
 
 export interface ToastAction {
   label: string;

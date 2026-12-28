@@ -68,6 +68,11 @@ describe("meta", () => {
     expect(cacheLine({ ...meta, cache_until: T - 1000, warm_until: kept }, T)).toBe("cache cold");
   });
 
+  it("UC-context-2: the cache line says when unknown limits keep a warm conversation from being kept warm", () => {
+    expect(cacheLine({ ...meta, cache_until: T + 40 * 60000, warm_until: T + 40 * 60000, warm_unknown: true }, T)).toBe("cache warm, 40 min left, not kept warm: limits unknown");
+    expect(cacheLine({ ...meta, cache_until: T - 1000, warm_unknown: true }, T)).toBe("cache cold");
+  });
+
   it("UC-model-2: a change that waits for the turn says so", () => {
     expect(appliesNote("after_turn")).toBe("applies after this turn");
     expect(appliesNote("now")).toBe("");

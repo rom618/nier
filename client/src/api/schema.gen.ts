@@ -31,6 +31,15 @@ export interface AcceptOut {
   state: string;
 }
 
+export type AccountState = { kind: "read" } | { kind: "waiting" } | { how: string; kind: "signed_out" } | { kind: "api_key" } | { kind: "not_given" } | { kind: "failed"; message: string };
+
+export interface AccountUsage {
+  name?: string | null;
+  read_at?: number | null;
+  state: AccountState;
+  windows: LimitWindow[];
+}
+
 export interface ActivityTool {
   arg: string;
   background: boolean;
@@ -357,6 +366,17 @@ export interface EngineOut {
   engine: string;
 }
 
+export interface EngineUsage {
+  accounts: AccountUsage[];
+  from: UsageFrom;
+  key: string;
+  label: string;
+  left_pct?: number | null;
+  pool?: PoolFamily | null;
+  status: LeftStatus;
+  why?: string | null;
+}
+
 export interface EngineView {
   capabilities: string[];
   default_effort?: string | null;
@@ -574,6 +594,14 @@ export interface LargeReport {
   moves: LargeMove[];
 }
 
+export type LeftStatus = "green" | "amber" | "red" | "unknown";
+
+export interface LimitWindow {
+  key: string;
+  resets_at?: number | null;
+  used_pct: number;
+}
+
 export interface LowDiskReport {
   dry_run: boolean;
   entries: SweepEntry[];
@@ -674,6 +702,26 @@ export interface OpenOut {
 export interface OpenTopic {
   create?: boolean;
   name: string;
+}
+
+export interface OptionIn {
+  ticked?: boolean | null;
+}
+
+export interface OptionView {
+  applies: boolean;
+  default: boolean;
+  description: string;
+  group: string;
+  id: string;
+  name: string;
+  shown: boolean;
+  ticked?: boolean | null;
+  unavailable?: string | null;
+}
+
+export interface OptionsView {
+  options: OptionView[];
 }
 
 export type Owner = "person" | "agent";
@@ -1020,20 +1068,25 @@ export interface StatsAccountUse {
 }
 
 export interface StatsDay {
+  cache_read_tokens?: number | null;
   eur?: number | null;
   pct?: number | null;
+  tokens?: number | null;
   topics: StatsDayTopic[];
   ts: number;
 }
 
 export interface StatsDayTopic {
+  cache_read_tokens?: number | null;
   eur?: number | null;
   name: string;
   pct?: number | null;
+  tokens?: number | null;
 }
 
 export interface StatsGroup {
   accounts: StatsAccountUse[];
+  cache_read_tokens?: number | null;
   currency?: string | null;
   days: StatsDay[];
   key: string;
@@ -1042,6 +1095,7 @@ export interface StatsGroup {
   shared?: StatsShared | null;
   today_eur?: number | null;
   today_pct?: number | null;
+  tokens?: number | null;
   topics: StatsTopic[];
   total_eur?: number | null;
   total_pct?: number | null;
@@ -1053,9 +1107,11 @@ export interface StatsGroup {
 }
 
 export interface StatsModel {
+  cache_read_tokens?: number | null;
   eur?: number | null;
   model: string;
   pct?: number | null;
+  tokens?: number | null;
 }
 
 export interface StatsOutside {
@@ -1097,15 +1153,17 @@ export interface StatsShared {
 }
 
 export interface StatsTopic {
+  cache_read_tokens?: number | null;
   conversations?: number | null;
   eur?: number | null;
   models?: (StatsModel[]) | null;
   name: string;
   pct?: number | null;
+  tokens?: number | null;
   warm_eur?: number | null;
 }
 
-export type StatsView = { model: "none" } | { model: "stats"; page: StatsPage };
+export type StatsView = { model: "stats"; page: StatsPage };
 
 export interface StatusView {
   available: boolean;
@@ -1343,18 +1401,11 @@ export interface UpdateState {
   step: string;
 }
 
-export interface UsageAccount {
-  name: string;
-  rows: UsageRow[];
-}
+export type UsageFrom = "pool" | "proxy" | "sign_in";
 
-export interface UsageRow {
-  l: string;
-  p: number;
-  r: string;
+export interface UsageView {
+  engines: EngineUsage[];
 }
-
-export type UsageView = { model: "none" } | { accounts: UsageAccount[]; model: "accounts" } | { families: PoolFamily[]; model: "pool" };
 
 export interface WaitView {
   after_item?: number | null;
@@ -1395,6 +1446,7 @@ export interface WorkerMeta {
   model_id: string;
   model_name: string;
   source?: string;
+  warm_unknown?: boolean;
   warm_until?: number | null;
 }
 

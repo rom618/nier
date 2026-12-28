@@ -165,10 +165,12 @@ impl Parser {
     fn usage(&mut self, turn_id: &str, usage: &Value) -> Vec<EngineEvent> {
         let last = &usage["last"];
         let cached = int(last, "cachedInputTokens");
+        // Codex counts cache writes inside inputTokens.
+        let cache_write = int(last, "cacheWriteInputTokens");
         let kind = EngineEventKind::Usage {
             model: self.model.clone(),
-            input: (int(last, "inputTokens") - cached).max(0),
-            cache_write: int(last, "cacheWriteInputTokens"),
+            input: (int(last, "inputTokens") - cached - cache_write).max(0),
+            cache_write,
             cache_read: cached,
             output: int(last, "outputTokens"),
             message_id: turn_id.to_string(),
@@ -407,7 +409,7 @@ mod tests {
         feed(&mut p, json!({"id": 2, "result": {"thread": {"id": S}, "model": "gpt-6-astra", "modelProvider": "ccflare"}}));
         let usage = json!({"last": {"inputTokens": 1000, "cachedInputTokens": 800, "cacheWriteInputTokens": 50, "outputTokens": 30, "reasoningOutputTokens": 5, "totalTokens": 1030}, "total": {"inputTokens": 5000, "cachedInputTokens": 4000, "outputTokens": 90, "reasoningOutputTokens": 9, "totalTokens": 5090}, "modelContextWindow": 272000});
         let e = feed(&mut p, json!({"method": "thread/tokenUsage/updated", "params": {"threadId": S, "turnId": "t1", "tokenUsage": usage}}));
-        assert_eq!(kinds(&e), vec![&EngineEventKind::Usage { model: "gpt-6-astra".into(), input: 200, cache_write: 50, cache_read: 800, output: 30, message_id: "t1".into() }, &EngineEventKind::ContextWindow { tokens: 272000 }, &EngineEventKind::ContextUsed { tokens: 1030 }, &EngineEventKind::ContextPercent { percent: Some(0.0) }]);
+        assert_eq!(kinds(&e), vec![&EngineEventKind::Usage { model: "gpt-6-astra".into(), input: 150, cache_write: 50, cache_read: 800, output: 30, message_id: "t1".into() }, &EngineEventKind::ContextWindow { tokens: 272000 }, &EngineEventKind::ContextUsed { tokens: 1030 }, &EngineEventKind::ContextPercent { percent: Some(0.0) }]);
         assert_eq!(e[0].uuid.as_deref(), Some("codex:thr-1:t1:usage:5090"));
         assert_eq!(e[1].uuid, None);
         let mut bare = usage;
@@ -415,7 +417,7 @@ mod tests {
         bare["last"].as_object_mut().unwrap().remove("cacheWriteInputTokens");
         let e = feed(&mut p, json!({"method": "thread/tokenUsage/updated", "params": {"threadId": S, "turnId": "t1", "tokenUsage": bare}}));
         assert_eq!(e.len(), 3);
-        assert!(matches!(&e[0].kind, EngineEventKind::Usage { cache_write: 0, .. }));
+        assert!(matches!(&e[0].kind, EngineEventKind::Usage { input: 200, cache_write: 0, .. }));
     }
 
     #[test]

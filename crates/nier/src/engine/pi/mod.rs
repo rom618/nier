@@ -1,4 +1,3 @@
-pub mod gauge;
 pub mod transcript;
 
 use crate::engine::common::rt::{Feed, Workers};
@@ -8,12 +7,13 @@ use crate::engine::{Engine, EngineError, EngineEvent, EngineEventKind, EngineRes
 use async_trait::async_trait;
 use serde_json::{Value, json};
 use std::path::{Path, PathBuf};
-use std::sync::{Arc, Mutex};
+use std::sync::Arc;
 use std::time::Duration;
 use tokio::sync::mpsc;
 use transcript::{PiParser, session_dir, session_file};
 
 pub const CAPABILITIES: &[&str] = &["session_id", "models", "effort", "steer", "jump"];
+const CONTEXT_EXTENSION: &str = include_str!("context.ts");
 
 #[derive(Clone, Debug)]
 pub struct PiConfig {
@@ -75,8 +75,9 @@ pub fn mcp_config(existing: Option<&str>, nier_exe: &Path) -> Result<String, Str
     serde_json::to_string_pretty(&root).map_err(|e| e.to_string())
 }
 
-pub fn pi_command(cfg: &PiConfig, session_id: &str, model: &str, effort: Option<&str>) -> Vec<String> {
-    let mut cmd = vec![cfg.pi_bin.clone(), "--session-id".into(), session_id.into(), "--approve".into()];
+/// `-e` adds the extension to the person's own; theirs keep loading.
+pub fn pi_command(cfg: &PiConfig, session_id: &str, model: &str, effort: Option<&str>, extension: &Path) -> Vec<String> {
+    let mut cmd = vec![cfg.pi_bin.clone(), "--session-id".into(), session_id.into(), "--approve".into(), "-e".into(), extension.to_string_lossy().into_owned()];
     if !model.is_empty() {
         cmd.push("--model".into());
         cmd.push(model.into());
@@ -120,11 +121,10 @@ impl PiEngine {
         Ok(())
     }
 
-    fn spawn_tail(&self, rt: &Arc<Rt>, dir: PathBuf, cwd: PathBuf) {
+    fn spawn_tail(&self, rt: &Arc<Rt>, dir: PathBuf) {
         let (tx, rx) = mpsc::channel(1024);
         rt.feed.set_rx(rx);
         let (poll, retry_wait, id) = (self.cfg.poll, self.cfg.retry_wait, rt.session_id.clone());
-        let bin = self.cfg.pi_bin.clone();
         let task = tokio::spawn(async move {
             let path = loop {
                 if let Some(p) = session_file(&dir, &id) {
@@ -135,9 +135,7 @@ impl PiEngine {
                 }
                 tokio::time::sleep(poll).await;
             };
-            let model = Arc::new(Mutex::new(None));
-            let mut tailer = Tailer::with_parser(path, PiParser::watching(model.clone()));
-            let mut gauge = gauge::Gauge::new(bin, cwd, model);
+            let mut tailer = Tailer::with_parser(path, PiParser::new());
             let mut failing = false;
             let mut quiet_since = std::time::Instant::now();
             loop {
@@ -150,7 +148,6 @@ impl PiEngine {
                             events = tailer.settle();
                         }
                         for e in events {
-                            gauge.note(&e.kind);
                             if tx.send(e).await.is_err() {
                                 return;
                             }
@@ -162,11 +159,6 @@ impl PiEngine {
                             failing = true;
                             let _ = tx.send(EngineEvent::new(None, EngineEventKind::Unreadable { message: e.to_string() })).await;
                         }
-                    }
-                }
-                for kind in gauge.changes() {
-                    if tx.send(EngineEvent::new(None, kind)).await.is_err() {
-                        return;
                     }
                 }
                 if tx.is_closed() {
@@ -202,12 +194,15 @@ impl Engine for PiEngine {
         };
         let config = mcp_config(existing.as_deref(), &self.cfg.nier_exe).map_err(|e| EngineError::Failed(format!("{} {e}; Nier does not overwrite it, fix or remove it", mcp_path.display())))?;
         std::fs::write(&mcp_path, config).map_err(|e| EngineError::Failed(e.to_string()))?;
+        let extension = spec.settings_dir.join("context.ts");
+        std::fs::create_dir_all(&spec.settings_dir).and_then(|()| std::fs::write(&extension, CONTEXT_EXTENSION)).map_err(|e| EngineError::Failed(format!("{}: {e}", extension.display())))?;
         let dir = session_dir(&self.cfg.sessions_root, &spec.cwd);
         let existed = dir.is_dir();
         let session_id = new_session_id();
         let mut env = spec.env.clone();
         env.push(("NIER_SOCKET".into(), self.cfg.socket.to_string_lossy().into_owned()));
-        let created = self.run(tmux::new_session(&spec.name, &spec.cwd.to_string_lossy(), &env, &pi_command(&self.cfg, &session_id, &spec.model, spec.effort.as_deref())), None).await?;
+        env.push(("NIER_EXE".into(), self.cfg.nier_exe.to_string_lossy().into_owned()));
+        let created = self.run(tmux::new_session(&spec.name, &spec.cwd.to_string_lossy(), &env, &pi_command(&self.cfg, &session_id, &spec.model, spec.effort.as_deref(), &extension)), None).await?;
         if !created.success {
             return Err(EngineError::Failed("tmux new-session failed".into()));
         }
@@ -233,7 +228,7 @@ impl Engine for PiEngine {
         }
         let rt = Arc::new(Rt { session_id, feed: Feed::default() });
         self.workers.insert(&spec.name, rt.clone());
-        self.spawn_tail(&rt, dir, spec.cwd.clone());
+        self.spawn_tail(&rt, dir);
         if let Some(text) = &spec.bootstrap
             && let Err(e) = self.paste(&spec.name, text).await
         {
@@ -247,7 +242,7 @@ impl Engine for PiEngine {
         let id = session_id.ok_or_else(|| EngineError::Failed("no session id to attach to".into()))?;
         let rt = Arc::new(Rt { session_id: id.to_string(), feed: Feed::default() });
         self.workers.insert(name, rt.clone());
-        self.spawn_tail(&rt, session_dir(&self.cfg.sessions_root, cwd), cwd.to_path_buf());
+        self.spawn_tail(&rt, session_dir(&self.cfg.sessions_root, cwd));
         Ok(WorkerHandle { name: name.to_string() })
     }
 
@@ -342,8 +337,9 @@ mod tests {
     #[test]
     fn command_has_session_id_approve_and_optional_model() {
         let cfg = PiConfig::new("pi".into(), "/s".into(), "/n".into(), "/sock".into());
-        assert_eq!(pi_command(&cfg, "nier1", "", None), ["pi", "--session-id", "nier1", "--approve"]);
-        assert_eq!(pi_command(&cfg, "nier1", "ccflare-codex/astra", Some("high")), ["pi", "--session-id", "nier1", "--approve", "--model", "ccflare-codex/astra", "--thinking", "high"]);
+        let file = Path::new("/w/context.ts");
+        assert_eq!(pi_command(&cfg, "nier1", "", None, file), ["pi", "--session-id", "nier1", "--approve", "-e", "/w/context.ts"]);
+        assert_eq!(pi_command(&cfg, "nier1", "ccflare-codex/astra", Some("high"), file), ["pi", "--session-id", "nier1", "--approve", "-e", "/w/context.ts", "--model", "ccflare-codex/astra", "--thinking", "high"]);
         assert_eq!(new_session_id().len(), 20);
     }
 }

@@ -19,7 +19,9 @@ fn stats_group(f: PoolFamily, week_start_ms: i64, topics: &[PoolTopicRow], day_t
         ts: d.ts,
         pct: Some(d.account_pct),
         eur: Some(d.eur),
-        topics: day_topics.iter().filter(|t| t.family == f.name && t.ts == d.ts).map(|t| StatsDayTopic { name: t.name.clone(), pct: Some(t.account_pct), eur: Some(t.eur) }).collect(),
+        topics: day_topics.iter().filter(|t| t.family == f.name && t.ts == d.ts).map(|t| StatsDayTopic { name: t.name.clone(), pct: Some(t.account_pct), eur: Some(t.eur), tokens: None, cache_read_tokens: None }).collect(),
+        tokens: None,
+        cache_read_tokens: None,
     });
     let topics = rows.iter().map(|t| StatsTopic {
         name: t.name.clone(),
@@ -27,7 +29,9 @@ fn stats_group(f: PoolFamily, week_start_ms: i64, topics: &[PoolTopicRow], day_t
         eur: Some(t.eur),
         warm_eur: Some(t.warm_eur),
         conversations: Some(t.conversations),
-        models: t.models.as_ref().map(|m| m.iter().map(|m| StatsModel { model: m.model.clone(), pct: Some(m.account_pct), eur: Some(m.eur) }).collect()),
+        models: t.models.as_ref().map(|m| m.iter().map(|m| StatsModel { model: m.model.clone(), pct: Some(m.account_pct), eur: Some(m.eur), tokens: None, cache_read_tokens: None }).collect()),
+        tokens: None,
+        cache_read_tokens: None,
     });
     StatsGroup {
         key: f.name.clone(),
@@ -47,6 +51,8 @@ fn stats_group(f: PoolFamily, week_start_ms: i64, topics: &[PoolTopicRow], day_t
         shared: Some(StatsShared { serving: f.serving, total: f.total, banked: f.banked, on_credits: f.on_credits, caps: f.caps, forecast: f.forecast, status: f.status, why: f.why }),
         accounts: Vec::new(),
         label,
+        tokens: None,
+        cache_read_tokens: None,
     }
 }
 

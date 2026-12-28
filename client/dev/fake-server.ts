@@ -22,14 +22,15 @@ import type {
   SubAgentStep,
   ThreadRow,
   TopicView,
-  UsageAccount,
+  UsageView,
   WorkerMeta,
   WorkerState,
 } from "../src/api/types";
+import { fakeOptions, readOptions, resetOptions, saveFakeOption, setOptions } from "./fake-options";
 
 const PORT = Number(process.env.PORT ?? 7341);
 const AUTO = process.env.FAKE_AUTO !== "0";
-const USAGE_MODEL: "accounts" | "pool" = process.env.FAKE_USAGE === "pool" ? "pool" : "accounts";
+const USAGE_MODEL: "accounts" | "pool" | "tokens" = process.env.FAKE_USAGE === "pool" || process.env.FAKE_USAGE === "tokens" ? process.env.FAKE_USAGE : "accounts";
 const DIST = join(fileURLToPath(new URL(".", import.meta.url)), "..", "dist");
 
 const TURN_LEN = 21;
@@ -104,9 +105,9 @@ interface Db {
   files: Record<number, FFile[]>;
   history: Record<number, HistoryEntry[]>;
   transcripts: Record<number, RawEvent[]>;
-  usage: UsageAccount[];
+  usage: { name: string; windows: [key: string, used_pct: number, resets_in_min: number][] }[];
   statsAccounts: number;
-  usageModel: "accounts" | "pool";
+  usageModel: "accounts" | "pool" | "tokens";
   pool: FakePool;
   eventId: number;
   itemId: number;
@@ -267,6 +268,34 @@ function accountPage(now: number, count: number): StatsPage {
     })),
   };
   return { group_label: "Engine family", groups: [group], pending: false };
+}
+
+/** A plain sign-in: the tokens Nier counted, no limit share and no price. */
+function tokenPage(now: number): StatsPage {
+  const midnight = new Date(now).setHours(0, 0, 0, 0);
+  const days = [0.6, 1, 0, 0.4, 1.3, 0.9, 0.3];
+  const week = days.reduce((s, x) => s + x, 0);
+  const group = (key: string, label: string, names: [model: string, share: number][][], unit: number): StatsGroup => {
+    const topics = names.map((models, t) => {
+      const models_ = models.map(([model, share]) => ({ model, pct: null, eur: null, tokens: Math.round(share * unit * week), cache_read_tokens: Math.round(share * unit * week * 11) }));
+      const tokens = models_.reduce((s, m) => s + m.tokens, 0);
+      return { name: FAKE_TOPICS[t][0], pct: null, eur: null, warm_eur: null, conversations: null, tokens, cache_read_tokens: tokens * 11, models: models_ };
+    });
+    const total = topics.reduce((s, t) => s + t.tokens, 0);
+    return {
+      key, label, currency: null, week_start_ms: midnight - 6 * 86_400_000,
+      week_pct: null, week_eur: null, today_pct: null, today_eur: null, total_pct: null, total_eur: null, warm_pct: null, warm_eur: null,
+      tokens: total, cache_read_tokens: total * 11,
+      days: days.map((x, i) => {
+        const of = topics.map((t) => ({ name: t.name, pct: null, eur: null, tokens: Math.round((t.tokens * x) / week), cache_read_tokens: Math.round((t.tokens * x * 11) / week) }));
+        const tokens = of.reduce((s, t) => s + t.tokens, 0);
+        return { ts: midnight - (6 - i) * 86_400_000, pct: null, eur: null, tokens, cache_read_tokens: tokens * 11, topics: tokens ? of : [] };
+      }),
+      topics, outside: [], shared: null, accounts: key === "claude" ? [{ label: null, week_pct: null, week_eur: null, week_resets_ms: now + 4 * 86_400_000, plan: null }] : [],
+    };
+  };
+  const claude: [string, number][][] = [[["opus", 210_000], ["sonnet", 130_000]], [["sonnet", 190_000], ["haiku", 20_000]], [["opus", 90_000]], [["sonnet", 45_000], ["haiku", 8_000]]];
+  return { group_label: "Engine", groups: [group("claude", "Claude", claude, 1), group("codex", "OpenAI", [[["gpt-6-astra", 120_000]], [["gpt-6-astra", 40_000]]], 1)], pending: false };
 }
 
 let poolPending = 0;
@@ -604,8 +633,8 @@ function seed(): Db {
       { id: 9, run_id: 2, topic_id: null, topic: "", subject: "session_group", group_key: "~/code/newapp-docs", transcript_ids: "[51]", action: "attach_session", target: "newapp", reason: "Docs of the new project", state: "pending", created: now },
     ],
     usage: [
-      { name: "Sam", rows: [{ l: "5h", p: 62, r: "2h 10m" }, { l: "7d", p: 41, r: "4d 13h" }, { l: "month", p: 102, r: "4d 13h" }] },
-      { name: "Sam Work", rows: [{ l: "5h", p: 92, r: "55m" }, { l: "7d", p: 71, r: "5d 2h" }, { l: "month", p: 31, r: "24d" }] },
+      { name: "Sam", windows: [["5h", 62, 130], ["7d", 41, 6540], ["month", 102, 6540]] },
+      { name: "Sam Work", windows: [["5h", 92, 55], ["7d", 71, 7320], ["month", 31, 34560]] },
     ],
     statsAccounts: 2,
     usageModel: USAGE_MODEL,
@@ -1154,6 +1183,22 @@ async function body(req: IncomingMessage): Promise<Record<string, unknown>> {
   return s ? (JSON.parse(s) as Record<string, unknown>) : {};
 }
 
+function usageView(): UsageView {
+  const now = Date.now();
+  if (db.usageModel === "tokens") {
+    const windows = [{ key: "5h", used_pct: 23.5, resets_at: now + 130 * 60_000 }, { key: "7d", used_pct: 41.2, resets_at: now + 4 * 86_400_000 }];
+    return { engines: [{ key: "claude", label: "Claude", from: "sign_in", left_pct: 58.8, status: "green", why: null, accounts: [{ name: null, state: { kind: "read" }, read_at: now, windows }], pool: null }] };
+  }
+  if (db.usageModel === "pool") {
+    const labels: Record<string, string> = { claude: "Claude", codex: "OpenAI", antigravity: "Gemini" };
+    const order = Object.keys(labels);
+    const families = [...db.pool.families].sort((a, b) => order.indexOf(a.name) - order.indexOf(b.name));
+    return { engines: families.map((f) => ({ key: f.name, label: labels[f.name], from: "pool", left_pct: f.forecast ? f.forecast.left_accounts * 100 : null, status: f.status, why: f.why, accounts: [], pool: f })) };
+  }
+  const accounts = db.usage.map((a) => ({ name: a.name, state: { kind: "read" as const }, read_at: now, windows: a.windows.map(([key, used_pct, min]) => ({ key, used_pct, resets_at: now + min * 60_000 + 59_000 })) }));
+  return { engines: [{ key: "claude", label: "Claude", from: "proxy", left_pct: 88, status: "green", why: null, accounts, pool: null }] };
+}
+
 function json(res: ServerResponse, code: number, data: unknown) {
   res.writeHead(code, { "Content-Type": "application/json" });
   res.end(data === undefined ? "" : JSON.stringify(data));
@@ -1217,12 +1262,17 @@ async function handle(req: IncomingMessage, res: ServerResponse) {
       Object.assign(update, { enabled: false, current: "fake", latest: null, available: false, state: null });
       Object.assign(me, { read_only: false, mirror: false, as_of: null, host_label: null });
       boot = null;
+      resetOptions();
       held = [];
       heldId = 1;
       failing.clear();
       for (const c of clients) c.end();
       clients.clear();
       return json(res, 200, { ok: true });
+    }
+    if (path === "/dev/options") {
+      setOptions(b);
+      return json(res, 200, { saved: fakeOptions.saved, options: fakeOptions.list });
     }
     if (path === "/dev/boot") {
       if (b.off) {
@@ -1235,7 +1285,7 @@ async function handle(req: IncomingMessage, res: ServerResponse) {
       return json(res, 200, boot);
     }
     if (path === "/dev/usage") {
-      db.usageModel = b.model === "pool" ? "pool" : "accounts";
+      db.usageModel = b.model === "pool" || b.model === "tokens" ? b.model : "accounts";
       db.statsAccounts = typeof b.accounts === "number" ? b.accounts : 2;
       if (b.claude) Object.assign(db.pool.families.find((f) => f.name === "claude")!, b.claude);
       poolPending = typeof b.pending === "number" ? b.pending : 0;
@@ -1457,6 +1507,8 @@ async function handle(req: IncomingMessage, res: ServerResponse) {
   if (!path.startsWith("/api/")) return serveStatic(req, res);
 
   if (path === "/api/me" && m === "GET") return json(res, 200, me);
+  if (path === "/api/options" && m === "GET") return json(res, ...readOptions());
+  if ((r = /^\/api\/options\/([a-z-]+)$/.exec(path)) && m === "PUT") return json(res, ...saveFakeOption(r[1], await body(req)));
   if (path === "/api/roadmap" && m === "GET") {
     const topic = url.searchParams.get("topic");
     return json(res, 200, { chapters: db.roadmap.chapters.filter((c) => topic === null || c.topic_id === Number(topic)) });
@@ -1996,9 +2048,9 @@ async function handle(req: IncomingMessage, res: ServerResponse) {
     applyProposal(p);
     return json(res, 200, p);
   }
-  if (path === "/api/usage") return json(res, 200, db.usageModel === "pool" ? { model: "pool", families: db.pool.families } : { model: "accounts", accounts: db.usage });
+  if (path === "/api/usage") return json(res, 200, usageView());
   if (path === "/api/accounts/threads") return json(res, 200, []);
-  if (path === "/api/stats") return json(res, 200, { model: "stats", page: db.usageModel === "pool" ? poolView() : accountPage(Date.now(), db.statsAccounts) });
+  if (path === "/api/stats") return json(res, 200, { model: "stats", page: db.usageModel === "pool" ? poolView() : db.usageModel === "tokens" ? tokenPage(Date.now()) : accountPage(Date.now(), db.statsAccounts) });
   if (path === "/api/search") {
     const q = (url.searchParams.get("q") ?? "").toLowerCase();
     const hits = Object.values(db.events).flat().filter((e) => e.kind === "user_text" && String((e.body as { text: string }).text).toLowerCase().includes(q)).map((e) => ({ thread_id: e.thread_id, seq: e.seq, snippet: (e.body as { text: string }).text }));

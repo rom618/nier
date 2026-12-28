@@ -146,7 +146,8 @@ pub fn settings_json(nier_exe: &Path, cwd: &Path, extra_allow: &[String], deny: 
     let mut settings = json!({
         "permissions": {"allow": allow, "deny": deny},
         "hooks": {"PermissionRequest": [{"matcher": judge.hook_matcher(), "hooks": [hook]}]},
-        "statusLine": {"type": "command", "command": status}
+        "statusLine": {"type": "command", "command": status},
+        "idleCompaction": false
     });
     if !plugin_dirs.is_empty() {
         settings["env"] = json!({"CLAUDE_CODE_PLUGIN_DIRS": winsettings::plugin_list(plugin_dirs)});
@@ -692,6 +693,12 @@ mod tests {
         assert_ne!(id, new_session_uuid());
         let cmd = claude_command(&cfg(), &spec(vec![]), Path::new("/a"), Path::new("/b"), Some(&id), None);
         assert_eq!(cmd[cmd.len() - 2..], ["--session-id".to_string(), id]);
+    }
+
+    #[test]
+    fn nier_alone_compacts_its_idle_workers() {
+        let v: serde_json::Value = serde_json::from_str(&settings_json(Path::new("/n"), Path::new("/t/topic"), &[], &[], &[], &[], PermissionJudge::Nier)).unwrap();
+        assert_eq!(v["idleCompaction"], false);
     }
 
     #[test]

@@ -11,6 +11,7 @@ pub mod me;
 pub mod message;
 pub mod mirror;
 pub mod models;
+pub mod options;
 pub mod mirror_watch;
 pub mod boot_status;
 pub mod bootstrap;

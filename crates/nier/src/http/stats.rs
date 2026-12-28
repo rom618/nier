@@ -7,9 +7,9 @@ use crate::services::warming;
 use axum::Json;
 use axum::extract::{Path, State};
 
-#[utoipa::path(get, path = "/api/usage", responses((status = 200, body = UsageView), (status = 500, description = "the usage source is not reachable")))]
+#[utoipa::path(get, path = "/api/usage", responses((status = 200, body = UsageView)))]
 pub async fn usage(State(state): State<AppState>) -> ServiceResult<Json<UsageView>> {
-    Ok(Json(state.usage.usage(&state, now_ms()).await?))
+    Ok(Json(UsageView { engines: state.usage.usage(&state, now_ms()).await? }))
 }
 
 #[utoipa::path(get, path = "/api/accounts/threads", responses((status = 200, body = Vec<ThreadAccount>), (status = 500, description = "the usage source is not reachable")))]

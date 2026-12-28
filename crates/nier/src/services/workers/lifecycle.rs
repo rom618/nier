@@ -122,7 +122,7 @@ pub(super) async fn previous_session(state: &AppState, thread: &topics_q::Thread
     }
     let Some(row) = q::last_with_session(&state.pool, thread.id).await? else { return Ok(None) };
     let Some(session) = row.session_id.clone() else { return Ok(None) };
-    let reset_after = events_q::last_reset(&state.pool, thread.id).await?.is_some_and(|(_, ts, _)| ts >= row.started) || events_q::last_move_ts(&state.pool, thread.id).await?.is_some_and(|ts| ts >= row.started);
+    let reset_after = events_q::last_reset(&state.pool, thread.id).await?.is_some_and(|(_, ts, _)| ts >= row.started) || events_q::last_move_ts(&state.pool, thread.id).await?.is_some_and(|ts| ts >= row.started) || dropped_cold(state, thread.id).await?;
     let topic = topics_q::get_topic(&state.pool, thread.topic_id).await?.ok_or(ServiceError::NotFound)?;
     let read = state.engine.session_read(&row.engine, &session, std::path::Path::new(&topic.folder)).await;
     let window = read.as_ref().map(|r| crate::engine::context_window(&row.engine, &r.context.model)).unwrap_or(0);
@@ -139,6 +139,12 @@ pub(super) async fn previous_session(state: &AppState, thread: &topics_q::Thread
     Ok((choice == crate::services::warming::ResumeChoice::Resume).then_some(session))
 }
 
+/// Whether the latest worker of the thread was stopped on a cold cache: the next one starts from the record, and a missing or old summary is expected.
+async fn dropped_cold(state: &AppState, thread_id: i64) -> ServiceResult<bool> {
+    let Some(row) = q::last_with_session(&state.pool, thread_id).await? else { return Ok(false) };
+    Ok(events_q::latest_cold_swap(&state.pool, thread_id).await?.is_some_and(|ts| ts >= row.started))
+}
+
 pub(super) async fn mark_resume(state: &AppState, thread_id: i64, session: &str) {
     let body = json!({"kind": "resume", "text": RESUME_TEXT, "session_id": session});
     if let Err(e) = conversation::append(state, Append { thread_id, kind: "marker", role: "system", body, internal: false, source_uuid: None, ts: None }).await {
@@ -148,6 +154,7 @@ pub(super) async fn mark_resume(state: &AppState, thread_id: i64, session: &str)
 
 pub(super) async fn bootstrap_text(state: &AppState, thread: &topics_q::ThreadRow, topic: &topics_q::TopicRow, folder: &std::path::Path) -> ServiceResult<String> {
     let had_previous = q::count_for_thread(&state.pool, thread.id).await? > 0;
+    let cold = dropped_cold(state, thread.id).await?;
     let reset = events_q::last_reset(&state.pool, thread.id).await?;
     let tail_after = reset.as_ref().filter(|(_, _, kind)| kind == "clear").map(|(seq, _, _)| *seq);
     let (tail, live_rows) = tail_for(state, thread.id, tail_after).await?;
@@ -160,13 +167,13 @@ pub(super) async fn bootstrap_text(state: &AppState, thread: &topics_q::ThreadRo
     let moves: Vec<bootstrap::MoveNote> = events_q::moves_since(&state.pool, thread.id, since).await?.iter().map(|b| serde_json::from_str(b).map_err(|e| ServiceError::Internal(format!("move marker unreadable: {e}")))).collect::<Result<_, _>>()?;
     if let Some(h) = &handoff {
         let last_ts = events_q::last_visible_ts(&state.pool, thread.id).await?;
-        if !moves.iter().any(|m| m.dir == "in") && bootstrap::is_stale(h.modified_ms, last_ts) {
+        if !cold && !moves.iter().any(|m| m.dir == "in") && bootstrap::is_stale(h.modified_ms, last_ts) {
             let newer = events_q::count_visible_since(&state.pool, thread.id, h.modified_ms).await?;
             if newer > live_rows {
                 bugs::report_with(state, BugKind::HandoffStale, None, &format!("handoff {} is older than the last visible event and the bootstrap tail lost {} newer events", h.path.display(), newer - live_rows), BugContext::default().with("thread_id", thread.id)).await;
             }
         }
-    } else if had_previous && !tail.is_empty() && !rewound {
+    } else if had_previous && !tail.is_empty() && !rewound && !cold {
         bugs::report_with(state, BugKind::BootstrapNoHandoff, None, &format!("thread {} restarted without a handoff file", thread.id), BugContext::default().with("thread_id", thread.id)).await;
     }
     let handoff_state = match handoff {

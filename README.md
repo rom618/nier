@@ -50,11 +50,11 @@ need Python 3.
 
 **And also:** agents go on when you close the window, and carry on after a lost connection (Claude Code). They can ask each
 other. Scripts wait for your click and show their output. Diagrams, formulas and pictures show in the conversation. A topic can
-move to another computer with its history. **[Everything Nier does](docs/features.md)**
+move to another computer with its history. The Stats page shows the tokens each topic used, day by day and model by model.
+**[Everything Nier does](docs/features.md)**
 
-**Coming next:** what each topic costs, day by day and model by model, with your ordinary Claude Code sign-in (today this needs
-a usage service of your own); and a queue where heavy work such as builds and test suites waits its turn, so that ten agents at
-once do not freeze your machine.
+**Coming next:** a queue where heavy work such as builds and test suites waits its turn, so that ten agents at once do not
+freeze your machine.
 
 ## Nier, the Claude app or Pi Desktop?
 
@@ -66,7 +66,7 @@ They differ here:
 | Agents | Claude Code; on Linux also Codex, Antigravity, pi | Claude Code | pi, oh-my-pi |
 | Local agents go on after you quit the app | Yes | No | No |
 | Review all changes as a diff | No | Yes | Yes |
-| Usage shown without extra setup | No | Yes | Yes |
+| Usage shown without extra setup | Yes | Yes | Yes |
 | macOS | No | Yes | Yes (Apple Silicon) |
 | Linux | Yes | Beta | Yes |
 | Open source | MIT | No | Apache 2.0 |
@@ -118,7 +118,7 @@ What leaves it:
 - When a reply ends without a form, Nier asks Claude Haiku, through your Claude Code, whether the reply left a
   question for you. The text of the reply is sent, whichever agent wrote it. `/auto-items off` stops this for a topic.
 - Nier asks GitHub whether a newer version exists.
-- Error reports, sign-in, a usage meter and a read-only copy for your phone stay off until you set them up.
+- Error reports, sign-in, a usage service and a read-only copy for your phone stay off until you set them up.
 
 **Agents act as you.** They run commands with your user's rights. Claude Code asks for permission according to the
 mode you choose. Codex, Antigravity and pi run without asking, and Nier says so in the conversation.

@@ -1071,7 +1071,8 @@ async fn an_agent_reads_the_same_usage_and_stats_as_the_person() {
     let (w, r) = keys(&env).await;
     for (agent, person) in [("/api/agent/usage", "/api/usage"), ("/api/agent/stats", "/api/stats")] {
         let (ps, pv) = env.call("GET", person, None).await;
-        assert_eq!((ps.as_u16(), pv["model"].as_str()), (200, Some(if person == "/api/usage" { "pool" } else { "stats" })), "{person} {pv}");
+        let kind = if person == "/api/usage" { &pv["engines"][0]["from"] } else { &pv["model"] };
+        assert_eq!((ps.as_u16(), kind.as_str()), (200, Some(if person == "/api/usage" { "pool" } else { "stats" })), "{person} {pv}");
         assert_eq!(call(&env, &r, "GET", agent, None).await, (200, pv.clone()), "{agent}");
         assert_eq!(call(&env, &w, "GET", agent, None).await, (200, pv));
         assert_eq!(env.call_with("GET", agent, None, &[]).await.0, 401);

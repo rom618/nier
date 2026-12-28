@@ -4,7 +4,8 @@ use crate::db::ccflare::{self as cache, CostRow};
 use crate::error::{ServiceError, ServiceResult};
 use crate::services::stats::{TOPIC_COST_DAYS, Weights, session_weights, topic_sessions};
 use crate::services::usage::pool_page::stats_page;
-use crate::services::usage::{JsonApi, Limits, StatsView, TopicCost, UsageSource, UsageView};
+use crate::services::usage::view::engine_rank;
+use crate::services::usage::{EngineUsage, JsonApi, Limits, StatsView, TopicCost, UsageSource};
 use crate::services::warming::GUARD_PERCENT;
 use async_trait::async_trait;
 use serde::Serialize;
@@ -509,9 +510,15 @@ impl UsageSource for Ccflare {
         "ccflare"
     }
 
-    async fn usage(&self, _: &AppState, now_ms: i64) -> ServiceResult<UsageView> {
+    fn engines(&self) -> &'static [&'static str] {
+        &crate::engine::profile::USAGE_FAMILY_KEYS
+    }
+
+    async fn usage(&self, _: &AppState, now_ms: i64) -> ServiceResult<Vec<EngineUsage>> {
         let (bar, usage) = self.me(now_ms).await.map_err(ccflare_err)?;
-        Ok(UsageView::Pool { families: families(&bar, &usage) })
+        let mut engines: Vec<EngineUsage> = families(&bar, &usage).into_iter().map(EngineUsage::of_pool).collect();
+        engines.sort_by_key(|e| engine_rank(&e.key));
+        Ok(engines)
     }
 
     async fn stats(&self, state: &AppState, now_ms: i64) -> ServiceResult<StatsView> {

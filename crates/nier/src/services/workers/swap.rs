@@ -9,6 +9,14 @@ use serde_json::json;
 use std::sync::Arc;
 use super::*;
 
+#[derive(Clone, Copy, PartialEq)]
+enum Ask {
+    Summary,
+    /// Keep the worker when the model never answers, so that a later sweep tries again.
+    SummaryIfAnswered,
+    Nothing,
+}
+
 pub async fn swap(state: &AppState, running: &Arc<Running>) -> Result<Summary, SwapError> {
     swap_to(state, running, None).await
 }
@@ -21,16 +29,16 @@ pub(super) async fn swap_folder(state: &AppState, running: &Running) -> Result<O
     Ok(topics_q::get_topic(&state.pool, thread.topic_id).await?.map(|t| std::path::PathBuf::from(t.folder)))
 }
 
-/// The swap of a conversation nobody waits for: when the model never answers the summary request (no network, a dropped connection), the worker is kept and a later sweep tries again.
-pub(super) async fn swap_idle(state: &AppState, running: &Arc<Running>) -> Result<Summary, SwapError> {
-    swap_with(state, running, None, true).await
+/// The swap of a conversation nobody waits for; on a cold cache nothing is asked of the model.
+pub(super) async fn swap_idle(state: &AppState, running: &Arc<Running>, cold: bool) -> Result<Summary, SwapError> {
+    swap_with(state, running, None, if cold { Ask::Nothing } else { Ask::SummaryIfAnswered }).await
 }
 
 pub async fn swap_to(state: &AppState, running: &Arc<Running>, engine: Option<&str>) -> Result<Summary, SwapError> {
-    swap_with(state, running, engine, false).await
+    swap_with(state, running, engine, Ask::Summary).await
 }
 
-async fn swap_with(state: &AppState, running: &Arc<Running>, engine: Option<&str>, keep_unanswered: bool) -> Result<Summary, SwapError> {
+async fn swap_with(state: &AppState, running: &Arc<Running>, engine: Option<&str>, ask: Ask) -> Result<Summary, SwapError> {
     if background_agents_run(state, running).await {
         return Err(SwapError::Busy("background agents are still running; try again when they finish"));
     }
@@ -51,14 +59,19 @@ async fn swap_with(state: &AppState, running: &Arc<Running>, engine: Option<&str
     }
     broadcast_state(state, running.thread_id, "stopping");
     let answered = running.read(|s| s.last_usage);
-    let summary = match ask_summary(state, running, folder).await {
-        Ok(()) => Summary::Written,
-        Err(why) if keep_unanswered && running.read(|s| s.working && s.last_usage == answered) => {
+    let asked = match ask {
+        Ask::Nothing => None,
+        _ => Some(ask_summary(state, running, folder).await),
+    };
+    let summary = match asked {
+        None => Summary::Missing,
+        Some(Ok(())) => Summary::Written,
+        Some(Err(why)) if ask == Ask::SummaryIfAnswered && running.read(|s| s.working && s.last_usage == answered) => {
             tracing::warn!(target: "applog", component = "workers", thread = running.thread_id, worker = running.worker_id, reason = "no_answer", error = why, "idle swap put off");
             keep_warm(state, running).await;
             return Err(SwapError::Busy("the model did not answer; the conversation is kept and tried again later"));
         }
-        Err(why) => {
+        Some(Err(why)) => {
             bugs::report_with(state, BugKind::BootstrapNoHandoff, None, &format!("swap of thread {} went on without a handoff file ({why})", running.thread_id), BugContext::default().with("thread_id", running.thread_id).with("worker_id", running.worker_id)).await;
             Summary::Missing
         }
@@ -110,12 +123,15 @@ async fn keep_warm(state: &AppState, running: &Running) {
 pub const SWAP_TEXT: &str = "Restarted from a summary";
 pub const SWAP_NO_SUMMARY_TEXT: &str = "Restarted from the record (the previous agent wrote no summary)";
 
-pub(super) async fn mark_swap(state: &AppState, running: &Running, summary: Summary) {
+pub(super) async fn mark_swap(state: &AppState, running: &Running, summary: Summary, cold: bool) {
     let context = crate::services::live::context_tokens(state, running).await;
     let session = running.read(|s| s.session_id.clone());
     let tokens = (context > 0).then_some(context);
     tracing::info!(target: "applog", component = "workers", thread = running.thread_id, worker = running.worker_id, context_tokens = context, "worker swap");
-    let body = json!({"kind": "swap", "text": if summary == Summary::Written { SWAP_TEXT } else { SWAP_NO_SUMMARY_TEXT }, "session_id": session, "context_tokens": tokens, "engine": running.engine});
+    let mut body = json!({"kind": "swap", "text": if summary == Summary::Written { SWAP_TEXT } else { SWAP_NO_SUMMARY_TEXT }, "session_id": session, "context_tokens": tokens, "engine": running.engine});
+    if cold {
+        body["cold"] = true.into();
+    }
     if let Err(e) = conversation::append(state, Append { thread_id: running.thread_id, kind: "marker", role: "system", body, internal: false, source_uuid: None, ts: None }).await {
         bugs::report(state, BugKind::DbWriteFailed, None, &format!("swap marker write failed: {e}")).await;
     }

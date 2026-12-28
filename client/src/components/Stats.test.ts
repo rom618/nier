@@ -165,12 +165,43 @@ describe("Stats page", () => {
     expect(html(page([pooled(true)], true))).not.toContain("modelLegend");
   });
 
-  it("says when there is nothing and when usage is off", () => {
+  const counted = (over: Partial<StatsGroup> = {}) =>
+    group({
+      currency: null,
+      week_pct: null,
+      week_eur: null,
+      today_pct: null,
+      today_eur: null,
+      total_pct: null,
+      total_eur: null,
+      tokens: 1_200_000,
+      cache_read_tokens: 14_000_000,
+      days: [0, 1].map((i) => ({ ts: day0 + i * 86_400_000, pct: null, eur: null, tokens: i * 500_000, cache_read_tokens: i * 2_000_000, topics: i ? [{ name: "garden-app", pct: null, eur: null, tokens: 500_000, cache_read_tokens: 2_000_000 }] : [] })),
+      topics: [topic("garden-app", null, null, { tokens: 900_000, cache_read_tokens: 10_000_000, models: [{ model: "opus", pct: null, eur: null, tokens: 600_000 }, { model: "sonnet", pct: null, eur: null, tokens: 300_000 }] })],
+      ...over,
+    });
+
+  it("shows tokens and shares, never a limit share or a price, for a plain sign-in", () => {
+    const out = html(page([counted()]));
+    expect(out).toContain("<b>1.2M</b><span>new tokens in the last 7 days, 14.0M re-read from the cache</span>");
+    expect(out).toContain(">garden-app 500.0k<");
+    expect(out).toContain('<span class="num">75.0%</span><span class="eur">900.0k</span><span class="eur wm">10.0M</span>');
+    expect(out).toContain('aria-label="Opus 600.0k; Sonnet 300.0k"');
+    expect(out).toContain("Claude, last 7 days");
+    expect(out).toContain("Main conversations only");
+    for (const text of ["€", "EUR", "warm-up", "Outside Nier", "monthCard", "No account limit"]) expect(out).not.toContain(text);
+  });
+
+  it("starts the week of a plain sign-in at the limit's own window when its reset is known", () => {
+    const out = html(page([counted({ accounts: [{ label: null, week_pct: null, week_eur: null, week_resets_ms: day0 + 4 * 86_400_000, plan: null }] })]));
+    expect(out).toContain("new tokens since this week&#x27;s limit started, resets ");
+    expect(out).toContain("Claude, since the last reset");
+  });
+
+  it("says when there is nothing", () => {
     expect(html(page([]))).toContain("No usage data yet.");
     const view = () => renderToStaticMarkup(createElement(Stats));
     expect(view()).toContain("No usage data yet.");
-    set({ stats: { model: "none" } });
-    expect(view()).toContain("Usage is off");
     set({ stats: { model: "stats", page: page([accounts(1)]) } });
     expect(view()).toContain("Month ledger");
   });

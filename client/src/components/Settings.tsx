@@ -196,6 +196,13 @@ export function Settings() {
         )}
 
         <h3 className="seth">Tools</h3>
+        {!readOnly && (
+          <Row title="Options" hint="The optional parts of Nier">
+            <button className="btn" id="optionsBtn" onClick={() => setModal("options")}>
+              Choose
+            </button>
+          </Row>
+        )}
         <Row title="Keyboard shortcuts">
           <button className="btn" id="helpBtn" onClick={() => setModal("help")}>
             Show

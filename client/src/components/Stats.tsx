@@ -1,6 +1,6 @@
 import { Fragment, type ReactNode, useEffect, useRef, useState } from "react";
 import type { StatsAccountUse, StatsDay, StatsGroup, StatsModel, StatsPage, StatsPlan } from "../api/types";
-import { scaleVar } from "../logic/format";
+import { scaleVar, tok } from "../logic/format";
 import { type DaySlice, byEngine, capText, daySlices, engineName, forecastText, modelColors, modelName, pct, poolLine, sizeOf, sumKnown, topicModels } from "../logic/pool";
 import { refreshStats } from "../store/actions";
 import { useStore } from "../store/store";
@@ -29,6 +29,10 @@ const joined = (parts: string[]) => parts.filter(Boolean).join(", ");
 
 const nameOf = (a: StatsAccountUse, i: number) => a.label ?? `Account ${i + 1}`;
 
+const counted = (n: number | null | undefined) => (n == null ? "" : ` ${tok(n)}`);
+
+const count = (n: number | null | undefined) => (n == null ? "" : tok(n));
+
 function TopicRow({ name, bar, num, eur, warm }: { name: string; bar: ReactNode; num: string; eur: string; warm: string }) {
   return (
     <div className="srow">
@@ -50,12 +54,13 @@ function Plain({ width, color }: { width: number; color: string }) {
 }
 
 function ModelBar({ models, width, colors, unit }: { models: StatsModel[]; width: number; colors: Record<string, string>; unit: string }) {
-  const total = models.reduce((s, m) => s + (m.eur ?? m.pct ?? 0), 0);
-  const label = models.map((m) => joined([`${modelName(m.model)}${m.pct === null ? "" : ` ${pct(m.pct)}`}`, amount(m.eur, unit)])).join("; ");
+  const size = (m: StatsModel) => m.eur ?? m.pct ?? m.tokens ?? 0;
+  const total = models.reduce((s, m) => s + size(m), 0);
+  const label = models.map((m) => joined([`${modelName(m.model)}${m.pct === null ? "" : ` ${pct(m.pct)}`}${counted(m.tokens)}`, amount(m.eur, unit)])).join("; ");
   return (
     <div className="split" style={{ width: `${width}%` }} role="img" aria-label={label} title={label}>
       {models.map((m) => (
-        <i key={m.model} style={{ width: `${total > 0 ? ((m.eur ?? m.pct ?? 0) / total) * 100 : 0}%`, background: colors[m.model] }} />
+        <i key={m.model} style={{ width: `${total > 0 ? (size(m) / total) * 100 : 0}%`, background: colors[m.model] }} />
       ))}
     </div>
   );
@@ -68,7 +73,7 @@ function DayBar({ slices, width, unit }: { slices: DaySlice[]; width: number; un
       {slices.map((x, i) => (
         <i
           key={x.name}
-          title={joined([`${x.name}${x.pct === null ? "" : ` ${pct(x.pct)}`}`, amount(x.eur, unit)])}
+          title={joined([`${x.name}${x.pct === null ? "" : ` ${pct(x.pct)}`}${counted(x.tokens)}`, amount(x.eur, unit)])}
           style={{ width: `${total > 0 ? (sizeOf(x) / total) * 100 : 0}%`, background: x.outside ? "color-mix(in srgb,var(--text-muted) 40%,var(--track))" : `color-mix(in srgb,var(--accent) ${SHADES[i % SHADES.length]}%,var(--track))` }}
         />
       ))}
@@ -337,6 +342,94 @@ function Notes({ g }: { g: StatsGroup }) {
   );
 }
 
+function TokenHead({ first, share }: { first: string; share: string }) {
+  return (
+    <div className="srow shead">
+      <span>{first}</span>
+      <span />
+      <span className="num">{share}</span>
+      <span className="eur" title="Tokens sent for the first time or answered">
+        New
+      </span>
+      <span className="eur wm" title="Tokens re-read from the provider's cache">
+        Cached
+      </span>
+    </div>
+  );
+}
+
+function Tokens({ g }: { g: StatsGroup }) {
+  const reset = g.accounts[0]?.week_resets_ms ?? null;
+  const dayMax = Math.max(1, ...g.days.map((d) => d.tokens ?? 0));
+  const topicMax = Math.max(1, ...g.topics.map((t) => t.tokens ?? 0));
+  const labels = topicModels(g.topics);
+  const colors = modelColors(labels);
+  return (
+    <>
+      <div id="weekCard">
+        <div className="sum">
+          <b>{count(g.tokens)}</b>
+          <span>{joined([reset === null ? "new tokens in the last 7 days" : `new tokens since this week's limit started, ${resets(reset)}`, `${count(g.cache_read_tokens)} re-read from the cache`])}</span>
+        </div>
+      </div>
+      <div id="dayTable">
+        <TokenHead first="Last 7 days" share="" />
+        {g.days.map((d) => {
+          const slices = daySlices(d);
+          return (
+            <div className="dday" key={d.ts} data-ts={d.ts}>
+              <TopicRow name={dayText(d.ts)} bar={<DayBar slices={slices} width={((d.tokens ?? 0) / dayMax) * 100} unit="" />} num="" eur={count(d.tokens)} warm={count(d.cache_read_tokens)} />
+              {slices.length > 0 && (
+                <div className="srow dtopics">
+                  <span />
+                  <p>
+                    {slices.map((x) => (
+                      <span key={x.name}>
+                        {x.name} {count(x.tokens)}
+                      </span>
+                    ))}
+                  </p>
+                </div>
+              )}
+            </div>
+          );
+        })}
+      </div>
+      <div className="sech">
+        <h3>Topics</h3>
+        {labels.length > 0 && (
+          <div className="legend" id="modelLegend">
+            {labels.map((l) => (
+              <span key={l} style={{ "--c": colors[l] } as React.CSSProperties}>
+                {modelName(l)}
+              </span>
+            ))}
+          </div>
+        )}
+      </div>
+      <p className="note" id="topicNote">
+        {engineName(g.key)}, {reset === null ? "last 7 days" : "since the last reset"}
+      </p>
+      <div id="topicTable">
+        <TokenHead first="Topic" share="Share" />
+        {g.topics.map((t) => (
+          <TopicRow key={t.name} name={t.name} bar={<ModelBar models={t.models ?? []} width={((t.tokens ?? 0) / topicMax) * 100} colors={colors} unit="" />} num={g.tokens ? pct(((t.tokens ?? 0) / g.tokens) * 100) : ""} eur={count(t.tokens)} warm={count(t.cache_read_tokens)} />
+        ))}
+        <div className="srow total">
+          <span className="nm">Total</span>
+          <span />
+          <span className="num" />
+          <span className="eur">{count(g.tokens)}</span>
+          <span className="eur wm">{count(g.cache_read_tokens)}</span>
+        </div>
+      </div>
+      <p className="note">
+        Main conversations only, counted by Nier: not their sub-agents, nor what you run outside Nier. New tokens were sent for the first time or answered; cached ones were re-read from the provider's cache. Share is a topic's part of the new tokens. No price is shown, and no share of your limit per topic.
+      </p>
+    </>
+  );
+}
+
 function Empty({ text }: { text: string }) {
   return (
     <section className="view page" id="v-stats">
@@ -352,8 +445,7 @@ function Empty({ text }: { text: string }) {
 
 export function Stats() {
   const view = useStore((s) => s.stats);
-  if (view?.model === "none") return <Empty text="Usage is off: Nier has no usage source (NIER_USAGE)." />;
-  if (view?.model === "stats") return <Board page={view.page} />;
+  if (view) return <Board page={view.page} />;
   return <Empty text="No usage data yet." />;
 }
 
@@ -385,13 +477,19 @@ export function Board({ page }: { page: StatsPage }) {
             </div>
           )}
         </div>
-        <Week g={g} />
-        <Days g={g} />
-        <SharedCard g={g} />
-        <PlanCard g={g} />
-        <Topics g={g} />
-        <Notes g={g} />
-        <Ledger g={g} />
+        {g.tokens != null ? (
+          <Tokens g={g} />
+        ) : (
+          <>
+            <Week g={g} />
+            <Days g={g} />
+            <SharedCard g={g} />
+            <PlanCard g={g} />
+            <Topics g={g} />
+            <Notes g={g} />
+            <Ledger g={g} />
+          </>
+        )}
       </div>
     </section>
   );

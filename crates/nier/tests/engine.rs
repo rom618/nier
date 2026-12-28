@@ -565,6 +565,12 @@ mod pi {
         let cmd = calls[0].args.last().unwrap();
         assert!(cmd.starts_with(&format!("pi --session-id {id} --approve")), "{cmd}");
         assert!(calls[0].args.windows(2).any(|w| w == ["-e", "NIER_WORKER_TOKEN=tok"]));
+        assert!(calls[0].args.windows(2).any(|w| w == ["-e", "NIER_EXE=/opt/nier/bin/nier"]));
+        let extension = sp.settings_dir.join("context.ts");
+        assert!(cmd.contains(&format!("--approve -e {}", extension.display())), "{cmd}");
+        assert!(!cmd.contains("--no-extensions"), "{cmd}");
+        assert_eq!(std::fs::read_to_string(&extension).unwrap(), include_str!("../src/engine/pi/context.ts"));
+        assert!(!sp.cwd.join(".pi/extensions").exists(), "a pi started by this one does not load it");
         assert_eq!(calls[1].stdin.as_deref(), Some("[nier-internal] boot"));
         let mcp = std::fs::read_to_string(sp.cwd.join(".pi/mcp.json")).unwrap();
         assert!(mcp.contains("\"nier\"") && mcp.contains("NIER_WORKER_TOKEN"));
@@ -593,12 +599,12 @@ mod pi {
 
     #[cfg(unix)]
     #[tokio::test]
-    async fn the_pi_percentage_is_the_one_of_its_footer() {
+    async fn following_a_pi_session_starts_no_pi_and_reads_no_context_figure() {
         use std::os::unix::fs::PermissionsExt;
         let dir = tempfile::tempdir().unwrap();
         let mut cfg = pcfg(dir.path());
-        let bin = dir.path().join("pi");
-        std::fs::write(&bin, "#!/bin/sh\n[ \"$1\" = --list-models ] || exit 1\necho 'provider model context max-out'\necho 'p one 272K 128K'\necho 'p two 500K 128K'\necho 'p rounded 1.0M 64K'\n").unwrap();
+        let (bin, ran) = (dir.path().join("pi"), dir.path().join("ran"));
+        std::fs::write(&bin, format!("#!/bin/sh\necho \"$@\" >> '{}'\n", ran.display())).unwrap();
         std::fs::set_permissions(&bin, std::fs::Permissions::from_mode(0o755)).unwrap();
         cfg.pi_bin = bin.to_string_lossy().into_owned();
         let engine = PiEngine::new(Arc::new(FakeTmux::default()), cfg.clone());
@@ -606,31 +612,17 @@ mod pi {
         let sdir = nier::engine::pi::transcript::session_dir(&cfg.sessions_root, &cwd);
         std::fs::create_dir_all(&cwd).unwrap();
         std::fs::create_dir_all(&sdir).unwrap();
-        let file = sdir.join("2026-11-30T22-00-00-000Z_s1.jsonl");
-        let mut lines = String::new();
-        let mut write = |entry: serde_json::Value| {
-            lines += &format!("{entry}\n");
-            std::fs::write(&file, &lines).unwrap();
-        };
-        let answer = |id: &str, model: &str, tokens: i64| json!({"type": "message", "id": id, "message": {"role": "assistant", "provider": "p", "model": model, "stopReason": "stop", "content": [{"type": "text", "text": "yo"}], "usage": {"totalTokens": tokens}}});
-        write(answer("a1", "one", 255_616));
+        let answer = json!({"type": "message", "id": "a1", "message": {"role": "assistant", "provider": "p", "model": "one", "stopReason": "stop", "content": [{"type": "text", "text": "yo"}], "usage": {"totalTokens": 255_616}}});
+        std::fs::write(sdir.join("2026-11-30T22-00-00-000Z_s1.jsonl"), format!("{answer}\n")).unwrap();
         let handle = engine.attach("nier-pi-7", &cwd, Some("s1")).await.unwrap();
         let mut rx = engine.events(&handle).await.unwrap();
-        let mut shown = async || loop {
-            if let EngineEventKind::ContextPercent { percent } = tokio::time::timeout(Duration::from_secs(5), rx.recv()).await.expect("a percentage in time").unwrap().kind {
-                break percent;
-            }
-        };
-        assert_eq!(shown().await, Some(94.0), "where pi summarizes, its footer shows 94.0%");
-        write(json!({"type": "compaction", "id": "c1", "tokensBefore": 255_616}));
-        assert_eq!(shown().await, None, "pi shows ? until the next answer");
-        write(answer("a2", "one", 30_000));
-        assert_eq!(shown().await, Some(11.0));
-        write(answer("a3", "two", 30_000));
-        assert_eq!(shown().await, None, "the window of the other model is not read yet");
-        assert_eq!(shown().await, Some(6.0));
-        write(answer("a4", "rounded", 30_000));
-        assert_eq!(shown().await, None);
+        let mut kinds = Vec::new();
+        while let Ok(Some(e)) = tokio::time::timeout(Duration::from_millis(400), rx.recv()).await {
+            kinds.push(e.kind);
+        }
+        assert!(kinds.iter().any(|k| matches!(k, EngineEventKind::Usage { .. })), "{kinds:?}");
+        assert!(!kinds.iter().any(|k| matches!(k, EngineEventKind::ContextUsed { .. } | EngineEventKind::ContextWindow { .. } | EngineEventKind::ContextPercent { .. })), "{kinds:?}");
+        assert!(!ran.exists(), "nothing asks pi for its models");
     }
 
     #[tokio::test]

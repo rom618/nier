@@ -2,9 +2,10 @@ use crate::AppState;
 use crate::db::warmups as q;
 pub use crate::db::warmups::WarmupRow;
 use crate::error::{ServiceError, ServiceResult};
+use crate::services::model::worker::token_weight;
 use crate::services::usage::account_page::{AccountInput, DayUsage, TopicPoints, claude_group};
 use crate::services::usage::day_points::{DAYS, DayCache};
-use crate::services::usage::{JsonApi, Limits, StatsGroup, StatsPage, StatsView, TopicCost, UsageSource, UsageView};
+use crate::services::usage::{AccountState, AccountUsage, EngineUsage, JsonApi, LimitWindow, Limits, StatsGroup, StatsPage, StatsView, TopicCost, UsageFrom, UsageSource};
 use async_trait::async_trait;
 use serde::Serialize;
 use serde_json::Value;
@@ -28,8 +29,8 @@ impl UsageSource for Meter {
     fn name(&self) -> &'static str {
         "meter"
     }
-    async fn usage(&self, _: &AppState, now_ms: i64) -> ServiceResult<UsageView> {
-        Ok(UsageView::Accounts { accounts: usage(self.api.as_ref(), now_ms as f64).await? })
+    async fn usage(&self, _: &AppState, now_ms: i64) -> ServiceResult<Vec<EngineUsage>> {
+        Ok(vec![EngineUsage::of_accounts("claude", UsageFrom::Proxy, accounts(self.api.as_ref(), now_ms).await?, now_ms)])
     }
     async fn stats(&self, state: &AppState, now_ms: i64) -> ServiceResult<StatsView> {
         let groups = stats(self.api.as_ref(), &self.days, state, now_ms as f64).await?;
@@ -49,24 +50,12 @@ impl UsageSource for Meter {
     fn limits_file_fallback(&self) -> bool {
         true
     }
-}
-
-#[derive(Clone, Debug, Serialize, ToSchema)]
-pub struct UsageRow {
-    pub l: String,
-    pub p: f64,
-    pub r: String,
-}
-
-#[derive(Clone, Debug, Serialize, ToSchema)]
-pub struct UsageAccount {
-    pub name: String,
-    pub rows: Vec<UsageRow>,
-}
-
-pub fn relative(ms: f64) -> String {
-    let mins = (ms / 60_000.0).max(0.0) as i64;
-    if mins >= 1440 { format!("{}d {}h", mins / 1440, (mins % 1440) / 60) } else if mins >= 60 { format!("{}h {}m", mins / 60, mins % 60) } else { format!("{mins}m") }
+    fn engines(&self) -> &'static [&'static str] {
+        &["claude"]
+    }
+    fn also_holds(&self) -> &'static [&'static str] {
+        &["antigravity"]
+    }
 }
 
 fn f(v: &Value, path: &str) -> f64 {
@@ -77,14 +66,18 @@ async fn ledger(api: &dyn JsonApi) -> ServiceResult<Value> {
     api.get("/api/agent/ledger?month=current").await.map_err(|e| ServiceError::Internal(format!("meter: {e}")))
 }
 
-fn window_row(label: &str, w: Option<&Value>, now_ms: f64) -> Option<UsageRow> {
+fn window(key: &str, w: Option<&Value>) -> Option<LimitWindow> {
     let w = w?;
     let p = w.get("usedPct").and_then(Value::as_f64)?;
-    let reset = w.get("resetAt").and_then(Value::as_str).and_then(crate::engine::claude_code::transcript::parse_timestamp_ms);
-    Some(UsageRow { l: label.into(), p: (p * 10.0).round() / 10.0, r: reset.map(|r| relative(r as f64 - now_ms)).unwrap_or_default() })
+    let resets_at = w.get("resetAt").and_then(Value::as_str).and_then(crate::engine::claude_code::transcript::parse_timestamp_ms);
+    Some(LimitWindow { key: key.into(), used_pct: (p * 10.0).round() / 10.0, resets_at })
 }
 
-pub async fn usage(api: &dyn JsonApi, now_ms: f64) -> ServiceResult<Vec<UsageAccount>> {
+fn time_at(v: &Value, path: &str) -> Option<i64> {
+    v.pointer(path).and_then(Value::as_f64).map(|ms| ms as i64)
+}
+
+pub async fn accounts(api: &dyn JsonApi, now_ms: i64) -> ServiceResult<Vec<AccountUsage>> {
     let ledger = ledger(api).await?;
     let statusline = api.get("/api/statusline").await.ok();
     let live: Vec<Value> = statusline.as_ref().and_then(|s| s.pointer("/pool/accounts")).and_then(Value::as_array).cloned().unwrap_or_default();
@@ -92,17 +85,17 @@ pub async fn usage(api: &dyn JsonApi, now_ms: f64) -> ServiceResult<Vec<UsageAcc
     for a in ledger.get("accounts").and_then(Value::as_array).cloned().unwrap_or_default() {
         let name = a.get("account").and_then(Value::as_str).unwrap_or("").to_string();
         let live_acc = live.iter().find(|l| l.get("name").and_then(Value::as_str) == Some(name.as_str()));
-        let mut rows = Vec::new();
-        rows.extend(window_row("5h", live_acc.and_then(|l| l.get("fiveHour")), now_ms));
-        match window_row("7d", live_acc.and_then(|l| l.get("sevenDay")), now_ms) {
-            Some(r) => rows.push(r),
-            None => rows.push(UsageRow { l: "7d".into(), p: f(&a, "/runningWindow/usedPct"), r: relative(f(&a, "/runningWindow/resetAt") - now_ms) }),
+        let mut windows = Vec::new();
+        windows.extend(window("5h", live_acc.and_then(|l| l.get("fiveHour"))));
+        match window("7d", live_acc.and_then(|l| l.get("sevenDay"))) {
+            Some(w) => windows.push(w),
+            None => windows.push(LimitWindow { key: "7d".into(), used_pct: f(&a, "/runningWindow/usedPct"), resets_at: time_at(&a, "/runningWindow/resetAt") }),
         }
         let capacity = f(&a, "/month/capacityPoints");
         if capacity > 0.0 {
-            rows.push(UsageRow { l: "month".into(), p: (f(&a, "/month/usedPoints") / capacity * 1000.0).round() / 10.0, r: relative(f(&a, "/month/end") - now_ms) });
+            windows.push(LimitWindow { key: "month".into(), used_pct: (f(&a, "/month/usedPoints") / capacity * 1000.0).round() / 10.0, resets_at: time_at(&a, "/month/end") });
         }
-        out.push(UsageAccount { name, rows });
+        out.push(AccountUsage { name: Some(name), state: AccountState::Read, windows, read_at: Some(now_ms) });
     }
     Ok(out)
 }
@@ -116,7 +109,14 @@ pub struct AccountCache {
     map: std::sync::Mutex<HashMap<String, (i64, Option<String>, Option<i64>)>>,
     routes: std::sync::Mutex<HashMap<String, (i64, RouteInfo)>>,
     pub limits: std::sync::Mutex<Option<(i64, Limits)>>,
+    pub reported: std::sync::Mutex<Option<(i64, crate::services::model::worker::RateLimits)>>,
+    /// The person unticked "Keep conversations warm".
+    pub warming_off: std::sync::atomic::AtomicBool,
+    /// The last 7 days of warm-ups cost less than their share of Claude Code's turns; false until computed.
+    pub warm_within_share: std::sync::atomic::AtomicBool,
     pub offline_at: std::sync::atomic::AtomicI64,
+    /// A Claude Code answer came with a status line that had no limits.
+    pub status_without_limits: std::sync::atomic::AtomicBool,
 }
 
 impl AccountCache {
@@ -258,10 +258,6 @@ pub async fn thread_accounts(api: &dyn JsonApi, state: &AppState, now: i64) -> S
 
 pub fn has_usage(session: &Value) -> bool {
     f(session, "/points") > 0.0 || f(session, "/requests") > 0.0
-}
-
-pub fn token_weight(input: i64, cache_write: i64, cache_read: i64, output: i64) -> f64 {
-    input as f64 + cache_write as f64 * 1.19 + cache_read as f64 * 0.026 + output as f64 * 5.65
 }
 
 pub const TOPIC_COST_DAYS: i64 = 35;
@@ -409,13 +405,6 @@ fn topic_points_of(label: Option<&str>, sessions: Option<&HashMap<String, Value>
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn relative_time_text() {
-        assert_eq!(relative(-5.0), "0m");
-        assert_eq!(relative(90.0 * 60_000.0), "1h 30m");
-        assert_eq!(relative((3.0 * 1440.0 + 5.0 * 60.0) * 60_000.0), "3d 5h");
-    }
 
     #[test]
     fn a_session_with_requests_counts_before_the_meter_attributes_points_to_it() {

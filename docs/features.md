@@ -110,5 +110,5 @@ other agents do not have it. The keys are also in the app: press `?` in an empty
 - **Move topics to another computer**, with their history and files. [Export and import](use-cases/topic-export.md)
 - **From a terminal**: `nier open` gives a topic's folder, `nier topics --needs-you` lists who waits. [Command](setup.md#the-nier-command)
 - **Read on your phone**: a read-only copy on a server you own. *Linux* [Phone copy](configuration.md#phone-copy)
-- **Usage and cost** per topic, day and model, once you connect a usage service. [Stats](use-cases/stats.md)
+- **Usage** per topic, day and model: tokens with your ordinary sign-in, with Claude's own limits in the header; shares of your limits and cost once you connect a usage service. [Stats](use-cases/stats.md)
 - **Agents get their own keys**: what they change through Nier is recorded, and they cannot answer your questions there. [Agent changes](use-cases/agent-api.md)

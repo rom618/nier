@@ -68,17 +68,21 @@ async fn usage_and_stats_group_meter_points_by_topic_with_warmup_share() {
     sqlx::query("INSERT INTO warmups (thread_id, topic_id, session_id, ts, ok, cache_read, input, output) VALUES (?, ?, 'session-nier-1', 1, 1, 120000, 5, 4)").bind(thread).bind(t["id"].as_i64().unwrap()).execute(&env.state.pool).await.unwrap();
 
     let (s, usage) = env.call("GET", "/api/usage", None).await;
-    assert_eq!((s.as_u16(), usage["model"].as_str()), (200, Some("accounts")));
-    let usage = &usage["accounts"];
+    assert_eq!((s.as_u16(), usage["engines"].as_array().map(Vec::len)), (200, Some(1)), "{usage}");
+    let engine = &usage["engines"][0];
+    assert_eq!((engine["key"].as_str(), engine["from"].as_str(), engine["left_pct"].as_f64(), engine["status"].as_str()), (Some("claude"), Some("proxy"), Some(95.0), Some("amber")), "{engine}");
+    assert_eq!(engine["why"].as_str(), Some("Account A not read since its limits reset: not counted"));
+    let usage = &engine["accounts"];
     assert_eq!(usage[0]["name"], "Account A");
-    let labels: Vec<_> = usage[0]["rows"].as_array().unwrap().iter().map(|r| r["l"].as_str().unwrap()).collect();
+    let labels: Vec<_> = usage[0]["windows"].as_array().unwrap().iter().map(|r| r["key"].as_str().unwrap()).collect();
     assert_eq!(labels, ["5h", "7d", "month"]);
-    assert_eq!(usage[0]["rows"][2]["p"], 50.0);
-    assert_eq!(usage[0]["rows"][0]["p"], 40.0);
-    assert_eq!(usage[0]["rows"][1]["p"], 97.0);
-    let second: Vec<_> = usage[1]["rows"].as_array().unwrap().iter().map(|r| r["l"].as_str().unwrap()).collect();
+    assert_eq!(usage[0]["windows"][2]["used_pct"], 50.0);
+    assert_eq!(usage[0]["windows"][0]["used_pct"], 40.0);
+    assert_eq!(usage[0]["windows"][1]["used_pct"], 97.0);
+    assert_eq!(usage[1]["windows"][0]["resets_at"].as_i64(), Some(4_000_000_000_000));
+    let second: Vec<_> = usage[1]["windows"].as_array().unwrap().iter().map(|r| r["key"].as_str().unwrap()).collect();
     assert_eq!(second, ["7d", "month"]);
-    assert_eq!(usage[1]["rows"][0]["p"], 5.0);
+    assert_eq!(usage[1]["windows"][0]["used_pct"], 5.0);
 
     let (s, stats) = env.call("GET", "/api/stats", None).await;
     assert_eq!((s.as_u16(), stats["model"].as_str()), (200, Some("stats")));
@@ -256,18 +260,54 @@ async fn a_session_that_moved_accounts_counts_its_points_on_each_account() {
     assert_eq!(claude["outside"][0]["pct"].as_f64(), Some(73.0), "77 outside on the first account, 4 of them not through the shared pool, none on the second");
 }
 
+async fn record(env: &common::Env, thread: i64, seq: i64, ts: i64, session: &str, model: &str, [input, cache_write, cache_read, output]: [i64; 4]) {
+    let body = json!({"model": model, "input": input, "cache_write": cache_write, "cache_read": cache_read, "output": output, "message_id": format!("m{seq}"), "session_id": session});
+    sqlx::query("INSERT INTO events (thread_id, seq, ts, kind, role, body_json, internal) VALUES (?, ?, ?, 'usage', 'assistant', ?, 1)").bind(thread).bind(seq).bind(ts).bind(body.to_string()).execute(&env.state.pool).await.unwrap();
+}
+
 #[tokio::test]
-async fn without_a_usage_source_usage_and_stats_answer_none() {
+async fn without_a_usage_source_stats_and_cost_count_the_tokens_of_nier_itself() {
     let env = common::env_with(|c| c.usage = nier::config::UsageConfig::None).await;
-    let t = env.new_thread("job").await;
-    for path in ["/api/usage", "/api/stats"] {
+    let garden = env.new_thread("garden").await;
+    let atlas = env.new_thread("atlas").await;
+    for (path, empty) in [("/api/usage", json!({"engines": []})), ("/api/accounts/threads", json!([]))] {
         let (s, v) = env.call("GET", path, None).await;
-        assert_eq!((s.as_u16(), v), (200, json!({"model": "none"})), "{path}");
+        assert_eq!((s.as_u16(), v), (200, empty), "{path}");
     }
-    let (s, v) = env.call("GET", "/api/accounts/threads", None).await;
-    assert_eq!((s.as_u16(), v), (200, json!([])));
-    let (s, v) = env.call("POST", &format!("/api/threads/{t}/command"), Some(json!({"name": "cost"}))).await;
-    assert_eq!((s.as_u16(), v["note"].as_str()), (200, Some("The cost is not available right now")), "{v}");
+    let (s, v) = env.call("GET", "/api/stats", None).await;
+    assert_eq!((s.as_u16(), v), (200, json!({"model": "stats", "page": {"group_label": "Engine", "pending": false, "groups": []}})));
+
+    let midnights = nier::db::item_wake::local_midnights(&env.state.pool, nier::db::now_ms(), 7).await.unwrap();
+    let (today, day) = (midnights[6], 86_400_000);
+    sqlx::query("INSERT INTO workers (thread_id, engine, session_id, tmux_name, token_hash, state, started, last_activity) VALUES (?, 'codex', 'session-codex', 'x', 'x', 'dead', 0, 0)").bind(atlas).execute(&env.state.pool).await.unwrap();
+    record(&env, garden, 101, today, "session-garden", "claude-opus-5-5", [100, 200, 5000, 30]).await;
+    record(&env, garden, 102, today - 1, "session-garden", "claude-sonnet-5-6", [10, 20, 70, 3]).await;
+    record(&env, garden, 103, today - 10 * day, "session-garden", "claude-opus-5-5", [1000, 0, 9, 0]).await;
+    record(&env, garden, 104, today - 40 * day, "session-garden", "claude-opus-5-5", [777_000, 0, 0, 0]).await;
+    record(&env, atlas, 101, today, "session-codex", "gpt-6-astra", [50, 0, 400, 5]).await;
+
+    let (_, v) = env.call("GET", "/api/stats", None).await;
+    let groups = v["page"]["groups"].as_array().unwrap();
+    let said: Vec<_> = groups.iter().map(|g| (g["key"].as_str().unwrap(), g["tokens"].as_i64().unwrap(), g["cache_read_tokens"].as_i64().unwrap())).collect();
+    assert_eq!(said, [("claude", 363, 5070), ("codex", 55, 400)], "the engine that ran the session, else the thread's: {v}");
+    let claude = &groups[0];
+    let days: Vec<_> = claude["days"].as_array().unwrap().iter().map(|d| (d["ts"].as_i64().unwrap(), d["tokens"].as_i64().unwrap())).collect();
+    assert_eq!(days[5..], [(midnights[5], 33), (today, 330)], "days are cut at local midnight");
+    assert_eq!((days.len(), days[..5].iter().map(|d| d.1).sum::<i64>()), (7, 0));
+    assert_eq!((claude["topics"][0]["name"].as_str(), claude["topics"][0]["models"][0]["model"].as_str(), claude["topics"][0]["models"][1]["tokens"].as_i64()), (Some("garden"), Some("opus"), Some(33)));
+    assert!(["week_pct", "week_eur", "total_pct", "total_eur", "currency", "shared"].iter().all(|k| claude[*k].is_null()), "{claude}");
+
+    let (s, v) = env.call("POST", &format!("/api/threads/{garden}/command"), Some(json!({"name": "cost"}))).await;
+    assert_eq!((s.as_u16(), v["note"].as_str()), (200, Some("This topic used 1.4k new tokens over the last 35 days (Opus 1.3k, Sonnet 33), and re-read 5.1k from the cache. No price is shown.")), "{v}");
+}
+
+#[tokio::test]
+async fn the_token_query_reads_the_usage_records_by_their_index() {
+    let env = common::env().await;
+    let sql = sqlx::AssertSqlSafe(format!("EXPLAIN QUERY PLAN {}", nier::db::warmups::TOKENS_BY_DAY));
+    let plan: Vec<(i64, i64, i64, String)> = sqlx::query_as(sql).bind(0_i64).bind(None::<i64>).bind(0_i64).bind(0_i64).fetch_all(&env.state.pool).await.unwrap();
+    let plan: Vec<String> = plan.into_iter().map(|row| row.3).collect();
+    assert!(plan.iter().any(|line| line.starts_with("SEARCH e USING INDEX events_usage")), "{plan:?}");
 }
 
 const MIDNIGHT_SINCE: [f64; 7] = [20.0, 18.0, 15.0, 9.0, 9.5, 4.0, 1.0];

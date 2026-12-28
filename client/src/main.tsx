@@ -2,6 +2,7 @@ import { StrictMode } from "react";
 import { createRoot } from "react-dom/client";
 import { App } from "./App";
 import { snapAfterWheel } from "./logic/scrollSnap";
+import { OptionsWindow } from "./components/OptionsWindow";
 import "@fontsource/source-sans-3/400.css";
 import "@fontsource/source-sans-3/600.css";
 import "./tokens.css";
@@ -20,5 +21,6 @@ snapAfterWheel(document);
 createRoot(document.getElementById("root")!).render(
   <StrictMode>
     <App />
+    <OptionsWindow />
   </StrictMode>,
 );

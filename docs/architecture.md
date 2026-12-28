@@ -96,7 +96,9 @@ discovery in `services/transcripts.rs`.
 
 1. A message starts the worker if none runs. Its first, hidden turn is the bootstrap: rules, notes, last messages, latest summary.
 2. When the conversation has been idle for a while, Nier asks for a summary (a handoff, in `handoffs/<thread id>/`) and stops the
-   worker. A worker with a background shell or sub-agent still running counts as busy.
+   worker. The request comes five minutes before the provider's cache expires (55 minutes for a one-hour cache), or later if the
+   conversation is being kept warm. If the cache is already cold (the computer slept, or it lives five minutes), Nier stops the
+   worker without asking anything. A worker with a background shell or sub-agent still running counts as busy.
 3. At the next message, Nier resumes the real session if the provider's cache is probably still warm and the context is not nearly
    full. Otherwise it starts afresh from the summary. "Resume full context" forces the first.
 4. A change of model, effort or permission mode restarts the worker on the same session, after the turn if it is busy.
@@ -104,8 +106,10 @@ discovery in `services/transcripts.rs`.
 A restart of Nier does not stop workers: it finds them again. Hidden turns are marked `internal` and never shown.
 Rules: [resume](use-cases/resume-full.md), [rewind](use-cases/rewind.md), [model and effort](use-cases/model-effort.md).
 
-**Cache warming.** With a usage source, Nier keeps the cache of large idle Claude Code conversations alive: none under
-50,000 tokens, up to 2 hours idle under 200,000, up to 5 hours above. It stops when limits are nearly reached or unknown.
+**Cache warming.** Nier keeps the cache of large idle Claude Code conversations alive: none under 50,000 tokens. With a
+usage source, up to 2 hours idle under 200,000 and up to 5 hours above; without one, on the limits Claude Code reports, up
+to 2 hours and within 2% of what Claude Code's turns cost. It stops when limits are nearly reached or unknown, or when "Keep
+conversations warm" is unticked. Codex, agy and pi report nothing about their cache, so Nier shows nothing of it.
 
 ## Messages
 

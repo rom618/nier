@@ -55,8 +55,37 @@ async fn cost_note(state: &AppState, thread_id: i64) -> ServiceResult<String> {
     match state.usage.topic_cost(state, thread.topic_id, crate::db::now_ms()).await {
         Ok(crate::services::usage::TopicCost::Points(points)) => Ok(format!("This topic cost {} points", points.round() as i64)),
         Ok(crate::services::usage::TopicCost::Share { account_pct, eur }) => Ok(format!("This topic cost {account_pct:.1}% of an account, {eur:.2} EUR over the last {} days", crate::services::stats::TOPIC_COST_DAYS)),
+        Ok(crate::services::usage::TopicCost::Tokens { by_model, cache_read }) => Ok(tokens_note(&by_model, cache_read)),
         Err(_) => Ok("The cost is not available right now".into()),
     }
+}
+
+fn short_tokens(n: i64) -> String {
+    let (unit, one) = match n {
+        ..1_000 => ("", 1.0),
+        1_000..999_950 => ("k", 1e3),
+        999_950..999_950_000 => ("M", 1e6),
+        _ => ("G", 1e9),
+    };
+    let text = format!("{:.1}", n as f64 / one);
+    format!("{}{unit}", text.strip_suffix(".0").unwrap_or(&text))
+}
+
+fn tokens_note(by_model: &[(String, i64)], cache_read: i64) -> String {
+    let days = crate::services::stats::TOPIC_COST_DAYS;
+    let total: i64 = by_model.iter().map(|(_, tokens)| tokens).sum();
+    if total == 0 && cache_read == 0 {
+        return format!("Nier counted no tokens for this topic over the last {days} days");
+    }
+    let name = |model: &str| match model {
+        "opus" => "Opus".to_string(),
+        "sonnet" => "Sonnet".to_string(),
+        "haiku" => "Haiku".to_string(),
+        other => other.to_string(),
+    };
+    let each: Vec<String> = by_model.iter().map(|(model, tokens)| format!("{} {}", name(model), short_tokens(*tokens))).collect();
+    let each = if each.is_empty() { String::new() } else { format!(" ({})", each.join(", ")) };
+    format!("This topic used {} new tokens over the last {days} days{each}, and re-read {} from the cache. No price is shown.", short_tokens(total), short_tokens(cache_read))
 }
 
 pub async fn run(state: &AppState, thread_id: i64, name: &str, arg: Option<&str>) -> ServiceResult<CommandOut> {
@@ -87,6 +116,14 @@ pub async fn run(state: &AppState, thread_id: i64, name: &str, arg: Option<&str>
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_cost_in_tokens_names_each_model_and_the_cache_apart() {
+        let models = [("opus".to_string(), 900_000), ("sonnet".to_string(), 300_000), ("gpt-6-astra".to_string(), 950)];
+        assert_eq!(tokens_note(&models, 14_000_000), "This topic used 1.2M new tokens over the last 35 days (Opus 900k, Sonnet 300k, gpt-6-astra 950), and re-read 14M from the cache. No price is shown.");
+        assert_eq!(tokens_note(&[], 0), "Nier counted no tokens for this topic over the last 35 days");
+        assert_eq!([0, 1_500, 999_999, 1_250_000_000].map(short_tokens), ["0", "1.5k", "1M", "1.2G"]);
+    }
 
     #[test]
     fn parse_splits_name_and_rest() {

@@ -9,6 +9,13 @@ As a user, I want to see at a glance whether the open conversation's prompt cach
 
 - UC-accounts-3 (e2e) The account serving the open conversation is framed while its prompt cache is warm; its tooltip reads "cache warm on <account>, about N min left". Warm comes from the worker meta Claude Code reports (`cache_warm`, `cache_expires_at`, in `GET /api/workers` and the `worker_meta` stream event): a running worker is warm when `cache_warm` is true, a worker that is not running only while `cache_expires_at` is in the future.
 - UC-accounts-4 (e2e) A cold cache (or no meta, or no known account) frames no account; the filled dot stays on the serving account.
+- UC-accounts-10 (tests `view.rs`, `stats.rs`, `ccflare.rs`, `left.test.ts`) Every usage source answers `GET /api/usage` in one shape, one entry per engine with what is left, a status, a reason and 0 to N accounts; a figure that is not known is absent, never 0. The header looks the same as with the two former shapes.
+
+As someone signed in to Claude Code without a usage service, I want to see what is left of my own limits, so that I know if I can keep working.
+
+- UC-accounts-11 (tests `sign_in.rs`, `claude_limits.rs`, `left.test.ts`) The header has a Claude entry with the 5-hour and weekly windows that Claude Code's status line last gave in a Nier conversation, kept over a restart. Nier reads no credential and starts no turn for it. A window past its reset shows no figure and says "5h reset at 14:00, not read since"; a reading older than 15 minutes says when it was read.
+- UC-accounts-12 (tests `sign_in.rs`, `claude_limits.rs`) Without a figure the entry says why: waiting for the next answer, signed out, API key, no limit given by this sign-in, or the check failed with its first line. `claude auth status` runs in the background at most every 10 minutes and holds no request up; without `claude` installed there is no entry.
+- UC-accounts-13 (tests `sign_in.rs`, `ccflare.rs`) An engine the usage service holds is never also read from the sign-in. When the service does not answer, `GET /api/usage` still answers and each of its engines says so; the sign-in is not used instead.
 
 As someone whose figures come from an external usage service, I want to see what I used and what is left, so that I know if I can keep working.
 

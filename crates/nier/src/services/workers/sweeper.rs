@@ -2,6 +2,7 @@ use crate::AppState;
 use crate::db::workers::{self as q};
 use crate::db::now_ms;
 use crate::services::bugs::{self, BugContext, BugKind};
+use crate::services::warming::IdleAct;
 use std::time::Duration;
 use super::*;
 
@@ -61,16 +62,18 @@ pub async fn sweep_once(state: &AppState, now: i64) -> SweepReport {
             report.orphans += 1;
         }
     }
+    let guards = crate::services::warming::guards_ok(state, now);
     for running in state.workers.all() {
         let context = crate::services::live::context_tokens(state, &running).await;
-        let idle = now - running.read(|s| s.last_activity) >= crate::services::warming::swap_after_ms(context, state.config.idle_swap_secs);
-        if !idle || crate::services::warming::no_service(state, &running.engine, now) {
+        let act = crate::services::warming::idle_act_of(state, &running, context, guards, now);
+        if act == IdleAct::Keep || crate::services::warming::no_service(state, &running.engine, now) {
             continue;
         }
-        match swap::swap_idle(state, &running).await {
+        let cold = act == IdleAct::DropCold;
+        match swap::swap_idle(state, &running, cold).await {
             Ok(summary) => {
                 report.swapped += 1;
-                mark_swap(state, &running, summary).await;
+                mark_swap(state, &running, summary, cold).await;
             }
             Err(SwapError::Failed(e)) => tracing::warn!(error = %e, thread_id = running.thread_id, "idle swap failed"),
             Err(_) => {}

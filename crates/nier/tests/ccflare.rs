@@ -89,13 +89,16 @@ async fn worked_topic(env: &common::Env, name: &str) -> i64 {
 async fn the_header_gauge_shows_the_pool_by_family_without_account_names() {
     let (env, fake) = ccflare_env().await;
     let (s, v) = env.call("GET", "/api/usage", None).await;
-    assert_eq!((s.as_u16(), v["model"].as_str()), (200, Some("pool")), "{v}");
-    let names: Vec<_> = v["families"].as_array().unwrap().iter().map(|f| f["name"].as_str().unwrap()).collect();
-    assert_eq!(names, ["claude", "codex"]);
-    let claude = &v["families"][0];
+    assert_eq!(s.as_u16(), 200, "{v}");
+    let engines = v["engines"].as_array().unwrap();
+    let said: Vec<_> = engines.iter().map(|e| ["key", "label", "from", "status"].map(|k| e[k].as_str().unwrap())).collect();
+    assert_eq!(said, [["claude", "Claude", "pool", "green"], ["codex", "OpenAI", "pool", "amber"]]);
+    assert_eq!((engines[0]["left_pct"].as_f64(), engines[1]["left_pct"].as_f64()), (Some(400.0), Some(0.0)));
+    assert!(engines.iter().all(|e| e["accounts"] == json!([])), "{v}");
+    let claude = &engines[0]["pool"];
     assert_eq!((claude["today_pct"].as_f64(), claude["today_eur"].as_f64(), claude["week_pct"].as_f64(), claude["week_eur"].as_f64()), (Some(8.0), Some(3.0), Some(11.0), Some(5.5)));
     assert_eq!((claude["serving"].as_i64(), claude["total"].as_i64(), claude["status"].as_str()), (Some(1), Some(2), Some("green")));
-    assert_eq!((v["families"][1]["status"].as_str(), v["families"][1]["why"].as_str()), (Some("amber"), Some("the pool runs dry before the weekly reset")));
+    assert_eq!((engines[1]["pool"]["status"].as_str(), engines[1]["why"].as_str()), (Some("amber"), Some("the pool runs dry before the weekly reset")));
     assert!(!v.to_string().contains("used7d") && !v.to_string().contains("blocking"), "no per-account data leaves Nier: {v}");
     let (_, threads) = env.call("GET", "/api/accounts/threads", None).await;
     assert_eq!(threads, json!([]));
@@ -175,9 +178,9 @@ async fn a_past_day_is_repriced_once_an_hour_not_frozen_after_its_first_read() {
     let fetched = day + DAY + 10 * 60 * MIN;
     sqlx::query("INSERT INTO ccflare_costs (kind, conversation, part, window_start, account_pct, eur, models, version, fetched_at) VALUES ('day', 'session-nier-1', '', ?, 0.5, 0.2, 'claude-opus-5-5', 0, ?)").bind(day).bind(fetched).execute(&env.state.pool).await.unwrap();
     *fake.day.lock().unwrap() = (0.75, 0.3);
-    let pct = |v: &nier::services::usage::StatsView| match v {
-        nier::services::usage::StatsView::Stats { page } => page.groups[0].days.iter().filter(|d| d.ts == day).flat_map(|d| &d.topics).find(|t| t.name == "job").and_then(|t| t.pct),
-        _ => None,
+    let pct = |v: &nier::services::usage::StatsView| {
+        let nier::services::usage::StatsView::Stats { page } = v;
+        page.groups[0].days.iter().filter(|d| d.ts == day).flat_map(|d| &d.topics).find(|t| t.name == "job").and_then(|t| t.pct)
     };
     let within = env.state.usage.stats(&env.state, fetched + 30 * MIN).await.unwrap();
     assert_eq!(pct(&within), Some(0.5), "no refetch within the hour");
@@ -195,13 +198,18 @@ async fn the_cost_command_names_the_share_of_an_account_and_euros() {
 
 #[tokio::test]
 async fn a_ccflare_failure_is_an_error_not_an_empty_answer() {
-    let (env, fake) = ccflare_env().await;
+    let (mut env, fake) = ccflare_env().await;
+    env.state.usage = Arc::new(nier::services::usage::router::Router::new(Some(Arc::new(Ccflare::new(fake.clone()))), Default::default()));
     *fake.fail.lock().unwrap() = true;
-    for path in ["/api/usage", "/api/stats"] {
-        let (s, v) = env.call("GET", path, None).await;
-        assert_eq!(s.as_u16(), 500, "{path}");
-        assert!(v["error"].as_str().unwrap().contains("ccflare"), "{v}");
-    }
+    let (s, v) = env.call("GET", "/api/stats", None).await;
+    assert_eq!(s.as_u16(), 500);
+    assert!(v["error"].as_str().unwrap().contains("ccflare"), "{v}");
+    let (s, v) = env.call("GET", "/api/usage", None).await;
+    assert_eq!(s.as_u16(), 200, "{v}");
+    let engines = v["engines"].as_array().unwrap();
+    let said: Vec<_> = engines.iter().map(|e| (e["key"].as_str().unwrap(), e["accounts"][0]["state"]["kind"].as_str().unwrap(), e["left_pct"].as_f64())).collect();
+    assert_eq!(said, [("claude", "failed", None), ("codex", "failed", None), ("antigravity", "failed", None)], "{v}");
+    assert!(engines.iter().all(|e| e["why"].as_str().unwrap().contains("ccflare")), "{v}");
 }
 
 async fn idle_worker(env: &common::Env) -> Arc<workers::Running> {

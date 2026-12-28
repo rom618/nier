@@ -1140,8 +1140,6 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/UsageView'
-        '500':
-          description: the usage source is not reachable
   /api/agent/writes:
     get:
       tags:
@@ -1412,6 +1410,45 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/MeView'
+  /api/options:
+    get:
+      tags:
+      - http::options
+      operationId: list
+      responses:
+        '200':
+          description: the optional parts of Nier, each with its saved choice, else what this computer does
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/OptionsView'
+  /api/options/{id}:
+    put:
+      tags:
+      - http::options
+      operationId: save
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: string
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/OptionIn'
+        required: true
+      responses:
+        '200':
+          description: the option is marked as shown; without ticked, its choice stays as it was
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/OptionsView'
+        '400':
+          description: ticked, but it cannot run here
+        '404': {}
   /api/pending:
     get:
       tags:
@@ -3313,8 +3350,6 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/UsageView'
-        '500':
-          description: the usage source is not reachable
   /api/workers:
     get:
       tags:
@@ -3438,6 +3473,83 @@ components:
           format: int64
         state:
           type: string
+    AccountState:
+      oneOf:
+      - type: object
+        required:
+        - kind
+        properties:
+          kind:
+            type: string
+            enum:
+            - read
+      - type: object
+        required:
+        - kind
+        properties:
+          kind:
+            type: string
+            enum:
+            - waiting
+      - type: object
+        required:
+        - how
+        - kind
+        properties:
+          how:
+            type: string
+          kind:
+            type: string
+            enum:
+            - signed_out
+      - type: object
+        required:
+        - kind
+        properties:
+          kind:
+            type: string
+            enum:
+            - api_key
+      - type: object
+        required:
+        - kind
+        properties:
+          kind:
+            type: string
+            enum:
+            - not_given
+      - type: object
+        required:
+        - message
+        - kind
+        properties:
+          kind:
+            type: string
+            enum:
+            - failed
+          message:
+            type: string
+    AccountUsage:
+      type: object
+      required:
+      - state
+      - windows
+      properties:
+        name:
+          type:
+          - string
+          - 'null'
+        read_at:
+          type:
+          - integer
+          - 'null'
+          format: int64
+        state:
+          $ref: '#/components/schemas/AccountState'
+        windows:
+          type: array
+          items:
+            $ref: '#/components/schemas/LimitWindow'
     ActivityTool:
       type: object
       required:
@@ -4392,6 +4504,40 @@ components:
           type: boolean
         engine:
           type: string
+    EngineUsage:
+      type: object
+      required:
+      - key
+      - label
+      - from
+      - status
+      - accounts
+      properties:
+        accounts:
+          type: array
+          items:
+            $ref: '#/components/schemas/AccountUsage'
+        from:
+          $ref: '#/components/schemas/UsageFrom'
+        key:
+          type: string
+        label:
+          type: string
+        left_pct:
+          type:
+          - number
+          - 'null'
+          format: double
+        pool:
+          oneOf:
+          - $ref: '#/components/schemas/PoolFamily'
+          - type: 'null'
+        status:
+          $ref: '#/components/schemas/LeftStatus'
+        why:
+          type:
+          - string
+          - 'null'
     EngineView:
       type: object
       required:
@@ -5065,6 +5211,29 @@ components:
           type: array
           items:
             $ref: '#/components/schemas/LargeMove'
+    LeftStatus:
+      type: string
+      enum:
+      - green
+      - amber
+      - red
+      - unknown
+    LimitWindow:
+      type: object
+      required:
+      - key
+      - used_pct
+      properties:
+        key:
+          type: string
+        resets_at:
+          type:
+          - integer
+          - 'null'
+          format: int64
+        used_pct:
+          type: number
+          format: double
     LowDiskReport:
       type: object
       required:
@@ -5326,6 +5495,60 @@ components:
           type: boolean
         name:
           type: string
+    OptionIn:
+      type: object
+      properties:
+        ticked:
+          type:
+          - boolean
+          - 'null'
+    OptionView:
+      type: object
+      required:
+      - id
+      - group
+      - name
+      - description
+      - default
+      - shown
+      - applies
+      properties:
+        applies:
+          type: boolean
+          description: The server reads the saved choice, so it can be switched; desktop notifications are applied by the app.
+        default:
+          type: boolean
+          description: What a new install starts with.
+        description:
+          type: string
+        group:
+          type: string
+        id:
+          type: string
+        name:
+          type: string
+        shown:
+          type: boolean
+          description: False until this computer's person has seen the option in a form.
+        ticked:
+          type:
+          - boolean
+          - 'null'
+          description: The saved choice, else what this computer does; null when only the app knows.
+        unavailable:
+          type:
+          - string
+          - 'null'
+          description: Why it cannot run here.
+    OptionsView:
+      type: object
+      required:
+      - options
+      properties:
+        options:
+          type: array
+          items:
+            $ref: '#/components/schemas/OptionView'
     Owner:
       type: string
       description: 'Who an item is for: the person (Later, needs you) or the agent sessions of its topic (their own to-do).'
@@ -6260,6 +6483,11 @@ components:
       - ts
       - topics
       properties:
+        cache_read_tokens:
+          type:
+          - integer
+          - 'null'
+          format: int64
         eur:
           type:
           - number
@@ -6270,6 +6498,11 @@ components:
           - number
           - 'null'
           format: double
+        tokens:
+          type:
+          - integer
+          - 'null'
+          format: int64
         topics:
           type: array
           items:
@@ -6282,6 +6515,11 @@ components:
       required:
       - name
       properties:
+        cache_read_tokens:
+          type:
+          - integer
+          - 'null'
+          format: int64
         eur:
           type:
           - number
@@ -6294,6 +6532,11 @@ components:
           - number
           - 'null'
           format: double
+        tokens:
+          type:
+          - integer
+          - 'null'
+          format: int64
     StatsGroup:
       type: object
       required:
@@ -6309,6 +6552,11 @@ components:
           type: array
           items:
             $ref: '#/components/schemas/StatsAccountUse'
+        cache_read_tokens:
+          type:
+          - integer
+          - 'null'
+          format: int64
         currency:
           type:
           - string
@@ -6339,6 +6587,11 @@ components:
           - number
           - 'null'
           format: double
+        tokens:
+          type:
+          - integer
+          - 'null'
+          format: int64
         topics:
           type: array
           items:
@@ -6381,6 +6634,11 @@ components:
       required:
       - model
       properties:
+        cache_read_tokens:
+          type:
+          - integer
+          - 'null'
+          format: int64
         eur:
           type:
           - number
@@ -6393,6 +6651,11 @@ components:
           - number
           - 'null'
           format: double
+        tokens:
+          type:
+          - integer
+          - 'null'
+          format: int64
     StatsOutside:
       type: object
       required:
@@ -6526,6 +6789,11 @@ components:
       required:
       - name
       properties:
+        cache_read_tokens:
+          type:
+          - integer
+          - 'null'
+          format: int64
         conversations:
           type:
           - integer
@@ -6549,6 +6817,11 @@ components:
           - number
           - 'null'
           format: double
+        tokens:
+          type:
+          - integer
+          - 'null'
+          format: int64
         warm_eur:
           type:
           - number
@@ -6556,14 +6829,6 @@ components:
           format: double
     StatsView:
       oneOf:
-      - type: object
-        required:
-        - model
-        properties:
-          model:
-            type: string
-            enum:
-            - none
       - type: object
         required:
         - page
@@ -7574,68 +7839,21 @@ components:
           $ref: '#/components/schemas/Phase'
         step:
           type: string
-    UsageAccount:
+    UsageFrom:
+      type: string
+      enum:
+      - pool
+      - proxy
+      - sign_in
+    UsageView:
       type: object
       required:
-      - name
-      - rows
+      - engines
       properties:
-        name:
-          type: string
-        rows:
+        engines:
           type: array
           items:
-            $ref: '#/components/schemas/UsageRow'
-    UsageRow:
-      type: object
-      required:
-      - l
-      - p
-      - r
-      properties:
-        l:
-          type: string
-        p:
-          type: number
-          format: double
-        r:
-          type: string
-    UsageView:
-      oneOf:
-      - type: object
-        required:
-        - model
-        properties:
-          model:
-            type: string
-            enum:
-            - none
-      - type: object
-        required:
-        - accounts
-        - model
-        properties:
-          accounts:
-            type: array
-            items:
-              $ref: '#/components/schemas/UsageAccount'
-          model:
-            type: string
-            enum:
-            - accounts
-      - type: object
-        required:
-        - families
-        - model
-        properties:
-          families:
-            type: array
-            items:
-              $ref: '#/components/schemas/PoolFamily'
-          model:
-            type: string
-            enum:
-            - pool
+            $ref: '#/components/schemas/EngineUsage'
     WaitView:
       type: object
       required:
@@ -7766,6 +7984,9 @@ components:
           type: string
         source:
           type: string
+        warm_unknown:
+          type: boolean
+          description: True when the conversation is not kept warm only because the plan limits are unknown.
         warm_until:
           type:
           - integer

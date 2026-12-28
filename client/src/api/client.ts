@@ -26,6 +26,8 @@ import type {
   HealthOut,
   BootHealthOut,
   UpdateStatus,
+  OptionIn,
+  OptionsView,
   HistoryEntry,
   InfoPatch,
   RunRow,
@@ -176,6 +178,10 @@ export async function health(): Promise<HealthOut | BootHealthOut> {
 export const getUpdate = () => request<UpdateStatus>("GET", "/api/update");
 
 export const startUpdate = () => request<{ started: boolean }>("POST", "/api/update");
+
+export const getOptions = () => request<OptionsView>("GET", "/api/options");
+
+export const saveOption = (id: string, body: OptionIn) => request<OptionsView>("PUT", `/api/options/${id}`, body);
 
 export const getMe = async (): Promise<Me> => {
   try {

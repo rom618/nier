@@ -62,7 +62,12 @@ pub fn status_meta(stdin: &str) -> Option<Value> {
     // Claude Code sends no usage, or zeros, until the first reply after a start or a summary.
     let pct = num("/context_window/used_percentage").filter(|_| ctx_used > 0);
     let expires = v.pointer("/prompt_cache/expires_at").and_then(Value::as_i64).map(|t| if t < 100_000_000_000 { t * 1000 } else { t });
-    Some(json!({
+    let ttl = text("/prompt_cache/ttl").and_then(|t| match t.as_str() {
+        "5m" => Some(5 * 60 * 1000),
+        "1h" => Some(60 * 60 * 1000),
+        _ => None,
+    });
+    let mut meta = json!({
         "model_id": text("/model/id")?,
         "model_name": text("/model/display_name").or_else(|| text("/model/id"))?,
         "effort": text("/effort/level").unwrap_or_default(),
@@ -71,12 +76,37 @@ pub fn status_meta(stdin: &str) -> Option<Value> {
         "ctx_pct": pct,
         "cache_warm": v.pointer("/prompt_cache/warm").and_then(Value::as_bool).unwrap_or(false),
         "cache_expires_at": expires,
-    }))
+        "cache_ttl_ms": ttl,
+    });
+    if let Some(limits) = v.get("rate_limits") {
+        meta["rate_limits"] = limits.clone();
+    }
+    if v.get("prompt_cache").is_some_and(|c| !c.is_null()) {
+        meta["answered"] = json!(true);
+    }
+    Some(meta)
 }
 
 pub async fn run_status(stdin: &str, caller: &dyn InternalCaller) {
     if let Some(meta) = status_meta(stdin) {
         let _ = caller.call("POST", "/internal/status", Some(meta)).await;
+    }
+}
+
+/// What the pi extension says on stdin: the figure of pi's own `getContextUsage`.
+pub fn context_body(stdin: &str) -> Option<Value> {
+    let v: Value = serde_json::from_str(stdin).ok()?;
+    let window = v.get("window")?.as_i64()?;
+    let tokens = v.get("tokens").filter(|t| t.is_null() || t.is_i64())?;
+    let percent = v.get("percent").filter(|p| p.is_null() || p.is_number())?;
+    Some(json!({"tokens": tokens, "window": window, "percent": percent}))
+}
+
+/// False when Nier did not take it, so that the extension sends the value again.
+pub async fn run_context(stdin: &str, caller: &dyn InternalCaller) -> bool {
+    match context_body(stdin) {
+        Some(body) => matches!(caller.call("POST", "/internal/context", Some(body)).await, Ok((200, _))),
+        None => false,
     }
 }
 
@@ -90,12 +120,13 @@ mod tests {
             "model": {"id": "claude-haiku-5-5", "display_name": "Haiku 5.5"},
             "effort": {"level": "medium"},
             "context_window": {"context_window_size": 1000000, "used_percentage": 4, "total_input_tokens": 36681, "current_usage": {"input_tokens": 2, "output_tokens": 45, "cache_creation_input_tokens": 100, "cache_read_input_tokens": 36000}},
-            "prompt_cache": {"warm": true, "expires_at": 1796000000}
+            "prompt_cache": {"warm": true, "ttl": "5m", "expires_at": 1796000000},
+            "rate_limits": {"five_hour": {"used_percentage": 23.5, "resets_at": 1796001000}}
         })
         .to_string();
         assert_eq!(
             status_meta(&stdin).unwrap(),
-            json!({"model_id": "claude-haiku-5-5", "model_name": "Haiku 5.5", "effort": "medium", "ctx_used": 36102, "ctx_size": 1000000, "ctx_pct": 4.0, "cache_warm": true, "cache_expires_at": 1796000000000_i64})
+            json!({"model_id": "claude-haiku-5-5", "model_name": "Haiku 5.5", "effort": "medium", "ctx_used": 36102, "ctx_size": 1000000, "ctx_pct": 4.0, "cache_warm": true, "cache_expires_at": 1796000000000_i64, "cache_ttl_ms": 300000, "rate_limits": {"five_hour": {"used_percentage": 23.5, "resets_at": 1796001000}}, "answered": true})
         );
         let empty = |usage: Value| {
             let stdin = json!({"model": {"id": "claude-haiku-5-5"}, "context_window": {"context_window_size": 1000000, "used_percentage": 0, "current_usage": usage}}).to_string();
@@ -104,6 +135,8 @@ mod tests {
         };
         assert_eq!(empty(Value::Null), (json!(0), Value::Null));
         assert_eq!(empty(json!({"input_tokens": 0, "output_tokens": 0, "cache_creation_input_tokens": 0, "cache_read_input_tokens": 0})), (json!(0), Value::Null));
+        let bare = status_meta(&json!({"model": {"id": "claude-haiku-5-5"}}).to_string()).unwrap();
+        assert!(bare.get("rate_limits").is_none() && bare.get("answered").is_none(), "{bare}");
         assert!(status_meta("{}").is_none());
         assert!(status_meta("not json").is_none());
     }
@@ -158,5 +191,21 @@ mod tests {
         let always = hook_output(&json!({"allow": true, "updated_permissions": [{"type": "addRules"}]})).unwrap();
         assert_eq!(always["hookSpecificOutput"]["decision"]["updatedPermissions"][0]["type"], "addRules");
         assert!(allow["hookSpecificOutput"]["decision"].get("updatedPermissions").is_none());
+    }
+
+    #[test]
+    fn a_context_message_keeps_its_three_fields_nulls_included() {
+        let figure = json!({"tokens": 255616, "window": 272000, "percent": 93.97});
+        assert_eq!(context_body(&figure.to_string()), Some(figure));
+        let summarized = json!({"tokens": null, "window": 272000, "percent": null});
+        assert_eq!(context_body(&summarized.to_string()), Some(summarized));
+        for missing in ["tokens", "window", "percent"] {
+            let mut said = json!({"tokens": 1, "window": 2, "percent": 50});
+            said.as_object_mut().unwrap().remove(missing);
+            assert_eq!(context_body(&said.to_string()), None, "{missing}");
+        }
+        assert_eq!(context_body(r#"{"tokens": 1, "window": null, "percent": 1}"#), None);
+        assert_eq!(context_body(r#"{"tokens": "many", "window": 2, "percent": 1}"#), None);
+        assert_eq!(context_body("not json"), None);
     }
 }

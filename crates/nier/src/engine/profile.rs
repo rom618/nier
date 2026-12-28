@@ -212,6 +212,19 @@ static PROFILES: [EngineProfile; 4] = [
     },
 ];
 
+/// The engines a usage figure can name, as (key, name), in the order the header shows them.
+pub const USAGE_FAMILIES: [(&str, &str); 3] = [("claude", "Claude"), ("codex", "OpenAI"), ("antigravity", "Gemini")];
+pub const USAGE_FAMILY_KEYS: [&str; 3] = [USAGE_FAMILIES[0].0, USAGE_FAMILIES[1].0, USAGE_FAMILIES[2].0];
+
+/// The usage key of the engine that ran; an engine without limits keeps its own id.
+pub fn usage_family(engine_id: &str) -> &str {
+    match engine_id {
+        "claude-code" => "claude",
+        "agy" => "antigravity",
+        other => other,
+    }
+}
+
 pub fn profile(kind: EngineKind) -> &'static EngineProfile {
     &PROFILES[kind as usize]
 }

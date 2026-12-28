@@ -1,6 +1,8 @@
 import { type ReactNode, useState } from "react";
 import type { PoolFamily, UsageAccount, UsageView } from "../api/types";
 import type { AccountMark } from "../logic/accounts";
+import { DEFAULT_ENGINE } from "../logic/engines";
+import { accountRows, poolFamilies } from "../logic/left";
 import { scale } from "../logic/format";
 import { type TipRow, byEngine, poolFigure, poolTone, engineName, engineSentence, familyFor, isEngine, pct, poolTipRows } from "../logic/pool";
 import { IconArrowRight } from "./Icon";
@@ -13,14 +15,15 @@ export function barRows(a: UsageAccount) {
 }
 
 export function accountTipRows(list: UsageAccount[]): TipRow[] {
-  return list.flatMap((a) =>
-    a.rows.map((r) => ({
+  return list.flatMap((a) => [
+    ...a.rows.map((r) => ({
       key: a.name + r.l,
       b: `${list.length > 1 ? `${a.name} ` : ""}${r.l === "month" ? "billing month" : r.l}`,
       em: `${r.p}% ${r.l === "month" ? "of plan used" : "used"}`,
       span: r.r ? `${r.l === "month" ? "renews in" : "resets in"} ${r.r}` : "",
     })),
-  );
+    ...(a.notes ?? []).map((note) => ({ key: a.name + note, b: a.name, em: note, span: "" })),
+  ]);
 }
 
 export function EngineDot({ family }: { family: string }) {
@@ -59,14 +62,14 @@ function useTip() {
   return { tip, show, hide: () => setTip(null) };
 }
 
-function AccountsMeter({ usage, active, mark }: { usage: UsageAccount[]; active: string | null; mark?: AccountMark }) {
+function AccountsMeter({ usage, active, mark, reportsCache }: { usage: UsageAccount[]; active: string | null; mark?: AccountMark; reportsCache: boolean }) {
   const { tip, show, hide } = useTip();
   return (
     <div className="umeter" id="umeter">
       {usage.map((a) => {
         const warm = mark?.framed === a.name;
         const nxt = mark?.next === a.name;
-        const tip = [warm ? mark.frameTip : a.name === active && mark ? "cache cold" : "", nxt ? mark.nextTip : ""].filter(Boolean).join(". ") || undefined;
+        const tip = [warm ? mark.frameTip : a.name === active && mark && reportsCache ? "cache cold" : "", nxt ? mark.nextTip : ""].filter(Boolean).join(". ") || undefined;
         return (
           <button
             key={a.name}
@@ -88,16 +91,18 @@ function AccountsMeter({ usage, active, mark }: { usage: UsageAccount[]; active:
               </span>
             )}
             {a.name}
-            <span className="ubars">
-              {barRows(a).map((r) => (
-                <span className="ubr" key={r.l}>
-                  <span className={`ub${cls(r.p)}`}>
-                    <i style={{ width: `${r.p}%` }} />
+            {a.rows.length > 0 && (
+              <span className="ubars">
+                {barRows(a).map((r) => (
+                  <span className="ubr" key={r.l}>
+                    <span className={`ub${cls(r.p)}`}>
+                      <i style={{ width: `${r.p}%` }} />
+                    </span>
+                    <span className="up">{r.p}%</span>
                   </span>
-                  <span className="up">{r.p}%</span>
-                </span>
-              ))}
-            </span>
+                ))}
+              </span>
+            )}
           </button>
         );
       })}
@@ -173,15 +178,16 @@ function PoolMeter({ family: f, families }: { family: PoolFamily | undefined; fa
 }
 
 export function UsageMeter({ usage, engine = null, provider = null, active = null, mark }: { usage: UsageView; engine?: string | null; provider?: string | null; active?: string | null; mark?: AccountMark }) {
-  if (usage.model === "pool") return <PoolMeter family={familyFor(usage.families, engine, provider)} families={usage.families} />;
-  return <AccountsMeter usage={usage.model === "accounts" ? usage.accounts : []} active={active} mark={mark} />;
+  const families = poolFamilies(usage);
+  if (families.length) return <PoolMeter family={familyFor(families, engine, provider)} families={families} />;
+  return <AccountsMeter usage={accountRows(usage, Date.now())} active={active} mark={mark} reportsCache={(engine ?? DEFAULT_ENGINE) === DEFAULT_ENGINE} />;
 }
 
 export function UsageStrip({ usage, engine = null, provider = null }: { usage: UsageView; engine?: string | null; provider?: string | null }) {
   const [tip, setTip] = useState<{ x: number; y: number } | null>(null);
-  const families = usage.model === "pool" ? usage.families : [];
+  const families = poolFamilies(usage);
   const f = familyFor(families, engine, provider);
-  const accounts = usage.model === "accounts" ? usage.accounts : [];
+  const accounts = accountRows(usage, Date.now());
   return (
     <>
       <button
@@ -211,11 +217,17 @@ export function UsageStrip({ usage, engine = null, provider = null }: { usage: U
           </>
         ) : (
           accounts.flatMap((a) =>
-            barRows(a).map((r) => (
-              <span key={a.name + r.l} className={`ub${cls(r.p)}`}>
-                <i style={{ width: `${r.p}%` }} />
-              </span>
-            )),
+            a.rows.length === 0 && a.notes
+              ? [
+                  <span key={a.name} className="ul">
+                    {a.name}
+                  </span>,
+                ]
+              : barRows(a).map((r) => (
+                  <span key={a.name + r.l} className={`ub${cls(r.p)}`}>
+                    <i style={{ width: `${r.p}%` }} />
+                  </span>
+                )),
           )
         )}
       </button>

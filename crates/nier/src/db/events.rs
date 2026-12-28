@@ -236,6 +236,19 @@ pub async fn latest_swap(pool: &Pool, thread_id: i64) -> Result<Option<(i64, Opt
     .await
 }
 
+/// The time of the latest swap, when it stopped a cold conversation without asking the model anything.
+pub async fn latest_cold_swap(pool: &Pool, thread_id: i64) -> Result<Option<i64>, DbError> {
+    let latest: Option<(i64, Option<bool>)> = sqlx::query_as(
+        "SELECT ts, json_extract(body_json, '$.cold') FROM events
+         WHERE thread_id = ? AND transcript_id IS NULL AND internal = 0 AND rewound_at IS NULL AND kind = 'marker' AND json_extract(body_json, '$.kind') = 'swap'
+         ORDER BY seq DESC LIMIT 1",
+    )
+    .bind(thread_id)
+    .fetch_optional(pool)
+    .await?;
+    Ok(latest.filter(|(_, cold)| *cold == Some(true)).map(|(ts, _)| ts))
+}
+
 pub async fn latest_terminal_end(pool: &Pool, thread_id: i64) -> Result<Option<i64>, DbError> {
     sqlx::query_scalar("SELECT MAX(COALESCE(ended, started)) FROM transcripts WHERE thread_id = ? AND state = 'linked' AND origin = 'terminal' AND agent_id = ''").bind(thread_id).fetch_one(pool).await
 }

@@ -636,11 +636,12 @@ async fn status_line_hook_sets_the_meta_that_the_snapshot_and_the_stream_show() 
     let token = rig.env.engine.spec(&rig.env.engine.names()[0]).unwrap().env.iter().find(|(k, _)| k == "NIER_WORKER_TOKEN").unwrap().1.clone();
     let c = caller(&rig, &token);
     let mut rx = rig.env.state.bus.subscribe();
-    let stdin = json!({"model": {"id": "claude-haiku-5-5", "display_name": "Haiku 5.5"}, "effort": {"level": "low"}, "context_window": {"context_window_size": 200000, "used_percentage": 40, "current_usage": {"input_tokens": 0, "cache_read_input_tokens": 80000}}, "prompt_cache": {"warm": true, "expires_at": 1796000000}}).to_string();
+    let stdin = json!({"model": {"id": "claude-haiku-5-5", "display_name": "Haiku 5.5"}, "effort": {"level": "low"}, "context_window": {"context_window_size": 200000, "used_percentage": 40, "current_usage": {"input_tokens": 0, "cache_read_input_tokens": 80000}}, "prompt_cache": {"warm": true, "ttl": "5m", "expires_at": 1796000000}}).to_string();
     common::wait_for("the two context reads of the turn", async || rig.env.engine.context_reads() == 2).await;
     let reads = rig.env.engine.context_reads();
     hook::run_status(&stdin, &c).await;
     assert_eq!(rig.env.engine.context_reads(), reads + 1);
+    assert_eq!(rig.env.state.workers.get(rig.thread).unwrap().status_for_tests().cache_ttl_ms, Some(300_000));
     let (_, snap) = rig.env.call("GET", "/api/workers", None).await;
     let meta = &snap[rig.thread.to_string()]["meta"];
     assert_eq!((meta["source"].as_str(), meta["model_name"].as_str(), meta["effort"].as_str(), meta["ctx_pct"].as_f64()), (Some("status"), Some("Haiku 5.5"), Some("low"), Some(40.0)));
@@ -674,6 +675,43 @@ async fn the_mcp_server_of_a_claude_code_worker_names_the_address_its_engine_use
     sqlx::query("UPDATE workers SET engine = 'claude-code' WHERE id = 77").execute(&rig.env.state.pool).await.unwrap();
     mcp::report_api_address(gateway, &caller(&rig, "tok-alpha")).await;
     assert_eq!(std::fs::read_to_string(file).unwrap(), "gate.invalid:8080");
+}
+
+#[tokio::test]
+async fn the_context_figure_of_pi_is_the_one_nier_shows() {
+    let rig = rig().await;
+    rig.env.call("POST", &format!("/api/threads/{}/messages", rig.thread), Some(json!({"text": "hi"}))).await;
+    rig.env.wait_events(rig.thread, 2).await;
+    let token = rig.env.engine.spec(&rig.env.engine.names()[0]).unwrap().env.iter().find(|(k, _)| k == "NIER_WORKER_TOKEN").unwrap().1.clone();
+    let c = caller(&rig, &token);
+    let shown = async || {
+        let (_, snap) = rig.env.call("GET", "/api/workers", None).await;
+        let meta = snap[rig.thread.to_string()]["meta"].clone();
+        ((meta["ctx_used"].clone(), meta["ctx_size"].clone(), meta["ctx_pct"].clone()), meta["source"].clone())
+    };
+    let said = |tokens: Value, window: i64, percent: Value| json!({"tokens": tokens, "window": window, "percent": percent}).to_string();
+    let mut rx = rig.env.state.bus.subscribe();
+    assert!(hook::run_context(&said(json!(255_616), 272_000, json!(255_616.0 * 100.0 / 272_000.0)), &c).await);
+    assert_eq!(shown().await, ((json!(255_616), json!(272_000), json!(94.0)), json!("estimate")));
+    let mut sent = None;
+    while let Ok(m) = rx.try_recv() {
+        if let nier::services::stream::StreamMsg::WorkerMeta { meta, .. } = m {
+            sent = meta.ctx_pct;
+        }
+    }
+    assert_eq!(sent, Some(94.0), "the window is told at once");
+    assert!(hook::run_context(&said(Value::Null, 272_000, Value::Null), &c).await);
+    assert_eq!(shown().await.0, (json!(0), json!(272_000), Value::Null));
+    assert!(hook::run_context(&said(json!(104_857), 1_048_576, json!(9.99998)), &c).await);
+    assert_eq!(shown().await.0, (json!(104_857), json!(1_048_576), json!(10.0)));
+    assert!(rig.env.state.workers.get(rig.thread).unwrap().status_for_tests().meta.is_none(), "no status is stored: the cache stays Nier's estimate");
+
+    assert!(!hook::run_context(&said(json!(1), 272_000, json!(1)), &caller(&rig, "wrong")).await);
+    let (status, _) = c.call("POST", "/internal/context", Some(json!({"tokens": 1, "window": 0, "percent": 1}))).await.unwrap();
+    assert_eq!(status, 400);
+    let (status, _) = c.call("POST", "/internal/context", Some(json!({"window": "large"}))).await.unwrap();
+    assert_eq!(status, 400);
+    assert_eq!(shown().await.0, (json!(104_857), json!(1_048_576), json!(10.0)), "a refused message changes nothing");
 }
 
 #[tokio::test]

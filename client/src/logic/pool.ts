@@ -13,7 +13,7 @@ export const familyLabel = (name: string) => name.charAt(0).toUpperCase() + name
 
 const ENGINE_NAMES: Record<string, string> = { claude: "Claude", codex: "OpenAI", antigravity: "Gemini" };
 
-export const engineName = (family: string) => ENGINE_NAMES[family] ?? familyLabel(family);
+export const engineName = (family: string) => ENGINE_NAMES[family] ?? (family === "pi" ? family : familyLabel(family));
 
 export const isEngine = (family: string) => family in ENGINE_NAMES;
 
@@ -104,6 +104,7 @@ export interface DaySlice {
   name: string;
   pct: number | null;
   eur: number | null;
+  tokens?: number | null;
   outside: boolean;
 }
 
@@ -114,10 +115,10 @@ export function sumKnown<T>(list: T[], of: (x: T) => number | null): number | nu
   }, 0);
 }
 
-export const sizeOf = (x: { pct: number | null; eur: number | null }) => x.pct ?? x.eur ?? 0;
+export const sizeOf = (x: { pct: number | null; eur: number | null; tokens?: number | null }) => x.pct ?? x.eur ?? x.tokens ?? 0;
 
 export function daySlices(day: StatsDay): DaySlice[] {
-  const slices: DaySlice[] = [...day.topics].sort((a, b) => sizeOf(b) - sizeOf(a) || (b.eur ?? 0) - (a.eur ?? 0)).map((d) => ({ name: d.name, pct: d.pct, eur: d.eur, outside: false }));
+  const slices: DaySlice[] = [...day.topics].sort((a, b) => sizeOf(b) - sizeOf(a) || (b.eur ?? 0) - (a.eur ?? 0)).map((d) => ({ name: d.name, pct: d.pct, eur: d.eur, ...(d.tokens != null && { tokens: d.tokens }), outside: false }));
   const pctIn = sumKnown(day.topics, (d) => d.pct);
   const eurIn = sumKnown(day.topics, (d) => d.eur);
   if (day.pct === null || day.eur === null || pctIn === null || eurIn === null) return slices;

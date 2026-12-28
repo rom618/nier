@@ -131,7 +131,9 @@ fn topic_list(topics: BTreeMap<String, Merged>) -> Vec<StatsTopic> {
             eur: m.eur,
             warm_eur: m.warm_eur,
             conversations: None,
-            models: Some(MODELS.iter().zip(m.models).filter(|(_, (p, _))| *p > 0.0).map(|(model, (p, eur))| StatsModel { model: (*model).into(), pct: Some(p), eur }).collect()),
+            models: Some(MODELS.iter().zip(m.models).filter(|(_, (p, _))| *p > 0.0).map(|(model, (p, eur))| StatsModel { model: (*model).into(), pct: Some(p), eur, tokens: None, cache_read_tokens: None }).collect()),
+            tokens: None,
+            cache_read_tokens: None,
         })
         .collect();
     list.sort_by(|x, y| y.pct.partial_cmp(&x.pct).unwrap_or(std::cmp::Ordering::Equal));
@@ -172,8 +174,8 @@ fn days_of(usage: &DayUsage, inputs: &[AccountInput]) -> Vec<StatsDay> {
                 x.1 = add(x.1, times(Some(*p), rates.get(account).copied().flatten()));
             }
         }
-        let topics = by_topic.into_iter().map(|(name, (pct, eur))| StatsDayTopic { name: name.clone(), pct: Some(pct), eur }).collect();
-        StatsDay { ts: *ts, pct: None, eur: None, topics }
+        let topics = by_topic.into_iter().map(|(name, (pct, eur))| StatsDayTopic { name: name.clone(), pct: Some(pct), eur, tokens: None, cache_read_tokens: None }).collect();
+        StatsDay { ts: *ts, pct: None, eur: None, topics, tokens: None, cache_read_tokens: None }
     })
     .collect()
 }
@@ -216,5 +218,7 @@ pub fn claude_group(inputs: Vec<AccountInput>, week_start_ms: i64, days: Option<
         topics,
         shared: None,
         accounts,
+        tokens: None,
+        cache_read_tokens: None,
     }
 }

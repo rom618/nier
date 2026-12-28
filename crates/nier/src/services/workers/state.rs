@@ -88,6 +88,7 @@ pub struct Status {
     pub warm_ok_at: i64,
     pub warm_failed: bool,
     pub warm_paused: bool,
+    pub cache_ttl_ms: Option<i64>,
     pub turn: crate::services::activity::TurnState,
     pub skills: Vec<(String, String)>,
     pub compacting_since: Option<i64>,
@@ -143,6 +144,7 @@ impl Status {
             warm_ok_at: 0,
             warm_failed: false,
             warm_paused: false,
+            cache_ttl_ms: None,
             turn: Default::default(),
             skills: Vec::new(),
             compacting_since: None,
@@ -209,9 +211,9 @@ pub enum WorkerEvent<'a> {
     Growth,
     Warmed { ok: bool },
     WarmPaused(bool),
-    MetaSet { meta: WorkerMeta, guards: bool, context_tokens: i64 },
-    MetaRefresh { engine: &'a str, guards: bool, context_tokens: i64 },
-    EstimateCache { meta: &'a mut WorkerMeta, guards: bool, context_tokens: i64 },
+    MetaSet { meta: WorkerMeta, ttl_ms: Option<i64>, window_ms: i64 },
+    MetaRefresh { engine: &'a str, window_ms: i64, warm_unknown: bool },
+    EstimateCache { meta: &'a mut WorkerMeta, window_ms: i64 },
     CatchUpBegan { restore_until: u64, until: u64 },
     Followed { offset: u64 },
     CaughtUp,
@@ -221,6 +223,22 @@ pub enum WorkerEvent<'a> {
 impl Status {
     pub fn turn_open_in_transcript(&self) -> bool {
         self.lines_seen > self.lines_at_turn_end
+    }
+
+    pub fn warm_failed_since_activity(&self) -> bool {
+        self.warm_failed && self.last_warm >= self.last_activity
+    }
+
+    /// The cache lifetime Claude Code reported; an hour when nothing did.
+    pub fn ttl_ms(&self) -> i64 {
+        self.cache_ttl_ms.unwrap_or(crate::services::warming::CACHE_TTL_MS)
+    }
+
+    /// When the provider's cache goes cold: what Claude Code reports, else counted from the last model call; a warm-up restarts it.
+    pub fn cache_expiry(&self) -> i64 {
+        let after = |at: i64| (at > 0).then_some(at + self.ttl_ms());
+        let called = self.meta.as_ref().and_then(|m| m.cache_expires_at).or_else(|| after(self.last_usage));
+        called.into_iter().chain(after(self.warm_ok_at)).max().unwrap_or(self.last_activity + self.ttl_ms())
     }
 }
 
@@ -364,30 +382,33 @@ fn sweep_tick(s: &mut Status, waiting: bool, disk_full: bool, stuck_secs: i64, n
 
 fn meta_event(s: &mut Status, ev: WorkerEvent, fx: &mut Effects) {
     match ev {
-        WorkerEvent::MetaSet { meta, guards, context_tokens } => {
+        WorkerEvent::MetaSet { meta, ttl_ms, window_ms } => {
             let mut meta = meta;
-            crate::services::warming::apply_cache_view(s, &mut meta, guards, context_tokens);
+            s.cache_ttl_ms = ttl_ms.or(s.cache_ttl_ms);
+            crate::services::warming::apply_cache_view(s, &mut meta, window_ms);
             if s.meta.as_ref() != Some(&meta) {
                 s.meta = Some(meta.clone());
                 fx.meta_changed = Some(meta);
             }
         }
-        WorkerEvent::MetaRefresh { engine, guards, context_tokens } => match s.meta.clone() {
+        WorkerEvent::MetaRefresh { engine, window_ms, warm_unknown } => match s.meta.clone() {
             Some(mut meta) => {
-                crate::services::warming::apply_cache_view(s, &mut meta, guards, context_tokens);
+                meta.warm_unknown = warm_unknown;
+                crate::services::warming::apply_cache_view(s, &mut meta, window_ms);
                 if s.meta.as_ref() != Some(&meta) {
                     s.meta = Some(meta.clone());
                     fx.meta_changed = Some(meta);
                 }
             }
-            None => {
+            None if crate::engine::capabilities_of(engine).contains(&"warming") => {
                 let mut probe = crate::services::live::estimate_meta(engine, "", "", 0, None, None);
-                crate::services::warming::apply_estimate_cache(s, &mut probe, guards, context_tokens);
+                crate::services::warming::apply_estimate_cache(s, &mut probe, window_ms);
                 fx.need_estimate = s.estimate_cache != (probe.cache_until, probe.warm_until);
             }
+            None => {}
         },
-        WorkerEvent::EstimateCache { meta, guards, context_tokens } => {
-            crate::services::warming::apply_estimate_cache(s, meta, guards, context_tokens);
+        WorkerEvent::EstimateCache { meta, window_ms } => {
+            crate::services::warming::apply_estimate_cache(s, meta, window_ms);
             s.estimate_cache = (meta.cache_until, meta.warm_until);
         }
         _ => {}
@@ -810,6 +831,21 @@ mod tests {
         step(&mut s, WorkerEvent::Engine { kind: &used, ts: None }, 110);
         step(&mut s, WorkerEvent::Engine { kind: &usage, ts: None }, 120);
         assert_eq!(s.context_tokens, 90753);
+    }
+
+    #[test]
+    fn the_cache_expiry_claude_code_reports_wins_over_a_count_from_the_last_call() {
+        let h = 3_600_000;
+        let mut s = status();
+        assert_eq!(s.cache_expiry(), 100 + h);
+        s.last_usage = 1000;
+        assert_eq!(s.cache_expiry(), 1000 + h);
+        let mut meta = crate::services::live::estimate_meta("claude-code", "m", "", 0, None, None);
+        meta.cache_expires_at = Some(500 + h);
+        s.meta = Some(meta);
+        assert_eq!(s.cache_expiry(), 500 + h);
+        s.warm_ok_at = 2000;
+        assert_eq!(s.cache_expiry(), 2000 + h, "a warm-up reads the cache again");
     }
 
     #[test]

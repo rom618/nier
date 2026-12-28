@@ -1,11 +1,14 @@
 use crate::AppState;
 use crate::db::warmups::{self as q, NewWarmup, WarmupRow};
 use crate::db::{now_ms, topics as topics_q};
+use crate::engine::EngineKind;
 use crate::error::{ServiceError, ServiceResult};
+use crate::services::model::worker::{RateLimits, token_weight};
 use crate::services::workers::Running;
 use serde_json::{Value, json};
 use std::path::Path;
 use std::sync::Arc;
+use std::sync::atomic::Ordering;
 use std::time::Duration;
 
 pub const MIN_WARM_TOKENS: i64 = 50_000;
@@ -13,11 +16,18 @@ pub const LARGE_TOKENS: i64 = 200_000;
 pub const CACHE_TTL_MS: i64 = 60 * 60 * 1000;
 pub const WARM_EVERY_MS: i64 = 55 * 60 * 1000;
 pub const WARM_LATEST_MS: i64 = 58 * 60 * 1000;
+pub const SUMMARY_MARGIN_MS: i64 = 5 * 60 * 1000;
 pub const MEDIUM_EXTRA_MS: i64 = 60 * 60 * 1000;
 pub const LARGE_EXTRA_MS: i64 = 4 * 60 * 60 * 1000;
 pub const CEILING_MS: i64 = 8 * 60 * 60 * 1000;
 pub const GUARD_PERCENT: f64 = 90.0;
 pub const LIMITS_MAX_AGE_SECS: i64 = 900;
+pub const REPORTED_GUARD_PERCENT: f64 = 80.0;
+pub const REPORTED_MAX_AGE_MS: i64 = 60 * 60 * 1000;
+pub const REPORTED_MAX_WINDOW_MS: i64 = 2 * 60 * 60 * 1000;
+/// Warm-ups stay under this share of what Claude Code's turns cost over the same days, on the limits it reports.
+pub const WARM_SHARE: f64 = 0.02;
+pub const WARM_SHARE_SPAN_MS: i64 = 7 * 24 * 60 * 60 * 1000;
 
 pub fn warm_until_idle_ms(context_tokens: i64) -> i64 {
     if context_tokens < MIN_WARM_TOKENS {
@@ -27,16 +37,88 @@ pub fn warm_until_idle_ms(context_tokens: i64) -> i64 {
     (CACHE_TTL_MS + extra).min(CEILING_MS)
 }
 
+fn has_source(state: &AppState) -> bool {
+    state.usage.name() != "none"
+}
+
+/// How long an idle conversation may be kept warm: its size decides, within two hours on the limits Claude Code reports.
+pub fn warm_window_ms(state: &AppState, context_tokens: i64) -> i64 {
+    let by_size = warm_until_idle_ms(context_tokens);
+    if has_source(state) { by_size } else { by_size.min(REPORTED_MAX_WINDOW_MS) }
+}
+
+/// The window promised in the cache view: none where no warm-up can happen. `ttl_ms` is a lifetime being reported right now.
+pub fn allowed_window_ms(state: &AppState, running: &Running, context_tokens: i64, ttl_ms: Option<i64>, guards: bool) -> i64 {
+    let known = has_source(state) || ttl_ms.is_some() || running.read(|s| s.cache_ttl_ms.is_some());
+    if guards && known && warming_on(state) && crate::services::workers::can(state, running, "warming") { warm_window_ms(state, context_tokens) } else { 0 }
+}
+
+fn warming_on(state: &AppState) -> bool {
+    !state.accounts.warming_off.load(Ordering::Relaxed)
+}
+
+/// True when this conversation would be kept warm if only its plan limits were known.
+pub fn warm_unknown(state: &AppState, running: &Running, context_tokens: i64, ttl_ms: Option<i64>, now_ms: i64) -> bool {
+    let ttl = ttl_ms.or_else(|| running.read(|s| s.cache_ttl_ms));
+    warming_on(state) && crate::services::workers::can(state, running, "warming") && warm_window_ms(state, context_tokens) > 0 && ttl.map_or(has_source(state), |t| t >= CACHE_TTL_MS) && limits_verdict(state, now_ms).is_none()
+}
+
 pub fn should_warm(context_tokens: i64, idle_ms: i64, since_last_call_ms: i64) -> bool {
     let limit = warm_until_idle_ms(context_tokens);
     limit > 0 && idle_ms < limit && since_last_call_ms >= WARM_EVERY_MS && since_last_call_ms < WARM_LATEST_MS
 }
 
-pub fn swap_after_ms(context_tokens: i64, small_secs: i64) -> i64 {
-    match warm_until_idle_ms(context_tokens) {
-        0 => small_secs * 1000,
-        limit => limit,
+#[derive(Debug, PartialEq, Eq)]
+pub enum IdleAct {
+    Keep,
+    Summarize,
+    /// The cache is already cold: the worker stops with nothing asked of the model.
+    DropCold,
+}
+
+pub struct IdleInput {
+    pub now_ms: i64,
+    pub last_activity: i64,
+    pub last_warm: i64,
+    pub warm_ok_at: i64,
+    pub expires_at: i64,
+    pub ttl_ms: i64,
+    pub quiet_ms: i64,
+    /// How long this conversation may be kept warm while idle; 0 when its size or engine never is.
+    pub window_ms: i64,
+    pub may_warm: bool,
+}
+
+/// What to do now with a conversation, so that a summary is asked before the cache goes cold and never after.
+pub fn idle_act(i: &IdleInput) -> IdleAct {
+    let idle = i.now_ms - i.last_activity;
+    let quiet = i.now_ms - i.last_activity.max(i.warm_ok_at);
+    let act_from = i.expires_at - SUMMARY_MARGIN_MS;
+    let expiring = i.ttl_ms >= CACHE_TTL_MS && act_from > i.last_activity && i.now_ms >= act_from && i.now_ms < i.expires_at;
+    let window_over = i.window_ms > 0 && i.warm_ok_at > i.last_activity && idle >= i.window_ms;
+    if quiet < i.quiet_ms && !expiring && !window_over {
+        return IdleAct::Keep;
     }
+    let warm_up_to_come = i.may_warm && idle < i.window_ms && i.now_ms - i.last_activity.max(i.last_warm) < WARM_LATEST_MS;
+    if warm_up_to_come {
+        IdleAct::Keep
+    } else if i.now_ms >= i.expires_at {
+        IdleAct::DropCold
+    } else {
+        IdleAct::Summarize
+    }
+}
+
+/// Whether this conversation may be kept warm, timing apart: the warmer and the sweeper both ask here.
+fn may_warm(state: &AppState, running: &Running, guards: bool) -> bool {
+    let sourced = has_source(state);
+    guards && warming_on(state) && crate::services::workers::can(state, running, "warming") && running.read(|s| s.session_id.is_some() && !s.warm_paused && !s.warm_failed_since_activity() && s.ttl_ms() >= CACHE_TTL_MS && (sourced || s.cache_ttl_ms.is_some()))
+}
+
+pub fn idle_act_of(state: &AppState, running: &Running, context_tokens: i64, guards: bool, now: i64) -> IdleAct {
+    let window_ms = if crate::services::workers::can(state, running, "warming") { warm_window_ms(state, context_tokens) } else { 0 };
+    let may_warm = may_warm(state, running, guards);
+    running.read(|s| idle_act(&IdleInput { now_ms: now, last_activity: s.last_activity, last_warm: s.last_warm, warm_ok_at: s.warm_ok_at, expires_at: s.cache_expiry(), ttl_ms: s.ttl_ms(), quiet_ms: state.config.idle_swap_secs * 1000, window_ms, may_warm }))
 }
 
 pub const RESUME_MAX_CONTEXT_PERCENT: f64 = 80.0;
@@ -95,46 +177,45 @@ pub struct CacheInputs {
     pub warm_ok_at: i64,
     pub warm_failed: bool,
     pub paused: bool,
-    pub guards: bool,
-    pub context_tokens: i64,
+    pub window_ms: i64,
     pub last_activity: i64,
+    pub ttl_ms: i64,
 }
 
 pub fn cache_view(i: &CacheInputs) -> (Option<i64>, Option<i64>) {
     let reported = if i.cache_warm { i.expires_at } else { None };
-    let warmed = (i.warm_ok_at > 0).then_some(i.warm_ok_at + CACHE_TTL_MS);
+    let warmed = (i.warm_ok_at > 0).then_some(i.warm_ok_at + i.ttl_ms);
     let cache_until = match (reported, warmed) {
         (Some(a), Some(b)) => Some(a.max(b)),
         (a, b) => a.or(b),
     };
     let Some(until) = cache_until else { return (None, None) };
-    let limit = warm_until_idle_ms(i.context_tokens);
-    if limit == 0 || i.warm_failed || i.paused || !i.guards {
+    if i.window_ms == 0 || i.ttl_ms < CACHE_TTL_MS || i.warm_failed || i.paused {
         return (cache_until, cache_until);
     }
-    (cache_until, Some(until.max(i.last_activity + limit)))
+    (cache_until, Some(until.max(i.last_activity + i.window_ms)))
 }
 
-pub fn apply_cache_view(s: &crate::services::workers::Status, meta: &mut crate::services::live::WorkerMeta, guards: bool, context_tokens: i64) {
+pub fn apply_cache_view(s: &crate::services::workers::Status, meta: &mut crate::services::live::WorkerMeta, window_ms: i64) {
     let (cache_until, warm_until) = cache_view(&CacheInputs {
         cache_warm: meta.cache_warm,
         expires_at: meta.cache_expires_at,
         warm_ok_at: s.warm_ok_at,
-        warm_failed: s.warm_failed && s.last_warm >= s.last_activity,
+        warm_failed: s.warm_failed_since_activity(),
         paused: s.warm_paused,
-        guards,
-        context_tokens,
+        window_ms,
         last_activity: s.last_activity,
+        ttl_ms: s.ttl_ms(),
     });
     meta.cache_until = cache_until;
     meta.warm_until = warm_until;
 }
 
-/// Without a status line, the last model call read in the transcript stands for `prompt_cache`.
-pub fn apply_estimate_cache(s: &crate::services::workers::Status, meta: &mut crate::services::live::WorkerMeta, guards: bool, context_tokens: i64) {
+/// Until Claude Code's first status line, the last model call read in the transcript stands for `prompt_cache`.
+pub fn apply_estimate_cache(s: &crate::services::workers::Status, meta: &mut crate::services::live::WorkerMeta, window_ms: i64) {
     meta.cache_warm = s.last_usage > 0;
-    meta.cache_expires_at = meta.cache_warm.then_some(s.last_usage + CACHE_TTL_MS);
-    apply_cache_view(s, meta, guards, context_tokens);
+    meta.cache_expires_at = meta.cache_warm.then_some(s.last_usage + s.ttl_ms());
+    apply_cache_view(s, meta, window_ms);
 }
 
 pub const LIMITS_EVERY_MS: i64 = 120_000;
@@ -149,9 +230,22 @@ pub fn limits_from_statusline(body: &Value, now_ms: i64) -> Option<Value> {
     Some(json!({"five_hour": {"used_percentage": five}, "seven_day": {"used_percentage": seven}, "updated_at": now_ms / 1000}))
 }
 
+async fn refresh_share(state: &AppState, now_ms: i64) {
+    let from = now_ms - WARM_SHARE_SPAN_MS;
+    let weigh = |(input, cache_write, cache_read, output)| token_weight(input, cache_write, cache_read, output);
+    let within = match (q::turn_tokens_since(&state.pool, EngineKind::ClaudeCode.id(), from).await, q::warmup_tokens_since(&state.pool, from).await) {
+        (Ok(turns), Ok(warmups)) => weigh(warmups) < weigh(turns) * WARM_SHARE,
+        _ => false,
+    };
+    state.accounts.warm_within_share.store(within, Ordering::Relaxed);
+}
+
+/// Reads what the guard decides on: the warming choice, then the source's limits or the share warm-ups have used.
 pub async fn refresh_limits(state: &AppState, now_ms: i64) {
+    crate::services::options::load_warming(state).await;
     let source = state.usage.clone();
     if source.name() == "none" {
+        refresh_share(state, now_ms).await;
         return;
     }
     let fresh = state.accounts.limits.lock().unwrap().as_ref().is_some_and(|(at, _)| now_ms - at < LIMITS_EVERY_MS);
@@ -203,19 +297,54 @@ pub fn wake_allowed(state: &AppState, engine: &str, now_ms: i64) -> bool {
     state.usage.name() == "none"
 }
 
-pub fn guards_ok(state: &AppState, now_ms: i64) -> bool {
-    if let Some(refused) = cached_refusal(state, now_ms) {
-        return !refused;
+/// Keeps the newest reading; `read_at` is the model call it came with, which a status line run again later does not move.
+pub fn note_reported_limits(state: &AppState, limits: RateLimits, read_at: i64) {
+    if limits.five_hour.is_none() && limits.seven_day.is_none() {
+        return;
     }
-    state.usage.limits_file_fallback() && std::fs::read_to_string(&state.config.rate_limits_path).is_ok_and(|t| guards_allow(&t, now_ms / 1000))
+    let mut kept = crate::util::sync::lock(&state.accounts.reported);
+    if kept.is_none_or(|(at, _)| read_at >= at) {
+        *kept = Some((read_at, limits));
+    }
 }
 
-pub async fn request_warm(dir: &Path, session: &str, id: i64, wait: Duration) -> Result<Value, String> {
+/// None when unknown: no reading, an old one, or no window of it still running.
+fn reported_verdict(reading: Option<(i64, RateLimits)>, now_ms: i64) -> Option<bool> {
+    let (_, limits) = reading.filter(|(at, _)| now_ms - at < REPORTED_MAX_AGE_MS)?;
+    let mut used = [limits.five_hour, limits.seven_day].into_iter().flatten().filter(|w| w.resets_at.is_none_or(|r| r * 1000 > now_ms)).filter_map(|w| w.used_percentage).peekable();
+    used.peek()?;
+    Some(used.all(|p| p < REPORTED_GUARD_PERCENT))
+}
+
+/// Whether the plan limits allow a warm-up; None when they are unknown, which refuses.
+fn limits_verdict(state: &AppState, now_ms: i64) -> Option<bool> {
+    if !has_source(state) {
+        return reported_verdict(*crate::util::sync::lock(&state.accounts.reported), now_ms);
+    }
+    if let Some(refused) = cached_refusal(state, now_ms) {
+        return Some(!refused);
+    }
+    if !state.usage.limits_file_fallback() {
+        return None;
+    }
+    std::fs::read_to_string(&state.config.rate_limits_path).ok().and_then(|t| under_guard(&t, now_ms / 1000))
+}
+
+pub fn guards_ok(state: &AppState, now_ms: i64) -> bool {
+    limits_verdict(state, now_ms) == Some(true) && (has_source(state) || state.accounts.warm_within_share.load(Ordering::Relaxed))
+}
+
+/// `max_used` asks the plug-in to read the plan limits again and to send nothing unless they are under it.
+pub async fn request_warm(dir: &Path, session: &str, id: i64, max_used: Option<f64>, wait: Duration) -> Result<Value, String> {
     std::fs::create_dir_all(dir).map_err(|e| e.to_string())?;
     let answer = dir.join(format!("{session}.answer"));
     let _ = std::fs::remove_file(&answer);
     let not_after = id / 1000 + wait.as_secs() as i64 + 30;
-    std::fs::write(dir.join(format!("{session}.request")), json!({"id": id, "not_after": not_after}).to_string()).map_err(|e| e.to_string())?;
+    let mut asked = json!({"id": id, "not_after": not_after});
+    if let Some(max) = max_used {
+        asked["max_used"] = max.into();
+    }
+    std::fs::write(dir.join(format!("{session}.request")), asked.to_string()).map_err(|e| e.to_string())?;
     let started = std::time::Instant::now();
     while started.elapsed() < wait {
         if let Ok(text) = std::fs::read_to_string(&answer)
@@ -233,7 +362,17 @@ pub async fn request_warm(dir: &Path, session: &str, id: i64, wait: Duration) ->
 
 async fn warm_one(state: &AppState, running: &Arc<Running>, session: &str, now: i64) -> ServiceResult<bool> {
     let thread = topics_q::get_thread(&state.pool, running.thread_id).await?.ok_or(ServiceError::NotFound)?;
-    let result = request_warm(&state.config.warm_dir, session, now, Duration::from_secs(state.config.warm_wait_secs)).await;
+    let max_used = (!has_source(state)).then_some(REPORTED_GUARD_PERCENT);
+    let result = request_warm(&state.config.warm_dir, session, now, max_used, Duration::from_secs(state.config.warm_wait_secs)).await;
+    if let Ok(v) = &result
+        && v.get("reason").and_then(Value::as_str) == Some("already warm")
+        && let Some(until) = v.get("expires_at").and_then(Value::as_f64)
+    {
+        let warmed_at = (until as i64 - running.read(|s| s.ttl_ms())).min(now);
+        running.apply(crate::services::workers::WorkerEvent::Warmed { ok: true }, warmed_at);
+        crate::services::workers::refresh_cache_view(state, running, guards_ok(state, now)).await;
+        return Ok(false);
+    }
     let (ok, cache_read, input, output, reason) = match &result {
         Ok(v) if v.get("ok").and_then(Value::as_bool) == Some(true) => {
             let n = |k: &str| v.get(k).and_then(Value::as_i64).unwrap_or(0);
@@ -243,6 +382,9 @@ async fn warm_one(state: &AppState, running: &Arc<Running>, session: &str, now: 
         Err(e) => (false, 0, 0, 0, Some(e.clone())),
     };
     q::insert(&state.pool, &NewWarmup { thread_id: running.thread_id, topic_id: thread.topic_id, session_id: session, ts: now, ok, cache_read, input, output, reason: reason.as_deref() }).await?;
+    if !has_source(state) {
+        refresh_share(state, now).await;
+    }
     {
         running.apply(crate::services::workers::WorkerEvent::Warmed { ok }, now);
     }
@@ -266,19 +408,16 @@ pub async fn tick(state: &AppState, now: i64) -> usize {
     }
     let mut warmed = 0;
     for running in state.workers.all() {
-        if !crate::services::workers::can(state, &running, "warming") {
-            continue;
-        }
         let (idle, since, session, blocked) = running.read(|s| {
             let since = now - s.last_activity.max(s.last_warm);
-            (now - s.last_activity, since, s.session_id.clone(), s.working || s.stopping || !s.open_tools.is_empty() || s.warm_paused)
+            (now - s.last_activity, since, s.session_id.clone(), s.working || s.stopping || !s.open_tools.is_empty())
         });
         let Some(session) = session else { continue };
-        if blocked {
+        if blocked || !may_warm(state, &running, guards_ok(state, now)) {
             continue;
         }
         let ctx = crate::services::live::context_tokens(state, &running).await;
-        if !should_warm(ctx, idle, since) {
+        if !should_warm(ctx, idle, since) || idle >= warm_window_ms(state, ctx) {
             continue;
         }
         if warm_one(state, &running, &session, now).await.unwrap_or(false) {
@@ -337,32 +476,79 @@ mod tests {
     }
 
     fn inputs() -> CacheInputs {
-        CacheInputs { cache_warm: true, expires_at: Some(10 * 3600 * 1000), warm_ok_at: 0, warm_failed: false, paused: false, guards: true, context_tokens: 300_000, last_activity: 9 * 3600 * 1000 }
+        CacheInputs { cache_warm: true, expires_at: Some(10 * 3600 * 1000), warm_ok_at: 0, warm_failed: false, paused: false, window_ms: 5 * 3600 * 1000, last_activity: 9 * 3600 * 1000, ttl_ms: CACHE_TTL_MS }
     }
 
     #[test]
     fn cache_view_plans_the_warm_window() {
         let h = 3600 * 1000;
         assert_eq!(cache_view(&inputs()), (Some(10 * h), Some(14 * h)));
-        assert_eq!(cache_view(&CacheInputs { context_tokens: 100_000, ..inputs() }), (Some(10 * h), Some(11 * h)));
-        assert_eq!(cache_view(&CacheInputs { context_tokens: 10_000, ..inputs() }), (Some(10 * h), Some(10 * h)));
+        assert_eq!(cache_view(&CacheInputs { window_ms: 2 * h, ..inputs() }), (Some(10 * h), Some(11 * h)));
+        assert_eq!(cache_view(&CacheInputs { window_ms: 0, ..inputs() }), (Some(10 * h), Some(10 * h)));
         assert_eq!(cache_view(&CacheInputs { warm_ok_at: 10 * h - 60_000, ..inputs() }), (Some(11 * h - 60_000), Some(14 * h)));
     }
 
     #[test]
     fn cache_view_promises_nothing_when_warming_stops() {
         let h = 3600 * 1000;
-        for i in [CacheInputs { warm_failed: true, ..inputs() }, CacheInputs { paused: true, ..inputs() }, CacheInputs { guards: false, ..inputs() }] {
+        for i in [CacheInputs { warm_failed: true, ..inputs() }, CacheInputs { paused: true, ..inputs() }, CacheInputs { window_ms: 0, ..inputs() }, CacheInputs { ttl_ms: 5 * 60 * 1000, ..inputs() }] {
             assert_eq!(cache_view(&i), (Some(10 * h), Some(10 * h)));
         }
         assert_eq!(cache_view(&CacheInputs { cache_warm: false, ..inputs() }), (None, None));
         assert_eq!(cache_view(&CacheInputs { expires_at: None, ..inputs() }), (None, None));
     }
 
+    const M: i64 = 60 * 1000;
+    const T0: i64 = 1000 * 60 * M;
+
+    /// A large conversation whose last model call was at T0, looked at `after` minutes later.
+    fn idle(after: i64) -> IdleInput {
+        IdleInput { now_ms: T0 + after * M, last_activity: T0, last_warm: 0, warm_ok_at: 0, expires_at: T0 + 60 * M, ttl_ms: CACHE_TTL_MS, quiet_ms: 55 * M, window_ms: 120 * M, may_warm: false }
+    }
+
+    fn warmed(after: i64, at: i64) -> IdleInput {
+        IdleInput { last_warm: T0 + at * M, warm_ok_at: T0 + at * M, expires_at: T0 + (at + 60) * M, may_warm: true, ..idle(after) }
+    }
+
     #[test]
-    fn swap_threshold_follows_the_window() {
-        assert_eq!(swap_after_ms(1_000, 3300), 3_300_000);
-        assert_eq!(swap_after_ms(100_000, 3300), 7_200_000);
+    fn a_conversation_that_is_not_warmed_is_summarized_five_minutes_before_its_cache_expires() {
+        assert_eq!(idle_act(&idle(54)), IdleAct::Keep);
+        assert_eq!(idle_act(&idle(55)), IdleAct::Summarize);
+        assert_eq!(idle_act(&IdleInput { window_ms: 0, ..idle(55) }), IdleAct::Summarize);
+        assert_eq!(idle_act(&IdleInput { quiet_ms: 600 * M, ..idle(55) }), IdleAct::Summarize, "a longer quiet time does not let the cache expire");
+        assert_eq!(idle_act(&IdleInput { expires_at: T0 + 40 * M, ..idle(35) }), IdleAct::Summarize, "an earlier reported expiry wins");
+    }
+
+    #[test]
+    fn a_planned_warm_up_keeps_the_conversation_until_the_window_ends() {
+        let due = |after| IdleInput { may_warm: true, ..idle(after) };
+        assert_eq!(idle_act(&due(55)), IdleAct::Keep);
+        assert_eq!(idle_act(&due(57)), IdleAct::Keep);
+        assert_eq!(idle_act(&due(58)), IdleAct::Summarize, "the warm-up did not come in time");
+        assert_eq!(idle_act(&warmed(60, 55)), IdleAct::Keep);
+        assert_eq!(idle_act(&warmed(111, 55)), IdleAct::Keep, "the next warm-up is due");
+        assert_eq!(idle_act(&warmed(119, 110)), IdleAct::Keep);
+        assert_eq!(idle_act(&warmed(120, 110)), IdleAct::Summarize, "the window is over");
+    }
+
+    #[test]
+    fn a_warm_up_that_failed_or_is_no_longer_allowed_gives_a_summary_while_the_cache_is_warm() {
+        let failed = IdleInput { last_warm: T0 + 55 * M, may_warm: false, ..idle(56) };
+        assert_eq!(idle_act(&failed), IdleAct::Summarize);
+        let lost = IdleInput { may_warm: false, ..warmed(80, 55) };
+        assert_eq!(idle_act(&lost), IdleAct::Keep, "nothing is due before the next look");
+        assert_eq!(idle_act(&IdleInput { may_warm: false, ..warmed(110, 55) }), IdleAct::Summarize);
+    }
+
+    #[test]
+    fn a_cold_cache_is_never_summarized() {
+        assert_eq!(idle_act(&idle(60)), IdleAct::DropCold);
+        assert_eq!(idle_act(&IdleInput { may_warm: true, ..idle(300) }), IdleAct::DropCold, "the computer slept");
+        assert_eq!(idle_act(&IdleInput { may_warm: true, ..warmed(400, 55) }), IdleAct::DropCold);
+        let short = |after| IdleInput { ttl_ms: 5 * M, expires_at: T0 + 5 * M, ..idle(after) };
+        assert_eq!(idle_act(&short(1)), IdleAct::Keep);
+        assert_eq!(idle_act(&short(30)), IdleAct::Keep, "a cold cache alone stops nothing before the quiet time");
+        assert_eq!(idle_act(&short(55)), IdleAct::DropCold);
     }
 
     #[test]
@@ -385,6 +571,32 @@ mod tests {
         assert!(!guards_allow(&format!(r#"{{"five_hour":{{"used_percentage":10}},"updated_at":{}}}"#, now - 5000), now), "stale limits refuse");
         assert!(!guards_allow(r#"{"five_hour":{"used_percentage":10}}"#, now), "no date refuses");
         assert!(!guards_allow("not json", now));
+    }
+
+    fn reading(five: Option<f64>, seven: Option<f64>, resets_at: Option<i64>) -> RateLimits {
+        let window = |p: Option<f64>| p.map(|p| crate::services::model::worker::RateWindow { used_percentage: Some(p), resets_at });
+        RateLimits { five_hour: window(five), seven_day: window(seven) }
+    }
+
+    #[test]
+    fn reported_limits_allow_only_when_known_recent_and_under_eighty() {
+        let allows = |limits, age| reported_verdict(Some((T0, limits)), T0 + age * M) == Some(true);
+        assert!(allows(reading(Some(79.9), Some(10.0), None), 0));
+        assert!(!allows(reading(Some(80.0), Some(10.0), None), 0));
+        assert!(!allows(reading(Some(10.0), Some(95.0), None), 0));
+        assert!(allows(reading(Some(10.0), None, None), 0), "one window absent");
+        assert!(allows(reading(None, Some(10.0), None), 0));
+        assert!(!allows(reading(None, None, None), 0));
+        assert_eq!(reported_verdict(None, T0), None);
+        assert!(allows(reading(Some(10.0), Some(10.0), None), 59));
+        assert!(!allows(reading(Some(10.0), Some(10.0), None), 60));
+        let reset = |at_minute: i64| Some((T0 + at_minute * M) / 1000);
+        assert!(allows(reading(Some(10.0), Some(10.0), reset(30)), 29));
+        assert!(!allows(reading(Some(10.0), Some(10.0), reset(30)), 30), "every window reset since the reading");
+        let mut mixed = reading(Some(99.0), Some(10.0), None);
+        mixed.five_hour.as_mut().unwrap().resets_at = reset(30);
+        assert!(!allows(mixed, 29));
+        assert!(allows(mixed, 31), "a window that reset no longer counts");
     }
 
     fn resume_input() -> ResumeInput {

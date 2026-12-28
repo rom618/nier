@@ -5,7 +5,9 @@ use crate::db::workers::{self as workers_q, WorkerRow};
 use crate::error::{ServiceError, ServiceResult};
 use crate::platform::ipc;
 use crate::services::bugs::{self, BugKind};
+use crate::services::usage::claude_limits;
 use crate::services::{buttons, conversation, pending, workers};
+use axum::extract::rejection::JsonRejection;
 use axum::extract::{Query, State};
 use axum::http::HeaderMap;
 use axum::routing::{get, post};
@@ -26,6 +28,7 @@ pub fn router(state: AppState) -> Router {
         .route("/internal/items", get(topic_items))
         .route("/internal/status", post(status))
         .route("/internal/api-address", post(api_address))
+        .route("/internal/context", post(context))
         .route("/internal/topics", get(topic_list))
         .route("/internal/message", post(message_topic))
         .merge(tasks::routes())
@@ -120,8 +123,27 @@ async fn api_address(State(state): State<AppState>, headers: HeaderMap, Json(bod
     Ok(Json(json!({"ok": true})))
 }
 
-async fn status(State(state): State<AppState>, headers: HeaderMap, Json(meta): Json<crate::services::live::WorkerMeta>) -> ServiceResult<Json<Value>> {
+#[derive(Deserialize)]
+struct StatusIn {
+    #[serde(flatten)]
+    meta: crate::services::live::WorkerMeta,
+    cache_ttl_ms: Option<i64>,
+    rate_limits: Option<Value>,
+    #[serde(default)]
+    answered: bool,
+}
+
+async fn status(State(state): State<AppState>, headers: HeaderMap, Json(StatusIn { meta, cache_ttl_ms, rate_limits, answered }): Json<StatusIn>) -> ServiceResult<Json<Value>> {
     let worker = worker_of(&state, &headers).await?;
+    if crate::engine::profile::usage_family(&worker.engine) == claude_limits::ENGINE {
+        let now = crate::db::now_ms();
+        claude_limits::record(&state, rate_limits.as_ref(), answered, now).await?;
+        let reported = rate_limits.map(serde_json::from_value::<crate::services::model::worker::RateLimits>).transpose().map_err(|_| ServiceError::BadRequest("rate_limits cannot be read".into()))?;
+        if let Some(limits) = reported {
+            let called = meta.cache_expires_at.zip(cache_ttl_ms).map_or(now, |(until, ttl)| (until - ttl).min(now));
+            crate::services::warming::note_reported_limits(&state, limits, called);
+        }
+    }
     let (meta, context) = match state.workers.get(worker.thread_id).filter(|r| r.worker_id == worker.id) {
         Some(running) => {
             let read = crate::services::live::main_context(&state, &running).await;
@@ -129,7 +151,28 @@ async fn status(State(state): State<AppState>, headers: HeaderMap, Json(meta): J
         }
         None => (meta, 0),
     };
-    workers::set_meta(&state, worker.thread_id, worker.id, meta, context);
+    workers::set_meta(&state, worker.thread_id, worker.id, meta, cache_ttl_ms, context);
+    Ok(Json(json!({"ok": true})))
+}
+
+#[derive(Deserialize)]
+struct ContextIn {
+    tokens: Option<i64>,
+    window: i64,
+    percent: Option<f64>,
+}
+
+/// Not stored as a status: a stored one turns off Nier's own cache estimate.
+async fn context(State(state): State<AppState>, headers: HeaderMap, body: Result<Json<ContextIn>, JsonRejection>) -> ServiceResult<Json<Value>> {
+    let worker = worker_of(&state, &headers).await?;
+    let said = body.ok().map(|Json(said)| said).filter(|c| c.window > 0 && c.tokens.is_none_or(|t| t >= 0) && c.percent.is_none_or(|p| p >= 0.0));
+    let Some(said) = said else {
+        tracing::warn!(target: "applog", component = "workers", thread = worker.thread_id, worker = worker.id, "context figure refused");
+        return Err(ServiceError::BadRequest("not a context figure".into()));
+    };
+    let running = state.workers.get(worker.thread_id).filter(|r| r.worker_id == worker.id).ok_or(ServiceError::NotFound)?;
+    let percent = said.percent.map(|p| (p * 10.0).round() / 10.0);
+    workers::context_reported(&state, &running, said.window, said.tokens.unwrap_or(0), percent).await;
     Ok(Json(json!({"ok": true})))
 }
 

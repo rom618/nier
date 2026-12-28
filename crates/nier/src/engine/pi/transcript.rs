@@ -1,10 +1,8 @@
 use crate::engine::claude_code::transcript::parse_timestamp_ms;
 use crate::engine::parse::LineParser;
-use crate::util::sync::lock;
 use crate::engine::{EngineEvent, EngineEventKind};
 use serde_json::Value;
 use std::path::{Path, PathBuf};
-use std::sync::{Arc, Mutex};
 
 const NOISE: &[&str] = &["session", "model_change", "thinking_level_change", "usage", "compaction", "context_edit", "label", "session_info", "custom", "branch_summary"];
 
@@ -45,7 +43,6 @@ fn stop_reason(raw: &str) -> String {
 #[derive(Default)]
 pub struct PiParser {
     retry_watch: Option<Watched>,
-    model: Arc<Mutex<Option<String>>>,
 }
 
 struct Watched {
@@ -56,11 +53,6 @@ struct Watched {
 impl PiParser {
     pub fn new() -> Self {
         Self::default()
-    }
-
-    /// `model` receives the `provider/model` of the last answer.
-    pub fn watching(model: Arc<Mutex<Option<String>>>) -> Self {
-        Self { model, ..Self::default() }
     }
 }
 
@@ -103,9 +95,6 @@ impl LineParser for PiParser {
 
 impl PiParser {
     fn entry(&mut self, v: &Value, kind: &str) -> Vec<EngineEvent> {
-        if kind == "compaction" {
-            return vec![EngineEvent::new(None, EngineEventKind::ContextUsed { tokens: 0 })];
-        }
         if NOISE.contains(&kind) {
             return Vec::new();
         }
@@ -122,9 +111,6 @@ impl PiParser {
             }
             Some("assistant") => {
                 let (events, ending) = assistant(m, id.as_deref());
-                if let (Some(provider), Some(model)) = (m.get("provider").and_then(Value::as_str), m.get("model").and_then(Value::as_str)) {
-                    *lock(&self.model) = Some(format!("{provider}/{model}"));
-                }
                 match (ending, id) {
                     (Ending::UnlessRetried, Some(id)) => {
                         let cut = connection_cut(m, &id, ts);
@@ -228,11 +214,6 @@ fn assistant(m: &Value, id: Option<&str>) -> (Vec<EngineEvent>, Ending) {
             format!("usage:{id}"),
             EngineEventKind::Usage { model: m.get("model").and_then(Value::as_str).unwrap_or("").to_string(), input: n("input"), cache_write: n("cacheWrite"), cache_read: n("cacheRead"), output: n("output"), message_id: id.to_string() },
         ));
-        // As pi counts it: the total, output included, of an answer that ended well.
-        let total = if n("totalTokens") > 0 { n("totalTokens") } else { n("input") + n("output") + n("cacheRead") + n("cacheWrite") };
-        if total > 0 && !unrun {
-            out.push(EngineEvent::new(None, EngineEventKind::ContextUsed { tokens: total }));
-        }
     }
     (out, ending)
 }
@@ -261,8 +242,7 @@ mod tests {
         let e = parse(json!({"type": "message", "id": "a1", "message": {"role": "assistant", "model": "qwen", "stopReason": "toolUse",
             "content": [{"type": "thinking", "thinking": "hm"}, {"type": "text", "text": "let me look"}, {"type": "toolCall", "id": "c1", "name": "bash", "arguments": {"command": "ls"}}],
             "usage": {"input": 10, "output": 5, "cacheRead": 100, "cacheWrite": 20, "totalTokens": 135}}}));
-        assert_eq!(e.len(), 4);
-        assert_eq!(e[3].kind, EngineEventKind::ContextUsed { tokens: 135 });
+        assert_eq!(e.len(), 3);
         assert_eq!(e[0].kind, EngineEventKind::AssistantText { text: "let me look".into(), message_id: Some("a1".into()), stop_reason: Some("tool_use".into()) });
         assert!(matches!(&e[1].kind, EngineEventKind::ToolCall { id, name, input } if id == "c1" && name == "bash" && input["command"] == "ls"));
         assert_eq!(e[2].kind, EngineEventKind::Usage { model: "qwen".into(), input: 10, cache_write: 20, cache_read: 100, output: 5, message_id: "a1".into() });
@@ -354,18 +334,14 @@ mod tests {
     }
 
     #[test]
-    fn the_context_is_unknown_after_a_summary_and_an_error_does_not_move_it() {
-        let model = Arc::new(Mutex::new(None));
-        let mut p = PiParser::watching(model.clone());
-        let mut answer = reply("a1", "error", false);
-        answer["message"]["usage"] = json!({"input": 5, "output": 0, "cacheRead": 0, "cacheWrite": 0, "totalTokens": 5});
-        assert!(!kinds_of(&mut p, answer.clone()).iter().any(|k| matches!(k, EngineEventKind::ContextUsed { .. })));
-        assert_eq!(kinds_of(&mut p, json!({"type": "compaction", "id": "c1", "tokensBefore": 250_000})), [EngineEventKind::ContextUsed { tokens: 0 }]);
-        answer["message"]["stopReason"] = json!("stop");
-        answer["message"]["provider"] = json!("ccflare-codex");
-        answer["message"]["model"] = json!("astra");
-        assert!(kinds_of(&mut p, answer).contains(&EngineEventKind::ContextUsed { tokens: 5 }));
-        assert_eq!(lock(&model).as_deref(), Some("ccflare-codex/astra"));
+    fn the_transcript_gives_no_context_figure_pi_hands_it_over_itself() {
+        let mut p = PiParser::new();
+        let mut answer = reply("a1", "stop", false);
+        answer["message"]["usage"] = json!({"input": 5, "output": 1, "cacheRead": 0, "cacheWrite": 0, "totalTokens": 6});
+        let mut kinds = kinds_of(&mut p, answer);
+        kinds.extend(kinds_of(&mut p, json!({"type": "compaction", "id": "c1", "tokensBefore": 250_000})));
+        assert!(kinds.iter().any(|k| matches!(k, EngineEventKind::Usage { .. })));
+        assert!(!kinds.iter().any(|k| matches!(k, EngineEventKind::ContextUsed { .. } | EngineEventKind::ContextWindow { .. } | EngineEventKind::ContextPercent { .. })));
     }
 
     #[test]

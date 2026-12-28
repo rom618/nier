@@ -63,7 +63,7 @@ async fn a_database_that_was_not_converted_refuses_to_start_and_keeps_its_rows()
         "INSERT INTO topics (name, kind, state, folder, created, updated) VALUES ('alpha', 'task', 'active', '/t/1', 1, 2)",
         "ALTER TABLE items RENAME COLUMN ext_id TO old_name",
         "UPDATE _sqlx_migrations SET checksum = x'00' WHERE version = 27",
-        "DELETE FROM _sqlx_migrations WHERE version = 49",
+        "DELETE FROM _sqlx_migrations WHERE version >= 49",
     ] {
         sqlx::query(sql).execute(&pool).await.unwrap();
     }

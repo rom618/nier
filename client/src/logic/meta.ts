@@ -78,6 +78,11 @@ export function keptShort(life: CacheLife): string {
 }
 
 export function cacheLine(meta: WorkerMeta, now: number): string {
+  const line = cacheState(meta, now);
+  return meta.warm_unknown && line !== "cache cold" ? `${line}, not kept warm: limits unknown` : line;
+}
+
+function cacheState(meta: WorkerMeta, now: number): string {
   const life = cacheLife(meta, now);
   if (life === null) return "cache cold";
   if (life) return `cache warm, ${minutesLeft(life.left)}${keptNote(life)}`;

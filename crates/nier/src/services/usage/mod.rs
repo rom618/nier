@@ -1,14 +1,21 @@
 pub mod account_page;
 pub mod ccflare;
+pub mod claude_limits;
 pub mod day_points;
 pub mod pool_page;
+pub mod router;
+pub mod sign_in;
 pub mod stats;
+pub mod token_page;
+pub mod view;
+
+pub use view::{AccountState, AccountUsage, EngineUsage, LeftStatus, LimitWindow, UsageFrom, UsageView};
 
 use crate::AppState;
-use crate::config::{KeySource, UsageConfig};
-use crate::error::{ServiceError, ServiceResult};
-use crate::services::ccflare::{Ccflare, PoolCap, PoolFamily, PoolForecast, PoolStatus};
-use crate::services::stats::{Meter, ThreadAccount, UsageAccount};
+use crate::config::{Config, KeySource, UsageConfig};
+use crate::error::ServiceResult;
+use crate::services::ccflare::{Ccflare, PoolCap, PoolForecast, PoolStatus};
+use crate::services::stats::{Meter, ThreadAccount};
 use async_trait::async_trait;
 use serde::Serialize;
 use serde_json::Value;
@@ -128,20 +135,12 @@ pub struct Limits {
 pub enum TopicCost {
     Points(f64),
     Share { account_pct: f64, eur: f64 },
-}
-
-#[derive(Clone, Debug, Serialize, ToSchema)]
-#[serde(tag = "model", rename_all = "lowercase")]
-pub enum UsageView {
-    None,
-    Accounts { accounts: Vec<UsageAccount> },
-    Pool { families: Vec<PoolFamily> },
+    Tokens { by_model: Vec<(String, i64)>, cache_read: i64 },
 }
 
 #[derive(Clone, Debug, Serialize, ToSchema)]
 #[serde(tag = "model", rename_all = "lowercase")]
 pub enum StatsView {
-    None,
     Stats { page: StatsPage },
 }
 
@@ -166,6 +165,10 @@ pub struct StatsGroup {
     pub total_eur: Option<f64>,
     pub warm_pct: Option<f64>,
     pub warm_eur: Option<f64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub tokens: Option<i64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub cache_read_tokens: Option<i64>,
     pub days: Vec<StatsDay>,
     pub topics: Vec<StatsTopic>,
     pub outside: Vec<StatsOutside>,
@@ -187,6 +190,10 @@ pub struct StatsDay {
     pub ts: i64,
     pub pct: Option<f64>,
     pub eur: Option<f64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub tokens: Option<i64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub cache_read_tokens: Option<i64>,
     pub topics: Vec<StatsDayTopic>,
 }
 
@@ -195,6 +202,10 @@ pub struct StatsDayTopic {
     pub name: String,
     pub pct: Option<f64>,
     pub eur: Option<f64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub tokens: Option<i64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub cache_read_tokens: Option<i64>,
 }
 
 #[derive(Clone, Debug, Serialize, ToSchema, PartialEq)]
@@ -202,6 +213,10 @@ pub struct StatsTopic {
     pub name: String,
     pub pct: Option<f64>,
     pub eur: Option<f64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub tokens: Option<i64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub cache_read_tokens: Option<i64>,
     pub warm_eur: Option<f64>,
     pub conversations: Option<i64>,
     pub models: Option<Vec<StatsModel>>,
@@ -212,6 +227,10 @@ pub struct StatsModel {
     pub model: String,
     pub pct: Option<f64>,
     pub eur: Option<f64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub tokens: Option<i64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub cache_read_tokens: Option<i64>,
 }
 
 #[derive(Clone, Debug, Serialize, ToSchema, PartialEq)]
@@ -252,7 +271,7 @@ pub struct StatsPlan {
 #[async_trait]
 pub trait UsageSource: Send + Sync {
     fn name(&self) -> &'static str;
-    async fn usage(&self, state: &AppState, now_ms: i64) -> ServiceResult<UsageView>;
+    async fn usage(&self, state: &AppState, now_ms: i64) -> ServiceResult<Vec<EngineUsage>>;
     async fn stats(&self, state: &AppState, now_ms: i64) -> ServiceResult<StatsView>;
     async fn thread_accounts(&self, state: &AppState, now_ms: i64) -> ServiceResult<Vec<ThreadAccount>>;
     async fn topic_cost(&self, state: &AppState, topic_id: i64, now_ms: i64) -> ServiceResult<TopicCost>;
@@ -260,38 +279,27 @@ pub trait UsageSource: Send + Sync {
     fn limits_file_fallback(&self) -> bool {
         false
     }
-}
-
-pub struct NoUsage;
-
-#[async_trait]
-impl UsageSource for NoUsage {
-    fn name(&self) -> &'static str {
-        "none"
+    /// The engines a usage service can report, named when it has not answered yet.
+    fn engines(&self) -> &'static [&'static str] {
+        &[]
     }
-    async fn usage(&self, _: &AppState, _: i64) -> ServiceResult<UsageView> {
-        Ok(UsageView::None)
-    }
-    async fn stats(&self, _: &AppState, _: i64) -> ServiceResult<StatsView> {
-        Ok(StatsView::None)
-    }
-    async fn thread_accounts(&self, _: &AppState, _: i64) -> ServiceResult<Vec<ThreadAccount>> {
-        Ok(Vec::new())
-    }
-    async fn topic_cost(&self, _: &AppState, _: i64, _: i64) -> ServiceResult<TopicCost> {
-        Err(ServiceError::Conflict("usage is off: NIER_USAGE is not set".into()))
-    }
-    async fn limits(&self, _: i64) -> Result<Limits, String> {
-        Err("usage is off: NIER_USAGE is not set".into())
+    /// The engines it holds without reporting them: their sign-in is not read either.
+    fn also_holds(&self) -> &'static [&'static str] {
+        &[]
     }
 }
 
-pub fn from_config(config: &UsageConfig) -> Arc<dyn UsageSource> {
-    match config {
-        UsageConfig::None => Arc::new(NoUsage),
-        UsageConfig::Meter { url, key_path } => Arc::new(Meter::new(Arc::new(HttpJson::new("meter", url, KeySource::File { path: key_path.clone(), private: false })))),
-        UsageConfig::Ccflare { url, key } => Arc::new(Ccflare::new(Arc::new(HttpJson::new("ccflare", url, key.clone())))),
+pub fn from_config(config: &Config) -> Arc<dyn UsageSource> {
+    let proxy: Option<Arc<dyn UsageSource>> = match &config.usage {
+        UsageConfig::None => None,
+        UsageConfig::Meter { url, key_path } => Some(Arc::new(Meter::new(Arc::new(HttpJson::new("meter", url, KeySource::File { path: key_path.clone(), private: false }))))),
+        UsageConfig::Ccflare { url, key } => Some(Arc::new(Ccflare::new(Arc::new(HttpJson::new("ccflare", url, key.clone()))))),
+    };
+    let mut readers: Vec<Arc<dyn sign_in::SignInReader>> = Vec::new();
+    if config.sign_in_readers {
+        readers.push(Arc::new(claude_limits::ClaudeReader::new(config.claude_bin.clone())));
     }
+    Arc::new(router::Router::new(proxy, sign_in::SignIn::new(readers)))
 }
 
 #[cfg(test)]

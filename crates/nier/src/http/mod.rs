@@ -6,6 +6,7 @@ pub mod chat;
 pub mod conversation;
 pub mod health;
 pub mod me;
+pub mod options;
 pub mod web;
 pub mod extra_listener;
 pub mod held;

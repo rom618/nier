@@ -53,7 +53,12 @@ Codex, Antigravity and pi approve every action themselves, whatever this setting
 
 ## Usage meter
 
-Without a source, Nier shows no usage figures and does not keep idle conversations warm in the provider's cache.
+Without a source, the Stats page and `/cost` count tokens from Nier's own records and the header shows Claude's own limits as
+its status line gives them in Nier conversations. Nier still keeps idle Claude Code conversations warm in the provider's cache,
+from the plan limits Claude Code reports (Pro, Max and Ultra): for two hours at most, and only when the cache lives one hour,
+both limit windows are under 80%, the reading is less than an hour old, and the warm-ups of the last 7 days cost under 2% of
+Claude Code's own turns (tokens weighted by list price), so a new install earns its first ones. Unticking the start-up option
+"Keep conversations warm" stops warm-ups, with or without a source.
 `NIER_USAGE` names the source; without its address, Nier does not start.
 
 | `NIER_USAGE` | Address | Key |

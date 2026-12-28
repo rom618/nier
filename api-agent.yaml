@@ -1136,22 +1136,28 @@ routes:
 - id: usage.get
   method: GET
   path: /api/agent/usage
-  does: 'the header gauge of the person''s subscription pool: per family, today and week share, status; the same body as the web app''s GET /api/usage; read-only, no per-account data'
+  does: 'the header gauge of the person''s usage, one entry per engine: what is left, status, and today and week share of a shared pool; the same body as the web app''s GET /api/usage; read-only'
   when: you need to know how much of the weekly pool is used before a costly run
   params: {}
   body: null
   destructive: false
   answer:
-    model: pool
-    families:
-    - name: claude
-      today_pct: 10.0
-      today_eur: 3.0
-      week_pct: 20.0
-      week_eur: 6.0
-      serving: 1
-      total: 2
+    engines:
+    - key: claude
+      label: Claude
+      from: pool
+      left_pct: 400.0
       status: green
+      accounts: []
+      pool:
+        name: claude
+        today_pct: 10.0
+        today_eur: 3.0
+        week_pct: 20.0
+        week_eur: 6.0
+        serving: 1
+        total: 2
+        status: green
   errors:
     '401': no key, or a wrong key
 - id: usage.stats

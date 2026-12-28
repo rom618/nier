@@ -36,6 +36,7 @@ pub fn estimate_meta(engine: &str, model: &str, effort: &str, ctx_used: i64, ctx
         cache_expires_at: None,
         cache_until: None,
         warm_until: None,
+        warm_unknown: false,
         source: "estimate".into(),
     }
 }
@@ -91,8 +92,13 @@ pub async fn meta_of(state: &AppState, running: &crate::services::workers::Runni
         None => model,
     };
     let mut meta = estimate_meta(&running.engine, &model, &effort, ctx, ctx_window, ctx_pct);
-    let guards = crate::services::warming::guards_ok(state, crate::db::now_ms());
-    running.apply(crate::services::workers::WorkerEvent::EstimateCache { meta: &mut meta, guards, context_tokens: ctx }, crate::db::now_ms());
+    // Codex, agy and pi report nothing about their cache, so nothing is said of it.
+    if crate::services::workers::can(state, running, "warming") {
+        let guards = crate::services::warming::guards_ok(state, crate::db::now_ms());
+        let window_ms = crate::services::warming::allowed_window_ms(state, running, ctx, None, guards);
+        meta.warm_unknown = crate::services::warming::warm_unknown(state, running, ctx, None, crate::db::now_ms());
+        running.apply(crate::services::workers::WorkerEvent::EstimateCache { meta: &mut meta, window_ms }, crate::db::now_ms());
+    }
     meta
 }
 
