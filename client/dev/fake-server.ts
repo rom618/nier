@@ -1270,6 +1270,13 @@ async function handle(req: IncomingMessage, res: ServerResponse) {
       clients.clear();
       return json(res, 200, { ok: true });
     }
+    if (path === "/dev/no-topics") {
+      db.topics = db.topics.filter((t) => t.kind === "chat");
+      db.items = [];
+      db.slots = db.slots.map(() => null);
+      db.pinned = db.slots.map(() => false);
+      return json(res, 200, { ok: true });
+    }
     if (path === "/dev/options") {
       setOptions(b);
       return json(res, 200, { saved: fakeOptions.saved, options: fakeOptions.list });
@@ -1401,6 +1408,14 @@ async function handle(req: IncomingMessage, res: ServerResponse) {
       }
       emit("topics", { type: "topics" });
       return json(res, 200, { first: base });
+    }
+    if (path === "/dev/file") {
+      const found = findThread(Number(b.thread_id));
+      if (!found) return json(res, 404, { error: "no thread" });
+      (db.files[found.topic.id] ??= []).push({ dir: "out", name: String(b.name), mtime: Date.now(), data: Buffer.from("made") });
+      addEvent(found.thread.id, "tool_call", { id: `write-${b.name}`, name: "Write", input: { file_path: `out/${b.name}` } }, "assistant");
+      addEvent(found.thread.id, "tool_result", { tool_use_id: `write-${b.name}`, content: "ok", is_error: false }, "tool");
+      return json(res, 200, { ok: true });
     }
     if (path === "/dev/assistant") {
       addEvent(Number(b.thread_id), "assistant_text", { text: String(b.text) }, "assistant");
@@ -1623,7 +1638,7 @@ async function handle(req: IncomingMessage, res: ServerResponse) {
     if (hooks.failPost) return json(res, hooks.failPost, { error: "the server could not store the message" });
     const seen = typeof b.client_id === "string" ? clientEvents.get(`${id}/${b.client_id}`) : undefined;
     if (seen !== undefined) return json(res, 200, { event_id: seen });
-    const forms = db.items.filter((i) => !i.closed && isPending(i) && i.thread_id === id);
+    const forms = db.items.filter((i) => !i.closed && isPending(i) && !i.no_wait && i.thread_id === id);
     for (const form of forms) closeItem(form, "overtaken by your message");
     const overtaken = forms.length ? { overtaken: forms.map((i) => i.id) } : {};
     const queued = id === WORKING_THREAD && db.turn.running;

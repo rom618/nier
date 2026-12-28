@@ -39,7 +39,9 @@ export function noteTyping(thread: number | null, text: string) {
   if (thread === null) return;
   set((s) => {
     const typedAt = { ...s.typedAt };
-    if (text) typedAt[thread] = Date.now();
+    // A held form waits for the person to stop: emptying the box or sending does not release it.
+    const holding = Object.entries(s.formHold).some(([id, t]) => t === thread && !s.sending[Number(id)]);
+    if (text || holding) typedAt[thread] = Date.now();
     else delete typedAt[thread];
     return { typedAt };
   });
@@ -57,11 +59,16 @@ export function releaseHeldForms() {
 
 export function hideForms(thread: number): number[] {
   const ids = getState()
-    .items.filter((t) => !t.closed && t.blocking && t.thread_id === thread && (t.kind === "permission" || t.kind === "question"))
+    .items.filter((t) => t.thread_id === thread && isForm(t) && !t.no_wait)
     .map((t) => t.id);
   if (ids.length) setSending(ids, true);
   return ids;
 }
+
+const unseenOf = (ids: number[]) => {
+  const unseen = ids.filter((id) => getState().formHold[id] !== undefined);
+  return unseen.length ? { unseen } : {};
+};
 
 export function settleForms(ids: number[], overtaken: boolean) {
   if (ids.length && !overtaken) setSending(ids, false);
@@ -108,7 +115,7 @@ function postLocal(thread: number, id: number) {
       target = real;
       posted = true;
       saved(unsent.add(real, { clientId: job.clientId, text: job.text, shell: job.shell, now: job.now, created: Date.now(), owner: WINDOW, lease: Date.now() + LEASE_MS }));
-      return api.sendMessage(real, { text: job.shell ? `!${job.text}` : job.text, ...(job.now ? { now: true } : {}), client_id: job.clientId });
+      return api.sendMessage(real, { text: job.shell ? `!${job.text}` : job.text, ...(job.now ? { now: true } : {}), client_id: job.clientId, ...(job.unseen ? { unseen: job.unseen } : {}) });
     })
     .then((out) => {
       rt.inFlight.delete(id);
@@ -213,8 +220,10 @@ export function sendComposer(text: string, shell: boolean, now = false, remember
     return true;
   }
   const id = rt.localId;
+  releaseHeldForms();
+  const hidden = hideForms(thread);
   noteTyping(thread, "");
-  rt.inFlight.set(id, { thread, text: v, shell, now, clientId: crypto.randomUUID(), remember, hidden: hideForms(thread) });
+  rt.inFlight.set(id, { thread, text: v, shell, now, clientId: crypto.randomUUID(), remember, hidden, ...unseenOf(hidden) });
   localEvent(thread, "user_text", { text: v, shell, queued: s.workers[thread] === "working", delivery: "sending" }, "user");
   set((st) => ({ turn: { ...st.turn, [thread]: false } }));
   postLocal(thread, id);
@@ -342,7 +351,7 @@ async function runSlash(v: string, thread: number): Promise<boolean> {
 async function sendSkill(thread: number, v: string): Promise<boolean> {
   const hidden = hideForms(thread);
   try {
-    const out = await api.sendMessage(thread, { text: v });
+    const out = await api.sendMessage(thread, { text: v, ...unseenOf(hidden) });
     settleForms(hidden, (out.overtaken?.length ?? 0) > 0);
   } catch (e) {
     formsBack(hidden, e);

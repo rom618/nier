@@ -104,7 +104,7 @@ export function App() {
         {view === "chat" ? <ChatScreen /> : view === "stats" ? <Stats /> : view === "reader" ? <Reader /> : view === "settings" ? <Settings /> : view === "roadmap" ? <Roadmap /> : <Sort />}
       </main>
       {mobile && <SlotBar />}
-      {modal === "switcher" && <Switcher />}
+      {(modal === "switcher" || modal === "newTopic") && <Switcher naming={modal === "newTopic"} />}
       <Viewers />
       {modal === "help" && <Help />}
       {modal === "history" && <HistorySearch />}

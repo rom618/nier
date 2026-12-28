@@ -1,0 +1,17 @@
+────────────────────────────────────────────────────────────
+  Ask  Storage   Extras   Deploy   Testing   Submit
+
+  Which storage should the notes app use?
+  ❯ 1. [ ] Files
+           A short line about files for the sample notes
+           app.
+    2. [ ] Database
+           A short line about database for the sample
+           notes app.
+    3. [ ] Memory
+           A short line about memory for the sample notes
+           app.
+    4. [ ] Type something else
+       Next
+
+  ←/→ to switch · space to toggle · esc to cancel

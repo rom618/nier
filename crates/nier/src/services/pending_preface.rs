@@ -32,11 +32,12 @@ pub fn spawn(state: &AppState, thread_id: i64, pending_id: i64) {
 async fn attach_preface(state: &AppState, thread_id: i64, pending_id: i64) -> ServiceResult<()> {
     let deadline = std::time::Instant::now() + std::time::Duration::from_millis(PREFACE_WAIT_MS);
     let text = loop {
-        if let Some(text) = state.dialog_text(thread_id).await? {
-            break text;
-        }
+        let miss = match state.dialog_text(thread_id).await? {
+            Ok(text) => break text,
+            Err(miss) => miss,
+        };
         if std::time::Instant::now() >= deadline {
-            tracing::info!(target: "applog", component = "pending", thread_id, pending = pending_id, reason = "dialog not seen on the pane within the wait", "no preface for the question");
+            tracing::info!(target: "applog", component = "pending", thread_id, pending = pending_id, reason = miss.reason, footer = miss.footer.as_str(), "no preface for the question");
             return Ok(());
         }
         tokio::time::sleep(std::time::Duration::from_millis(100)).await;

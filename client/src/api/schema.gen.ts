@@ -548,6 +548,7 @@ export interface ItemView {
   id: number;
   kind: string;
   name?: string | null;
+  no_wait?: boolean;
   origin?: string | null;
   owner: string;
   plain?: string | null;
@@ -633,6 +634,7 @@ export interface MessageIn {
   client_id?: string | null;
   now?: boolean | null;
   text: string;
+  unseen?: number[];
 }
 
 export interface MessageOut {

@@ -525,7 +525,7 @@ impl Engine for ClaudeCodeEngine {
         }
     }
 
-    async fn dialog_text(&self, handle: &WorkerHandle) -> EngineResult<Option<String>> {
+    async fn dialog_text(&self, handle: &WorkerHandle) -> EngineResult<Result<String, crate::engine::DialogMiss>> {
         self.rt(handle)?;
         super::dialog_text::read(self.tmux.as_ref(), &handle.name).await
     }

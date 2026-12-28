@@ -1,9 +1,10 @@
+import { noTopicYet } from "../logic/topics";
 import type { Item, Thread, Topic } from "../api/types";
 import { useMemo } from "react";
 import type { ConversationEvent, SubAgent } from "../api/types";
 import { findThread } from "../logic/threads";
 import { type State, useStore } from "./store";
-import { expandForms } from "../logic/promptForm";
+import { type FormState, expandForms, initialForm, placed } from "../logic/promptForm";
 import { type FormHeld, visibleForms, withoutHeld } from "../logic/formHold";
 import { type Caps, NO_CAPS, capsOf, providerOf } from "../logic/engines";
 import { sideViewOf } from "../logic/sideView";
@@ -54,6 +55,8 @@ export const holdOf = (s: State): FormHoldCtx => ({ thread: s.current, lastKeyAt
 
 export const blockersOf = (s: State, thread: number | null): Item[] => blockerList(s.items, s.sending, thread, holdOf(s));
 
+export const formPlaced = (s: State, thread: number): FormState => placed(s.forms[thread] ?? initialForm(), blockersOf(s, thread));
+
 /** Open forms of the current topic that wait in another thread, oldest first. */
 export function formsElsewhere(s: Pick<State, "items" | "sending" | "formHold" | "current" | "topics">): Item[] {
   const topic = s.current === null ? null : (findThread(s.topics, s.current)?.topic.id ?? null);
@@ -77,6 +80,21 @@ export function useCurrent(): { thread: Thread; topic: Topic } | null {
   const topics = useStore((s) => s.topics);
   const current = useStore((s) => s.current);
   return useMemo(() => (current === null ? null : findThread(topics, current)), [topics, current]);
+}
+
+/** Changes when an agent of the topic may have written a file: a call of the open thread ended, or a worker changed state. */
+export function useFilesStamp(topic: number): string {
+  return useStore((s) => {
+    const workers = s.topics.find((t) => t.id === topic)?.threads.map((t) => s.workers[t.id] ?? "").join();
+    const done = s.current === null ? undefined : s.events[s.current]?.findLast((e) => e.kind === "tool_result")?.id;
+    return `${workers} ${done ?? ""}`;
+  });
+}
+
+export function useFirstTopic(): boolean {
+  const cur = useCurrent();
+  const none = useStore((s) => noTopicYet(s.topics, s.loaded) && !s.loadError && !s.readOnly);
+  return !cur && none;
 }
 
 export const useCurrentEvents = () => useStore((s) => (s.current === null ? NO_EVENTS : (s.events[s.current] ?? NO_EVENTS)));

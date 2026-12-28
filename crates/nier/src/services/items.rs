@@ -101,6 +101,19 @@ pub fn script_text(folder: &Path, cmd: &str) -> Option<String> {
     (!text.trim().is_empty()).then_some(text)
 }
 
+/// A question's pending payload, and whether nobody is stopped on it.
+async fn question_form(state: &AppState, r: &ItemRow) -> ServiceResult<(Option<serde_json::Value>, bool)> {
+    if r.kind != "question" {
+        return Ok((None, false));
+    }
+    let form = match r.pending_id {
+        Some(pid) => crate::db::pending::get(&state.pool, pid).await?.and_then(|p| serde_json::from_str::<serde_json::Value>(&p.payload_json).ok()),
+        None => None,
+    };
+    let no_wait = form.as_ref().is_none_or(|p| p.get("no_wait").is_some() || p.get("questions").is_none());
+    Ok((form, no_wait))
+}
+
 pub async fn view(state: &AppState, r: ItemRow) -> ServiceResult<ItemView> {
     let choices: Vec<Choice> = r.choices_json.as_deref().and_then(|j| serde_json::from_str(j).ok()).unwrap_or_default();
     let topic_closed = match r.topic_id {
@@ -114,10 +127,7 @@ pub async fn view(state: &AppState, r: ItemRow) -> ServiceResult<ItemView> {
             body = script_text(Path::new(&topic.folder), cmd);
         }
     }
-    let form = match (r.kind.as_str(), r.pending_id) {
-        ("question", Some(pid)) => crate::db::pending::get(&state.pool, pid).await?.and_then(|p| serde_json::from_str::<serde_json::Value>(&p.payload_json).ok()),
-        _ => None,
-    };
+    let (form, no_wait) = question_form(state, &r).await?;
     let questions = form.as_ref().and_then(|p| p.get("questions").cloned());
     let preface = form.as_ref().and_then(|p| p.get("preface")?.as_str().map(str::to_string));
     let payload = match (r.kind.as_str(), r.pending_id) {
@@ -160,6 +170,7 @@ pub async fn view(state: &AppState, r: ItemRow) -> ServiceResult<ItemView> {
         topic_closed,
         questions,
         preface,
+        no_wait,
         tool,
         plain,
         plan,

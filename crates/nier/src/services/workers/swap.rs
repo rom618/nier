@@ -22,7 +22,7 @@ pub async fn swap(state: &AppState, running: &Arc<Running>) -> Result<Summary, S
 }
 
 pub(super) async fn swap_folder(state: &AppState, running: &Running) -> Result<Option<std::path::PathBuf>, SwapError> {
-    if pending_q::count_open_for_thread(&state.pool, running.thread_id).await? > 0 {
+    if pending_q::count_waiting_for_thread(&state.pool, running.thread_id).await? > 0 {
         return Err(SwapError::Busy("the agent waits for an answer; answer it first"));
     }
     let Some(thread) = topics_q::get_thread(&state.pool, running.thread_id).await? else { return Ok(None) };

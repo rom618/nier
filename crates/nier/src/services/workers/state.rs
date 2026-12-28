@@ -581,7 +581,7 @@ fn engine_event(s: &mut Status, kind: &EngineEventKind, ts: Option<i64>, now: i6
     if let EngineEventKind::Usage { .. } = kind {
         s.last_usage = s.last_usage.max(ts.unwrap_or(now));
     }
-    let gauge = matches!(kind, EngineEventKind::Usage { .. } | EngineEventKind::ContextWindow { .. } | EngineEventKind::ContextPercent { .. } | EngineEventKind::ContextUsed { .. });
+    let gauge = matches!(kind, EngineEventKind::Usage { .. } | EngineEventKind::ContextWindow { .. } | EngineEventKind::ContextPercent { .. } | EngineEventKind::ContextUsed { .. } | EngineEventKind::Compacted);
     fx.estimate = gauge && s.meta.is_none();
 }
 
@@ -819,6 +819,12 @@ mod tests {
         assert_eq!(s.last_usage, 900);
         step(&mut s, WorkerEvent::Engine { kind: &usage, ts: Some(300) }, 600);
         assert_eq!(s.last_usage, 900);
+    }
+
+    #[test]
+    fn a_compaction_without_a_status_line_asks_for_the_context_figure_again() {
+        let mut s = status();
+        assert!(step(&mut s, WorkerEvent::Engine { kind: &EngineEventKind::Compacted, ts: None }, 100).estimate);
     }
 
     #[test]

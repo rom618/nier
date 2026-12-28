@@ -1,7 +1,7 @@
 mod common;
 use serde_json::{Value, json};
 
-const ENGINES: [(&str, &str, &str); 4] = [("claude-code", "Claude Code", "NIER_CLAUDE_BIN"), ("pi", "pi", "NIER_PI_BIN"), ("codex", "OpenAI", "NIER_CODEX_BIN"), ("agy", "Gemini", "NIER_AGY_BIN")];
+const ENGINES: [(&str, &str, &str); 4] = [("claude-code", "Claude Code", "NIER_CLAUDE_BIN"), ("pi", "pi", "NIER_PI_BIN"), ("codex", "OpenAI", "NIER_CODEX_BIN"), ("agy", "Antigravity", "NIER_AGY_BIN")];
 
 fn missing(name: &str, setting: &str) -> String {
     format!("{name} is not installed on this computer: install it, or set {setting} to its path")

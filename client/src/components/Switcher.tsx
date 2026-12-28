@@ -96,7 +96,7 @@ function TopicRow({ t, i, sel, topics, free, open }: RowProps) {
   );
 }
 
-export function Switcher() {
+export function Switcher({ naming: startNaming = false }: { naming?: boolean }) {
   const allTopics = useStore((s) => s.topics);
   const topics = useMemo(() => listedTopics(allTopics), [allTopics]);
   const items = useStore((s) => s.items);
@@ -114,7 +114,7 @@ export function Switcher() {
   const [q, setQ] = useState(() => takeRetryName("topic"));
   const [sel, setSel] = useState(0);
   const [onlyNeeds, setOnlyNeeds] = useState(false);
-  const [naming, setNaming] = useState(false);
+  const [naming, setNaming] = useState(startNaming);
   const [step, setStep] = useState<{ name: string; engine: string } | null>(null);
   const [hits, setHits] = useState<{ q: string; list: AllHit[] }>({ q: "", list: [] });
   const input = useRef<HTMLInputElement>(null);

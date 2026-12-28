@@ -186,8 +186,10 @@ pub async fn close_by_agent(state: &AppState, topic_id: i64, item_id: i64, text:
         }
         return Err(ServiceError::Conflict("item is not open".into()));
     }
-    if let (true, Some(pending_id)) = (question, item.pending_id) {
-        pending::withdraw(state, pending_id, text).await?;
+    if let (true, Some(pending_id)) = (question, item.pending_id)
+        && !pending::withdraw(state, pending_id, text).await?
+    {
+        return view(state, item).await;
     }
     let verb = if question || script { "withdrawn" } else { "done" };
     q::close(&state.pool, item_id, &format!("{verb} by the agent: {text}"), false, By::Agent, now_ms()).await?;

@@ -801,7 +801,7 @@ async fn uc_takeover_2_overtaking_denies_a_held_permission_and_closes_its_item()
     let run = tokio::spawn(async move { hook::run(&payload, &c).await });
     let id = open_pending_via_db(&rig).await;
     blocking_item(&rig).await;
-    let done = nier::services::pending_overtake::overtake_thread(&rig.env.state, rig.thread).await.unwrap();
+    let done = nier::services::pending_overtake::overtake_thread(&rig.env.state, rig.thread, &[]).await.unwrap();
     assert_eq!(done.len(), 1);
     assert_eq!((done[0].pending_id, done[0].context.clone()), (id, None));
     let out = run.await.unwrap();
@@ -814,7 +814,7 @@ async fn uc_takeover_2_overtaking_denies_a_held_permission_and_closes_its_item()
     assert_eq!(serde_json::from_str::<Value>(&answer).unwrap(), json!({"overtaken": true}));
     let events = rig.env.wait_events(rig.thread, 1).await;
     assert!(events.iter().any(|e| e["kind"] == "notice" && e["body"]["text"].as_str().unwrap().contains("instead of answering")));
-    assert!(nier::services::pending_overtake::overtake_thread(&rig.env.state, rig.thread).await.unwrap().is_empty());
+    assert!(nier::services::pending_overtake::overtake_thread(&rig.env.state, rig.thread, &[]).await.unwrap().is_empty());
 }
 
 #[tokio::test]
@@ -826,7 +826,7 @@ async fn uc_takeover_2_overtaking_a_form_denies_the_hook_and_a_late_answer_confl
     let run = tokio::spawn(async move { hook::run(&payload, &c).await });
     let id = open_pending_via_db(&rig).await;
     blocking_item(&rig).await;
-    let done = nier::services::pending_overtake::overtake_thread(&rig.env.state, rig.thread).await.unwrap();
+    let done = nier::services::pending_overtake::overtake_thread(&rig.env.state, rig.thread, &[]).await.unwrap();
     assert_eq!(done[0].context, None);
     assert_eq!(run.await.unwrap()["hookSpecificOutput"]["decision"]["behavior"], "deny");
     assert_eq!(closed_line(&rig, id).await.0, "overtaken by your message");
@@ -835,15 +835,156 @@ async fn uc_takeover_2_overtaking_a_form_denies_the_hook_and_a_late_answer_confl
 }
 
 #[tokio::test]
-async fn uc_takeover_3_overtaking_a_button_question_hands_its_text_back_as_context() {
+async fn uc_takeover_3_a_message_leaves_a_question_sent_without_waiting_open() {
     let rig = rig().await;
     let c = caller(&rig, "tok-alpha");
     let (_, v) = c.call("POST", "/internal/button", Some(json!({"verb": "question", "text": "Which db?"}))).await.unwrap();
-    let id = v["pending_id"].as_i64().unwrap();
-    let done = nier::services::pending_overtake::overtake_thread(&rig.env.state, rig.thread).await.unwrap();
-    assert_eq!(done.len(), 1);
-    assert_eq!(done[0].context.as_deref(), Some(format!("Question #{id} was: \"Which db?\"").as_str()));
-    assert_eq!(closed_line(&rig, id).await.0, "overtaken by your message");
+    let button = v["pending_id"].as_i64().unwrap();
+    let form = ask_later(&c, "Two things", two_questions()).await;
+    for text in ["carry on", "and this"] {
+        let (s, v) = rig.env.call("POST", &format!("/api/threads/{}/messages", rig.thread), Some(json!({"text": text}))).await;
+        assert_eq!(s, 200, "{v}");
+        assert!(v.get("overtaken").is_none(), "{v}");
+    }
+    assert_eq!(open_ids(&rig).await, [button, form]);
+    let (_, items) = rig.env.call("GET", "/api/items?blocking=true", None).await;
+    assert_eq!(items.as_array().unwrap().iter().filter(|i| i["state"] == "open" && i["no_wait"] == true).count(), 2, "{items}");
+}
+
+#[tokio::test]
+async fn uc_takeover_9_a_form_the_person_never_saw_says_so_to_the_agent() {
+    let rig = rig().await;
+    let c = caller(&rig, "tok-alpha");
+    let questions = json!([{"question": "Pick a color?", "header": "Color", "options": [{"label": "Red"}, {"label": "Blue"}]}]);
+    let payload = json!({"hook_event_name": "PermissionRequest", "tool_name": "AskUserQuestion", "tool_input": {"questions": questions}, "session_id": "s"}).to_string();
+    let run = tokio::spawn(async move { hook::run(&payload, &c).await });
+    let item = blocking_item(&rig).await;
+    let (s, v) = rig.env.call("POST", &format!("/api/threads/{}/messages", rig.thread), Some(json!({"text": "use green", "unseen": [item["id"]]}))).await;
+    assert_eq!(s, 200, "{v}");
+    let told = run.await.unwrap()["hookSpecificOutput"]["decision"]["message"].as_str().unwrap().to_string();
+    assert!(told.contains("never saw") && told.contains("ask again if it still applies"), "{told}");
+}
+
+fn two_questions() -> Value {
+    json!([
+        {"question": "Pick a color?", "header": "Color", "options": [{"label": "Red", "description": "warm"}, {"label": "Blue"}]},
+        {"question": "Pick fruits?", "header": "Fruit", "options": [{"label": "Apple"}, {"label": "Pear", "preview": "a pear"}], "multiSelect": true}
+    ])
+}
+
+async fn ask_later(c: &SocketCaller, text: &str, questions: Value) -> i64 {
+    let (s, v) = c.call("POST", "/internal/button", Some(json!({"verb": "question", "text": text, "data": {"questions": questions}}))).await.unwrap();
+    assert_eq!(s, 200, "{v}");
+    v["pending_id"].as_i64().unwrap()
+}
+
+async fn open_ids(rig: &Rig) -> Vec<i64> {
+    sqlx::query_scalar("SELECT id FROM pending WHERE answered IS NULL ORDER BY id").fetch_all(&rig.env.state.pool).await.unwrap()
+}
+
+async fn item_of(rig: &Rig, pending_id: i64) -> Value {
+    let id: i64 = sqlx::query_scalar("SELECT id FROM items WHERE pending_id = ?").bind(pending_id).fetch_one(&rig.env.state.pool).await.unwrap();
+    let (_, list) = rig.env.call("GET", "/api/items", None).await;
+    list.as_array().unwrap().iter().find(|i| i["id"] == id).unwrap_or_else(|| panic!("item {id} is not listed: {list}")).clone()
+}
+
+async fn said(rig: &Rig, start: &str) -> String {
+    for _ in 0..200 {
+        let texts = rig.env.events(rig.thread).await;
+        if let Some(t) = texts.iter().filter_map(|e| e["body"]["text"].as_str()).find(|t| t.starts_with(start)) {
+            return t.to_string();
+        }
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
+    panic!("no message starting with {start:?}: {:?}", rig.env.events(rig.thread).await);
+}
+
+#[tokio::test]
+async fn uc_forms_13_a_form_sent_without_waiting_is_the_same_form_and_returns_at_once() {
+    let rig = rig().await;
+    let id = ask_later(&caller(&rig, "tok-alpha"), "Two things", two_questions()).await;
+    let item = item_of(&rig, id).await;
+    assert_eq!(item["kind"], "question");
+    assert_eq!(item["questions"], two_questions());
+    assert_eq!(item["no_wait"], true);
+    assert_eq!(item["choices"], json!([]));
+    let (_, again) = caller(&rig, "tok-alpha").call("POST", "/internal/button", Some(json!({"verb": "question", "text": "Which db?"}))).await.unwrap();
+    assert_eq!(again["item_id"], item_of(&rig, again["pending_id"].as_i64().unwrap()).await["id"]);
+}
+
+#[tokio::test]
+async fn uc_forms_13_two_forms_answered_in_reverse_order_each_answer_names_its_form() {
+    let rig = rig().await;
+    let c = caller(&rig, "tok-alpha");
+    let first = ask_later(&c, "First", two_questions()).await;
+    let second = ask_later(&c, "Second", json!([{"question": "Ship it?", "header": "Ship", "options": [{"label": "Yes"}, {"label": "No"}]}])).await;
+    for (id, body) in [(second, json!({"answers": {"Ship it?": "No"}, "note": "after lunch"})), (first, json!({"answers": {"Pick a color?": "Blue", "Pick fruits?": "Apple, Pear"}}))] {
+        let item = item_of(&rig, id).await;
+        let (s, v) = rig.env.call("POST", &format!("/api/items/{}/answer", item["id"]), Some(body)).await;
+        assert_eq!(s, 200, "{v}");
+    }
+    assert_eq!(said(&rig, &format!("Answers to question #{second}")).await, format!("Answers to question #{second}: 1: No\nAlso: after lunch"));
+    assert_eq!(said(&rig, &format!("Answers to question #{first}")).await, format!("Answers to question #{first}: 1: Blue; 2: Apple, Pear"));
+}
+
+#[tokio::test]
+async fn uc_forms_13_a_wrong_shape_is_refused_with_what_is_wrong() {
+    let rig = rig().await;
+    let c = caller(&rig, "tok-alpha");
+    let q = |v: Value| json!({"questions": [v]});
+    let ab = json!([{"label": "A"}, {"label": "B"}]);
+    let good = json!({"question": "Which?", "header": "H", "options": ab});
+    let cases = [
+        (json!({"questions": "Which?"}), "data.questions must be a list of 1 to 4 questions"),
+        (json!({"questions": []}), "data.questions must be a list of 1 to 4 questions"),
+        (json!({"questions": [good, good, good, good, good]}), "data.questions must be a list of 1 to 4 questions"),
+        (q(json!({"header": "H", "options": ab})), "data.questions[0].question must be a text"),
+        (q(json!({"question": "Which?", "options": ab})), "data.questions[0].header must be a text"),
+        (q(json!({"question": "Which?", "header": "H", "options": [{"label": "A"}]})), "data.questions[0].options must be a list of 2 to 4 options"),
+        (q(json!({"question": "Which?", "header": "H", "options": ["A", "B"]})), "data.questions[0].options[0].label must be a text"),
+        (q(json!({"question": "Which?", "header": "H", "options": [{"label": "A"}, {"label": "A"}]})), "data.questions[0].options must have different labels"),
+        (q(json!({"question": "Which?", "header": "H", "options": [{"label": "A", "description": 3}, {"label": "B"}]})), "data.questions[0].options[0].description must be a text"),
+        (q(json!({"question": "Which?", "header": "H", "options": ab, "multiSelect": "yes"})), "data.questions[0].multiSelect must be true or false"),
+        (json!({"questions": [good, good]}), "data.questions must ask different questions"),
+        (json!({"questions": [good], "choices": ["A"]}), "give data.questions or data.choices, not both"),
+    ];
+    for (data, why) in cases {
+        let (s, v) = c.call("POST", "/internal/button", Some(json!({"verb": "question", "text": "Which?", "data": data}))).await.unwrap();
+        assert_eq!(s, 400, "{data}: {v}");
+        assert!(v.to_string().contains(why), "{data}: {v}");
+    }
+    assert!(open_ids(&rig).await.is_empty());
+    assert!(rig.env.events(rig.thread).await.iter().all(|e| e["kind"] != "button"));
+}
+
+#[tokio::test]
+async fn uc_forms_13_the_agent_withdraws_it_and_an_answer_in_flight_wins() {
+    let rig = rig().await;
+    let c = caller(&rig, "tok-alpha");
+    let gone = ask_later(&c, "First", two_questions()).await;
+    let answered = ask_later(&c, "Second", two_questions()).await;
+    let (gone_item, answered_item) = (item_of(&rig, gone).await, item_of(&rig, answered).await);
+    nier::db::pending::answer(&rig.env.state.pool, answered, r#"{"answers":{}}"#, "person", 1).await.unwrap();
+    for item in [&gone_item, &answered_item] {
+        let (s, v) = c.call("POST", "/internal/button", Some(json!({"verb": "item-done", "text": "no longer needed", "data": {"id": item["id"]}}))).await.unwrap();
+        assert_eq!(s, 200, "{v}");
+    }
+    assert_eq!(closed_line(&rig, gone).await, ("withdrawn by the agent: no longer needed".to_string(), "agent".to_string()));
+    assert_eq!(item_of(&rig, answered).await["state"], "open", "the answer in flight closes it, not the withdrawal");
+}
+
+#[tokio::test]
+async fn uc_forms_13_it_stays_open_when_the_agent_stops_or_nier_restarts_and_blocks_no_command() {
+    let rig = rig().await;
+    let c = caller(&rig, "tok-alpha");
+    let form = ask_later(&c, "Two things", two_questions()).await;
+    let (_, v) = c.call("POST", "/internal/button", Some(json!({"verb": "question", "text": "Which db?"}))).await.unwrap();
+    let button = v["pending_id"].as_i64().unwrap();
+    pending::expire_for_worker(&rig.env.state, 77).await.unwrap();
+    assert_eq!(pending::expire_unheld(&rig.env.state).await.unwrap(), 0);
+    assert_eq!(open_ids(&rig).await, [form, button]);
+    assert!(!nier::services::pending_overtake::agent_waits(&rig.env.state, rig.thread).await.unwrap());
+    assert!(nier::services::pending_overtake::overtake_thread(&rig.env.state, rig.thread, &[]).await.unwrap().is_empty());
 }
 
 #[tokio::test]
@@ -854,8 +995,8 @@ async fn overtaking_leaves_other_threads_alone() {
     let c = caller(&rig, "tok-beta");
     tokio::spawn(async move { c.call("POST", "/internal/permission", Some(json!({"tool_name": "Bash", "tool_input": {"command": "ls"}}))).await });
     open_pending_via_db(&rig).await;
-    assert!(nier::services::pending_overtake::overtake_thread(&rig.env.state, rig.thread).await.unwrap().is_empty());
-    assert_eq!(nier::services::pending_overtake::overtake_thread(&rig.env.state, other).await.unwrap().len(), 1);
+    assert!(nier::services::pending_overtake::overtake_thread(&rig.env.state, rig.thread, &[]).await.unwrap().is_empty());
+    assert_eq!(nier::services::pending_overtake::overtake_thread(&rig.env.state, other, &[]).await.unwrap().len(), 1);
 }
 
 #[tokio::test]
@@ -863,7 +1004,7 @@ async fn an_overtake_before_the_item_exists_does_not_leave_an_open_item() {
     let rig = rig().await;
     let payload = json!({"tool_name": "Bash", "tool_input": {"command": "ls"}});
     let id = sqlx::query("INSERT INTO pending (thread_id, kind, payload_json, created) VALUES (?, 'permission', ?, 1)").bind(rig.thread).bind(payload.to_string()).execute(&rig.env.state.pool).await.unwrap().last_insert_rowid();
-    let done = nier::services::pending_overtake::overtake_thread(&rig.env.state, rig.thread).await.unwrap();
+    let done = nier::services::pending_overtake::overtake_thread(&rig.env.state, rig.thread, &[]).await.unwrap();
     assert_eq!(done.len(), 1);
     pending::mirror_pending(&rig.env.state, rig.thread, id, "permission", &payload).await.unwrap();
     assert_eq!(closed_line(&rig, id).await.0, "overtaken by your message");

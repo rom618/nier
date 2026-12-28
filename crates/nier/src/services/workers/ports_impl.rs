@@ -23,6 +23,10 @@ impl WorkerControl for AppState {
         messages::send_from_app(self, thread_id, text).await
     }
 
+    async fn send_answer(&self, thread_id: i64, answer: Option<&str>, context: &str) -> ServiceResult<EventView> {
+        messages::send_answer(self, thread_id, answer, context).await
+    }
+
     async fn send_raw(&self, thread_id: i64, text: &str, event: Append) -> ServiceResult<EventView> {
         messages::send_raw(self, thread_id, text, event).await
     }
@@ -70,7 +74,7 @@ impl WorkerControl for AppState {
         control::dialog_shown(self, thread_id).await
     }
 
-    async fn dialog_text(&self, thread_id: i64) -> ServiceResult<Option<String>> {
+    async fn dialog_text(&self, thread_id: i64) -> ServiceResult<Result<String, crate::engine::DialogMiss>> {
         control::dialog_text(self, thread_id).await
     }
 

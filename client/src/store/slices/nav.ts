@@ -13,7 +13,7 @@ import {
   type Delivery,
   type OpenTarget,
 } from "../../api/types";
-import { type FormState, goTo, initialForm } from "../../logic/promptForm";
+import { type FormState, goTo, initialForm, pinned } from "../../logic/promptForm";
 import {
   type WaitTarget,
   defaultThread,
@@ -93,7 +93,7 @@ export function navInitial(): NavSlice {
   };
 }
 
-export type Modal = null | "switcher" | "help" | "history" | "rewind" | "info" | "meta" | "move" | "perms" | "side" | "split" | "rename" | "closed" | "options";
+export type Modal = null | "switcher" | "newTopic" | "help" | "history" | "rewind" | "info" | "meta" | "move" | "perms" | "side" | "split" | "rename" | "closed" | "options";
 
 export interface ToastAction {
   label: string;
@@ -285,7 +285,7 @@ export function loadCommands(id: number) {
     .catch(() => undefined);
 }
 
-export async function openThread(id: number, jump: Jump | null = null) {
+export async function openThread(id: number, jump: Jump | null = null, stay = false) {
   const f = findThread(getState().topics, id);
   if (!f) return;
   if (!isPendingId(id)) saveLocal("nier-thread", String(id));
@@ -293,9 +293,8 @@ export async function openThread(id: number, jump: Jump | null = null) {
   set((s) => ({
     turn: { ...s.turn, [id]: false },
     current: id,
-    view: "chat",
+    ...(stay ? {} : { view: "chat" as const, modal: null }),
     agSel: null,
-    modal: null,
     jump,
     lastThread: { ...s.lastThread, [f.topic.id]: id },
     forms: { ...s.forms, [id]: { ...(s.forms[id] ?? initialForm()), idx: 0 } },
@@ -483,6 +482,6 @@ export function formOf(thread: number) {
 }
 
 export function setForm(thread: number, f: FormState, msg?: string) {
-  set((s) => ({ forms: { ...s.forms, [thread]: { ...f, msg } } }));
+  set((s) => ({ forms: { ...s.forms, [thread]: { ...pinned(f, blockersOf(s, thread)), msg } } }));
 }
 

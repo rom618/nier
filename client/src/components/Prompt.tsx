@@ -2,7 +2,7 @@ import { useEffect, useRef } from "react";
 import type { Item } from "../api/types";
 import { diffOf } from "../logic/diff";
 import { ageStr, minutesSince } from "../logic/format";
-import { type FormState, choicesOf, chatOffered, cursorOf, formSends, initialForm, isAnswered, isLone, isPicked, loneFree, planSend, readyAnswers, takesComment, showsFree, planOf, prefaceOf } from "../logic/promptForm";
+import { type FormState, choicesOf, chatOffered, cursorOf, formSends, initialForm, isAnswered, isLone, isPicked, loneFree, placed, planSend, readyAnswers, takesComment, showsFree, planOf, prefaceOf } from "../logic/promptForm";
 import { promptChat, promptClamp, promptFree, promptGo, promptTab, dismissItem, runScript, sendAnswers } from "../store/actions";
 import { promptKey } from "../keyboard";
 import { scriptLabel } from "../logic/topics";
@@ -29,7 +29,7 @@ export function usePrompt(): {
   const lastKeyAt = useStore((s) => (s.current === null ? undefined : s.typedAt[s.current]));
   const held = useStore((s) => s.formHold);
   const items = blockerList(all, sending, thread, { thread, lastKeyAt, held, now: Date.now() });
-  const form = (thread !== null && forms[thread]) || initialForm();
+  const form = placed((thread !== null && forms[thread]) || initialForm(), items);
   return { items, form, thread };
 }
 
@@ -69,6 +69,7 @@ export function Prompt() {
 
   if (!n) return null;
   const lone = isLone(items);
+  const asked = new Set(items.filter((i) => i.kind === "question").map((i) => i.form?.parent ?? i.id)).size;
   const cnt = readyAnswers(items, form).length + formSends(items, form).length;
   const toSend = planSend(items, form);
   const canSend = !!(toSend.ready.length || toSend.forms.length);
@@ -135,6 +136,7 @@ export function Prompt() {
               Review
             </button>
           )}
+          {asked > 1 && <span className="prn">{asked} forms</span>}
           {item && <span className="prw">waiting {ageStr(minutesSince(item.created, now))}</span>}
           {!lone && (
             <Btn small variant="ghost" disabled={idx === 0} onClick={() => promptGo(-1)}>

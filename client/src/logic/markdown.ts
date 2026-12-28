@@ -65,12 +65,15 @@ export interface Areas {
 
 const under = (p: string, base: string | undefined): string | null => (base && p.startsWith(`${base}/`) ? p.slice(base.length + 1) : null);
 
-export function topicPath(raw: string, areas: Areas | null): string | null {
+const LINE_SUFFIX = /(:\d+){1,2}$|#L\d+(-L?\d+)?$/;
+
+export function topicPath(link: string, areas: Areas | null): string | null {
+  const raw = link.trim().replace(LINE_SUFFIX, "");
   if (areas && onWindows(areas.folder)) {
     const rel = windowsRelative(raw, areas);
     return rel === null ? null : topicPath(rel, null);
   }
-  let p = raw.trim();
+  let p = raw;
   if (p.startsWith("~/")) {
     if (!areas?.home) return null;
     p = `${areas.home}/${p.slice(2)}`;

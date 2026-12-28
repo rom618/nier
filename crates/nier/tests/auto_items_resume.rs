@@ -6,8 +6,8 @@ use nier::services::auto_items_checks::{cut_off, resume};
 use serde_json::{Value, json};
 use std::time::Duration;
 
-const REPLY: &str = "It is fixed.\n\nDo you want me to deploy to prod now?";
-const NEWER: &str = "Something else is ready.\n\nDo you want me to merge now?";
+const REPLY: &str = "It is fixed.\n\nAre we ready to deploy to prod now?";
+const NEWER: &str = "Something else is ready.\n\nIs it time to merge now?";
 
 async fn auto_env() -> common::Env {
     let env = common::env_with(|c| c.auto_items = true).await;
@@ -54,7 +54,7 @@ async fn classifier(env: &common::Env, n: usize) -> String {
 }
 
 fn question(env: &common::Env, classifier: &str) {
-    let answer = json!({"items": [{"kind": "question", "text": "Deploy to prod now?", "quote": "Do you want me to deploy to prod now?", "answer": "open"}]});
+    let answer = json!({"items": [{"kind": "question", "text": "Deploy to prod now?", "quote": "Are we ready to deploy to prod now?", "answer": "open"}]});
     say(env, classifier, &answer.to_string());
 }
 

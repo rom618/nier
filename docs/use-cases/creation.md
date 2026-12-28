@@ -37,6 +37,12 @@ thread of that topic starts on; each thread keeps its own engine afterwards.
 - UC-new-topic-6 Refused: the server refuses (for example the name exists); the placeholder
   disappears, the previous thread comes back, a toast says "Not created: <reason>", and the next
   time the switcher opens it holds the name again. A message sent to the placeholder fails with it.
+- UC-first-topic-1 No topic yet: while no topic exists (Chat does not count), the conversation
+  area says "A topic is one piece of work, with its own conversation and files." with the button
+  "Create your first topic", which opens the switcher already on "Name the new topic" (Esc closes it; Ctrl+K opens it as usual); the message box, its
+  attach and Send buttons are disabled with "Create a topic first". Once any topic exists,
+  even done or archived, a screen with none open says "No topic selected". A read-only device
+  never offers the button.
 - UC-new-thread-1 New thread: the first entry of the thread menu; a title then Enter goes to the
   engine step, Enter creates and opens the thread, Esc cancels the naming.
 - UC-new-thread-2 A topic with a single thread still has the thread menu, so a thread can be added.

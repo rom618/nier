@@ -49,6 +49,14 @@ pub async fn count_open_for_thread(pool: &Pool, thread_id: i64) -> Result<i64, D
     sqlx::query_scalar("SELECT count(*) FROM pending WHERE thread_id = ? AND answered IS NULL").bind(thread_id).fetch_one(pool).await
 }
 
+/// The rows the agent is stopped on: the SQL side of `pending::held_by_hook`.
+pub async fn count_waiting_for_thread(pool: &Pool, thread_id: i64) -> Result<i64, DbError> {
+    sqlx::query_scalar("SELECT count(*) FROM pending WHERE thread_id = ? AND answered IS NULL AND (kind = 'permission' OR (json_extract(payload_json, '$.questions') IS NOT NULL AND json_extract(payload_json, '$.no_wait') IS NULL))")
+        .bind(thread_id)
+        .fetch_one(pool)
+        .await
+}
+
 pub async fn set_hook_lost(pool: &Pool, id: i64, lost: bool) -> Result<(), DbError> {
     sqlx::query("UPDATE pending SET hook_lost = ? WHERE id = ? AND answered IS NULL").bind(lost).bind(id).execute(pool).await?;
     Ok(())

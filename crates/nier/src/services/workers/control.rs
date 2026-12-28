@@ -1,7 +1,7 @@
 use crate::AppState;
 use crate::db::events as events_q;
 use crate::db::{now_ms, pending as pending_q, topics as topics_q};
-use crate::engine::{InputBox, Key};
+use crate::engine::{DialogMiss, InputBox, Key};
 use crate::error::{ServiceError, ServiceResult};
 use crate::services::conversation::{self, Append};
 use crate::services::delivery::{Job, enqueue};
@@ -100,10 +100,10 @@ pub async fn dialog_shown(state: &AppState, thread_id: i64) -> bool {
     }
 }
 
-pub async fn dialog_text(state: &AppState, thread_id: i64) -> ServiceResult<Option<String>> {
+pub async fn dialog_text(state: &AppState, thread_id: i64) -> ServiceResult<Result<String, DialogMiss>> {
     match state.workers.get(thread_id) {
         Some(running) => state.engine.dialog_text(&running.handle).await.map_err(|e| ServiceError::Internal(e.to_string())),
-        None => Ok(None),
+        None => Ok(Err(DialogMiss::bare("no_worker"))),
     }
 }
 
@@ -226,7 +226,7 @@ pub async fn compact(state: &AppState, thread_id: i64, focus: Option<&str>) -> S
     if !can(state, &running, "compact") {
         return Err(ServiceError::Conflict(format!("{} cannot compact a conversation", running.engine)));
     }
-    if busy(state, &running).await || pending_q::count_open_for_thread(&state.pool, thread_id).await? > 0 {
+    if busy(state, &running).await || pending_q::count_waiting_for_thread(&state.pool, thread_id).await? > 0 {
         return Err(ServiceError::Conflict("the agent is working; run /compact when it is idle".into()));
     }
     if let Some(why) = running.apply(WorkerEvent::CompactRequested, now_ms()).refused {
@@ -253,7 +253,7 @@ pub async fn clear_context_with(state: &AppState, thread_id: i64, text: &str) ->
         Some(r) => busy(state, &r).await,
         None => false,
     };
-    if running_busy || pending_q::count_open_for_thread(&state.pool, thread_id).await? > 0 {
+    if running_busy || pending_q::count_waiting_for_thread(&state.pool, thread_id).await? > 0 {
         return Err(ServiceError::Conflict("the agent is working; run /clear when it is idle".into()));
     }
     conversation::append(state, Append { thread_id, kind: "marker", role: "system", body: json!({"kind": "clear", "text": text}), internal: false, source_uuid: None, ts: None }).await?;
@@ -309,7 +309,7 @@ pub async fn clear_quiet_chat(state: &AppState, now: i64) -> usize {
 pub async fn restart_resume(state: &AppState, thread_id: i64) -> ServiceResult<Restart> {
     let thread = topics_q::get_thread(&state.pool, thread_id).await?.ok_or(ServiceError::NotFound)?;
     let Some(running) = state.workers.get(thread_id) else { return Ok(Restart::NoWorker) };
-    let waiting = pending_q::count_open_for_thread(&state.pool, thread_id).await? > 0;
+    let waiting = pending_q::count_waiting_for_thread(&state.pool, thread_id).await? > 0;
     if busy(state, &running).await || waiting {
         running.apply(WorkerEvent::RestartWanted(true), now_ms());
         return Ok(Restart::AfterTurn);

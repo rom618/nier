@@ -1,5 +1,5 @@
 use crate::AppState;
-use crate::db::items::By;
+use crate::db::items::{self as items_q, By};
 use crate::db::now_ms;
 use crate::db::pending as q;
 use crate::error::ServiceResult;
@@ -10,6 +10,7 @@ use crate::services::stream::StreamMsg;
 use serde_json::{Value, json};
 
 pub const TAKEOVER_DENY: &str = "The person wrote a message instead of answering this form. Read it next, before anything else; ask again only if it still applies.";
+pub const TAKEOVER_UNSEEN: &str = "The person never saw this form: it was still hidden while they typed the message that follows. Read that message first, and ask again if it still applies.";
 pub const TAKEOVER_INTERRUPT: bool = true;
 
 #[derive(Clone, Debug, PartialEq)]
@@ -20,21 +21,23 @@ pub struct Overtaken {
     pub blocked: bool,
 }
 
-pub fn takeover_decision() -> Decision {
-    Decision { allow: false, message: Some(TAKEOVER_DENY.into()), interrupt: TAKEOVER_INTERRUPT, ..Default::default() }
+pub fn takeover_decision(seen: bool) -> Decision {
+    let why = if seen { TAKEOVER_DENY } else { TAKEOVER_UNSEEN };
+    Decision { allow: false, message: Some(why.into()), interrupt: TAKEOVER_INTERRUPT, ..Default::default() }
 }
 
 pub fn notice_text(summary: &str) -> String {
     format!("You wrote a message instead of answering \"{summary}\"; the agent was told to read it first.")
 }
 
-pub async fn has_open(state: &AppState, thread_id: i64) -> ServiceResult<bool> {
-    Ok(q::count_open_for_thread(&state.pool, thread_id).await? > 0)
+pub async fn agent_waits(state: &AppState, thread_id: i64) -> ServiceResult<bool> {
+    Ok(q::count_waiting_for_thread(&state.pool, thread_id).await? > 0)
 }
 
-pub async fn overtake_thread(state: &AppState, thread_id: i64) -> ServiceResult<Vec<Overtaken>> {
+/// `unseen`: the items the person's screen was still hiding when they wrote.
+pub async fn overtake_thread(state: &AppState, thread_id: i64, unseen: &[i64]) -> ServiceResult<Vec<Overtaken>> {
     let mut out = Vec::new();
-    for row in q::list_open_for_thread(&state.pool, thread_id).await? {
+    for row in q::list_open_for_thread(&state.pool, thread_id).await?.into_iter().filter(pending::held_by_hook) {
         if row.hook_lost && !state.pending_waiters.holds(row.id) && let Err(e) = state.dismiss_dialog(thread_id).await {
             tracing::warn!(error = %e, pending_id = row.id, "the question dialog was not closed; the form stays open");
             let context = Some(pending::form_context(row.id, &serde_json::from_str(&row.payload_json).unwrap_or(Value::Null)));
@@ -47,16 +50,13 @@ pub async fn overtake_thread(state: &AppState, thread_id: i64) -> ServiceResult<
         let payload: Value = serde_json::from_str(&row.payload_json).unwrap_or(Value::Null);
         let waiter = state.pending_waiters.take(row.id);
         let kept = waiter.is_none() && row.hook_lost;
+        let item = items_q::by_pending(&state.pool, row.id).await?;
+        let seen = !item.is_some_and(|i| unseen.contains(&i.id));
         let told = match waiter {
-            Some(tx) => tx.send(takeover_decision()).is_ok(),
+            Some(tx) => tx.send(takeover_decision(seen)).is_ok(),
             None => false,
         };
-        let is_hook_form = pending::held_by_hook(&row);
-        let context = if kept {
-            Some(pending::form_context(row.id, &payload))
-        } else {
-            (row.kind == "question" && !is_hook_form).then(|| pending::question_context(row.id, &payload))
-        };
+        let context = kept.then(|| pending::form_context(row.id, &payload));
         state.bus.send(StreamMsg::Pending { pending_id: row.id, thread_id, kind: row.kind.clone(), open: false });
         pending::close_for_pending(state, row.id, OVERTAKEN_LINE, By::Person).await?;
         let summary = PendingView::from(row.clone()).summary;
@@ -75,7 +75,7 @@ mod tests {
 
     #[test]
     fn the_takeover_deny_tells_the_agent_to_read_the_message_first() {
-        let v = decision_json(&takeover_decision());
+        let v = decision_json(&takeover_decision(true));
         assert_eq!(v["allow"], false);
         assert!(v["message"].as_str().unwrap().starts_with("The person wrote a message instead of answering this form."));
         assert_eq!(v.get("interrupt").is_some(), TAKEOVER_INTERRUPT);

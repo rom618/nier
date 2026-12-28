@@ -5,6 +5,7 @@ use crate::db::{events as events_q, now_ms, topics as topics_q};
 use crate::error::{ServiceError, ServiceResult};
 use crate::services::items::{self, normalized_text};
 use crate::services::pending::Choice;
+use crate::services::sure_questions;
 use crate::services::topics::TopicKind;
 use serde::Deserialize;
 use std::sync::OnceLock;
@@ -313,6 +314,66 @@ pub fn already_open(f: &Found, open: &[ItemRow]) -> bool {
     open.iter().any(|r| normalized_text(&r.text) == text || r.body.as_deref().is_some_and(|b| folded(b) == quote))
 }
 
+fn choices_json(choices: &[String]) -> Option<String> {
+    let choices: Vec<Choice> = choices.iter().map(|c| Choice { id: c.clone(), label: c.clone() }).collect();
+    (!choices.is_empty()).then(|| serde_json::to_string(&choices).unwrap_or_default())
+}
+
+fn yes_no(choices: &[String]) -> bool {
+    let starts = |words: [&str; 2]| choices.iter().any(|c| words.iter().any(|w| c.to_lowercase().starts_with(w)));
+    choices.len() == 2 && starts(["oui", "yes"]) && starts(["non", "no"])
+}
+
+/// The sure questions of `reply`, unless a question of the thread is already open: only the model tells a repeated one.
+fn sure_of(reply: &str, thread_id: i64, open: &[ItemRow]) -> Vec<Found> {
+    if open.iter().any(|r| r.thread_id == Some(thread_id) && r.kind == "question") {
+        return Vec::new();
+    }
+    let read: String = reply.trim().chars().take(REPLY_CHARS).collect();
+    let mut found: Vec<Found> = sure_questions::of(&read)
+        .into_iter()
+        .map(|s| Found { text: s.text, quote: s.quote, choices: if s.lang == lang::Lang::French { ["Oui", "Non"] } else { ["Yes", "No"] }.map(String::from).to_vec() })
+        .collect();
+    found.truncate(MAX_QUESTIONS);
+    found
+}
+
+fn same_sentence(row: &ItemRow, f: &Found) -> bool {
+    let (shown, quote) = (folded(row.body.as_deref().unwrap_or("")), folded(&f.quote));
+    !shown.is_empty() && (quote.contains(&shown) || shown.contains(&quote))
+}
+
+/// The model's reading of a question already shown. Its yes/no buttons stay as they are: the person may be about to press one.
+async fn correct(state: &AppState, row: &ItemRow, f: &Found) -> ServiceResult<()> {
+    let choices = if yes_no(&f.choices) { row.choices_json.clone() } else { choices_json(&f.choices) };
+    if row.state != "open" || (row.text == f.text && row.choices_json == choices) {
+        return Ok(());
+    }
+    if items_q::set_question(&state.pool, row.id, &f.text, &items::short_of(&f.text), choices.as_deref(), now_ms()).await? {
+        republish(state, row.id).await?;
+    }
+    Ok(())
+}
+
+fn other_words(row: &ItemRow, f: &Found) -> bool {
+    [Some(row.text.as_str()), row.body.as_deref()].into_iter().flatten().any(|shown| [&f.text, &f.quote].into_iter().any(|read| sure_questions::same_question(shown, read)))
+}
+
+async fn withdraw(state: &AppState, row: &ItemRow) -> ServiceResult<()> {
+    if row.state == "open" && items_q::dismiss(&state.pool, row.id, items_q::By::Nier, now_ms()).await? {
+        tracing::info!(thread_id = row.thread_id, item = row.id, "question shown at once withdrawn: it repeats an open item");
+        republish(state, row.id).await?;
+    }
+    Ok(())
+}
+
+async fn republish(state: &AppState, id: i64) -> ServiceResult<()> {
+    if let Some(row) = items_q::get(&state.pool, id).await? {
+        items::publish(state, row).await?;
+    }
+    Ok(())
+}
+
 pub async fn run(state: &AppState, thread_id: i64, reply: &str, event_id: i64, turn_started: i64) -> ServiceResult<Vec<i64>> {
     let Some(thread) = topics_q::get_thread(&state.pool, thread_id).await? else { return Ok(Vec::new()) };
     let Some(topic) = topics_q::get_topic(&state.pool, thread.topic_id).await? else { return Ok(Vec::new()) };
@@ -322,7 +383,15 @@ pub async fn run(state: &AppState, thread_id: i64, reply: &str, event_id: i64, t
     if !items_q::made_for_person_since(&state.pool, topic.id, thread_id, turn_started).await?.is_empty() {
         return Ok(Vec::new());
     }
-    let open = items_q::open_of_topic_for_person(&state.pool, topic.id).await?;
+    let mut open = items_q::open_of_topic_for_person(&state.pool, topic.id).await?;
+    open.retain(|r| r.event_id != Some(event_id));
+    let home = Home { topic_id: topic.id, thread_id, event_id };
+    if items_q::auto_of_event(&state.pool, event_id).await?.is_empty() {
+        let shown = make(state, &home, sure_of(reply, thread_id, &open), &open).await?;
+        if !shown.is_empty() {
+            tracing::info!(thread_id, shown = shown.len(), "questions of the reply shown before the model read it");
+        }
+    }
     let listed: Vec<(i64, String, String)> = open.iter().map(|r| (r.id, r.kind.clone(), r.text.clone())).collect();
     let started = Instant::now();
     let found = read(thread_id, reply, &listed, &topic.name, |question| async move {
@@ -330,31 +399,53 @@ pub async fn run(state: &AppState, thread_id: i64, reply: &str, event_id: i64, t
     })
     .await?;
     tracing::info!(thread_id, ms = started.elapsed().as_millis() as u64, found = found.len(), "reply classified for items");
-    if found.is_empty() || events_q::last_text_kind(&state.pool, thread_id).await?.as_deref() == Some("user_text") {
+    if events_q::last_text_kind(&state.pool, thread_id).await?.as_deref() == Some("user_text") {
         return Ok(Vec::new());
     }
-    if !items_q::made_for_person_since(&state.pool, topic.id, thread_id, turn_started).await?.is_empty() {
+    let mut shown = items_q::auto_of_event(&state.pool, event_id).await?;
+    let asked_otherwise = !items_q::made_for_person_since(&state.pool, topic.id, thread_id, turn_started).await?.is_empty();
+    let mut open = items_q::open_of_topic_for_person(&state.pool, topic.id).await?;
+    open.retain(|r| r.event_id != Some(event_id));
+    if asked_otherwise {
         return Ok(Vec::new());
     }
-    let open = items_q::open_of_topic_for_person(&state.pool, topic.id).await?;
+    let mut fresh = found;
+    for same in [same_sentence, other_words] {
+        for f in std::mem::take(&mut fresh) {
+            match shown.iter().position(|row| same(row, &f)) {
+                Some(at) if already_open(&f, &open) => withdraw(state, &shown.remove(at)).await?,
+                Some(at) => correct(state, &shown.remove(at), &f).await?,
+                None => fresh.push(f),
+            }
+        }
+    }
+    make(state, &home, fresh, &open).await
+}
+
+struct Home {
+    topic_id: i64,
+    thread_id: i64,
+    event_id: i64,
+}
+
+async fn make(state: &AppState, home: &Home, found: Vec<Found>, open: &[ItemRow]) -> ServiceResult<Vec<i64>> {
     let mut made = Vec::new();
     for f in found {
-        if already_open(&f, &open) {
+        if already_open(&f, open) {
             continue;
         }
-        let choices: Vec<Choice> = f.choices.iter().map(|c| Choice { id: c.clone(), label: c.clone() }).collect();
         let n = NewItem {
             kind: "question".into(),
             short: items::short_of(&f.text),
             text: f.text.clone(),
-            topic_id: Some(topic.id),
-            thread_id: Some(thread_id),
+            topic_id: Some(home.topic_id),
+            thread_id: Some(home.thread_id),
             blocking: true,
-            choices_json: (!choices.is_empty()).then(|| serde_json::to_string(&choices).unwrap_or_default()),
+            choices_json: choices_json(&f.choices),
             allow_other: true,
             body: Some(f.quote.clone()),
             origin: Some(ORIGIN.into()),
-            event_id: Some(event_id),
+            event_id: Some(home.event_id),
             owner: crate::db::items::Owner::Person,
             ..Default::default()
         };

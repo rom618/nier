@@ -67,6 +67,9 @@ pub struct ItemView {
     pub questions: Option<serde_json::Value>,
     /// The assistant text Claude Code drew above an open question but has not yet written to its transcript; null for every other item.
     pub preface: Option<String>,
+    /// A question nobody is stopped on: a message leaves it open.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub no_wait: bool,
     pub tool: Option<ToolView>,
     /// A plain-words line for a permission (what the tool does); null when the tool has none.
     pub plain: Option<String>,

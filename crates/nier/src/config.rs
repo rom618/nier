@@ -70,6 +70,8 @@ pub struct Config {
     pub side_timeout_ms: u64,
     pub auto_items_retry_ms: u64,
     pub auto_items: bool,
+    /// How long a throwaway worker started ahead waits for a question; 0 starts none ahead.
+    pub spare_ms: u64,
     pub sort_model: String,
     pub sort_weekly: bool,
     pub hold_engines: Vec<String>,
@@ -215,6 +217,15 @@ pub fn parse_reader_repos(value: &str) -> Result<Vec<ReaderRepo>, String> {
     Ok(out)
 }
 
+/// An address or a name, then a port; whether it can be listened on is only known by trying.
+pub fn parse_http(value: &str) -> Result<String, String> {
+    let name = |host: &str| !host.is_empty() && host.chars().all(|c| c.is_ascii_alphanumeric() || "-._".contains(c)) && !host.chars().all(|c| c.is_ascii_digit() || c == '.');
+    if value.parse::<std::net::SocketAddr>().is_ok() || value.rsplit_once(':').is_some_and(|(host, port)| name(host) && port.parse::<u16>().is_ok()) {
+        return Ok(value.to_string());
+    }
+    Err("the value is not host:port, such as 127.0.0.1:7340".into())
+}
+
 pub fn bad_setting(name: &str, why: &str) -> ! {
     eprintln!("nier: bad setting {name}: {why}");
     std::process::exit(BAD_SETTING_EXIT)
@@ -338,7 +349,7 @@ impl Config {
         let db_path = env_path("NIER_DB", || data.join("nier.db"));
         Self {
             db_path: db_path.clone(),
-            http_addr: std::env::var("NIER_HTTP").unwrap_or_else(|_| "127.0.0.1:7340".into()),
+            http_addr: std::env::var("NIER_HTTP").map_or_else(|_| "127.0.0.1:7340".into(), |v| parse_http(&v).unwrap_or_else(|e| bad_setting("NIER_HTTP", &e))),
             socket_path: env_path("NIER_SOCKET", || runtime.join("nier/nier.sock")),
             topics_dir: env_path("NIER_TOPICS", || data.join("topics")),
             scratch_dir: env_path("NIER_SCRATCH", || home.join(".cache/nier/topics")),
@@ -389,7 +400,7 @@ impl Config {
             usage: parse_usage(std::env::var("NIER_USAGE").ok().as_deref(), |name| std::env::var(name).ok(), &home).unwrap_or_else(|e| bad_setting("NIER_USAGE", &e)),
             sign_in_readers: true, warm_wait_secs: 90,
             side_timeout_ms: 120_000, auto_items_retry_ms: 60_000,
-            auto_items: true,
+            auto_items: true, spare_ms: 600_000,
             hold_engines: std::env::var("NIER_HOLD_ENGINES").map(|v| v.split(',').map(|s| s.trim().to_string()).filter(|s| !s.is_empty()).collect()).unwrap_or_default(),
             worker_disabled_plugins: std::env::var("NIER_WORKER_DISABLED_PLUGINS").map(|v| v.split(',').map(|s| s.trim().to_string()).filter(|s| !s.is_empty()).collect()).unwrap_or_default(), chat_denied_tools: std::env::var("NIER_CHAT_DENIED_TOOLS").map(|v| v.split(',').map(|s| s.trim().to_string()).filter(|s| !s.is_empty()).collect()).unwrap_or_default(),
             worker_append_prompt_file: env_opt("NIER_WORKER_APPEND_PROMPT_FILE").map(PathBuf::from),
@@ -469,6 +480,7 @@ impl Config {
         c.auto_items = false;
         c.sso_url = None;
         c.logs_url = None;
+        c.spare_ms = 0;
         c.signin_user = Some("person".into());
         c
     }
@@ -477,6 +489,13 @@ impl Config {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn an_address_or_a_name_with_a_port_is_taken_as_it_is() {
+        for value in ["127.0.0.1:7340", "0.0.0.0:0", "[::1]:7340", "localhost:7340", "my-box.local:80"] {
+            assert_eq!(super::parse_http(value).as_deref(), Ok(value));
+        }
+    }
 
     #[test]
     fn web_dir_prefers_the_environment_then_the_folder_beside_the_binary_then_the_compiled_path() {

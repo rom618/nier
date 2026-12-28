@@ -36,8 +36,9 @@ for (const theme of themes) {
       expect(box.sw).toBe(box.cw);
       expect(box.brand).toBeGreaterThanOrEqual(16);
       expect(box.cw - box.gear).toBeGreaterThanOrEqual(8);
-      await expect(page.locator("#toastT")).toContainText("Engine features unknown");
-      await expect(page.locator("#toast")).not.toHaveClass(/show/, { timeout: 10_000 });
+      await expect(page.locator("#offline")).toContainText("Connection lost, retrying");
+      await page.waitForTimeout(1000);
+      await expect(page.locator("#toast")).not.toHaveClass(/show/);
       await shot(page, "offline");
     });
 

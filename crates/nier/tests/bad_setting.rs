@@ -23,6 +23,10 @@ fn a_bad_setting_ends_with_one_plain_line_and_its_own_exit_code() {
         ("NIER_PERMISSION_JUDGE", secret, "nier (default) or external"),
         ("NIER_READER_REPOS", secret, "name=path:kind"),
         ("NIER_READER_REPOS", "notes=/srv/notes:wiki", "packages, docs or nier"),
+        ("NIER_HTTP", secret, "host:port"),
+        ("NIER_HTTP", "127.0.0.1", "host:port"),
+        ("NIER_HTTP", "127.0.0.1:99999", "host:port"),
+        ("NIER_HTTP", "999.0.0.1:7340", "host:port"),
     ] {
         let (code, err) = serve_with(setting, value);
         assert_eq!(code, Some(BAD_SETTING_EXIT), "{setting}: {err}");

@@ -279,12 +279,22 @@ async fn a_worker_with_an_open_question_is_kept_warm_or_cold() {
     let env = common::env().await;
     let (t, running) = warm_worker(&env, 120_000).await;
     let now = nier::db::now_ms();
-    sqlx::query("INSERT INTO pending (thread_id, kind, payload_json, created) VALUES (?, 'question', '{}', 1)").bind(t).execute(&env.state.pool).await.unwrap();
+    sqlx::query("INSERT INTO pending (thread_id, kind, payload_json, created) VALUES (?, 'question', '{\"questions\":[]}', 1)").bind(t).execute(&env.state.pool).await.unwrap();
     for idle in [56 * MIN, 5 * 60 * MIN] {
         set_idle(&running, idle, now);
         assert_eq!(swept(&env, now).await, 0);
         assert!(env.state.workers.get(t).is_some());
     }
+}
+
+#[tokio::test]
+async fn a_question_that_does_not_stop_the_agent_does_not_keep_the_worker() {
+    let env = common::env().await;
+    let (t, running) = warm_worker(&env, 120_000).await;
+    let now = nier::db::now_ms();
+    sqlx::query("INSERT INTO pending (thread_id, kind, payload_json, created) VALUES (?, 'question', '{\"questions\":[],\"no_wait\":true}', 1)").bind(t).execute(&env.state.pool).await.unwrap();
+    set_idle(&running, 56 * MIN, now);
+    assert_eq!(swept(&env, now).await, 1);
 }
 
 #[tokio::test]

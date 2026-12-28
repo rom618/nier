@@ -405,6 +405,14 @@ pub async fn open_of_topic_for_person(pool: &Pool, topic_id: i64) -> Result<Vec<
     sqlx::query_as(item_select!("WHERE topic_id = ? AND owner = 'person' AND state IN ('open', 'selected') ORDER BY id")).bind(topic_id).fetch_all(pool).await
 }
 
+pub async fn auto_of_event(pool: &Pool, event_id: i64) -> Result<Vec<ItemRow>, DbError> {
+    sqlx::query_as(item_select!("WHERE event_id = ? AND origin = 'auto' ORDER BY id")).bind(event_id).fetch_all(pool).await
+}
+
+pub async fn set_question(pool: &Pool, id: i64, text: &str, short: &str, choices_json: Option<&str>, now: i64) -> Result<bool, DbError> {
+    Ok(sqlx::query("UPDATE items SET text = ?, short = ?, choices_json = ?, updated = ? WHERE id = ? AND state = 'open'").bind(text).bind(short).bind(choices_json).bind(now).bind(id).execute(pool).await?.rows_affected() == 1)
+}
+
 pub async fn made_for_person_since(pool: &Pool, topic_id: i64, thread_id: i64, since: i64) -> Result<Vec<ItemRow>, DbError> {
     sqlx::query_as(item_select!("WHERE topic_id = ? AND thread_id = ? AND owner = 'person' AND COALESCE(origin, '') != 'auto' AND state IN ('open', 'selected') AND created >= ? ORDER BY id"))
         .bind(topic_id)

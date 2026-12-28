@@ -174,7 +174,8 @@ async function loadEngines() {
   try {
     set({ engines: enginesMap(await api.getEngines()) });
   } catch (e) {
-    toast(`Engine features unknown: ${fail(e)}`);
+    // Without an answer of the server the connection line already says why.
+    if (e instanceof api.ApiError) toast(`Engine features unknown: ${fail(e)}`);
   }
 }
 
@@ -221,7 +222,7 @@ export async function init() {
     api.getStats().then((stats) => set({ stats })).catch(() => undefined);
     const first = pickStart(topics, getState().slots);
     set({ loaded: true, loadError: null, rail: false });
-    if (first !== null) await openThread(first);
+    if (first !== null) await openThread(first, null, true);
   } catch (e) {
     set({ loaded: true, loadError: fail(e) });
   }
@@ -230,6 +231,7 @@ export async function init() {
     const was = getState().live;
     showLive(live, boot);
     if (live && (!was || !rt.streamSeen)) void refresh();
+    if (live && !was && !Object.keys(getState().engines).length) rt.enginesLoad = loadEngines();
     if (live) {
       rt.streamSeen = true;
       rt.onLive?.();

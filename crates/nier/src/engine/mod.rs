@@ -142,6 +142,19 @@ pub enum InputBox {
     Text(String),
 }
 
+/// Why the screen is not read as a question dialog, in codes that carry none of its text.
+#[derive(Clone, Debug, PartialEq)]
+pub struct DialogMiss {
+    pub reason: &'static str,
+    pub footer: String,
+}
+
+impl DialogMiss {
+    pub fn bare(reason: &'static str) -> Self {
+        Self { reason, footer: "none".into() }
+    }
+}
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct WorkerHandle {
     pub name: String,
@@ -259,9 +272,9 @@ pub trait Engine: Send + Sync {
     async fn input_box(&self, _handle: &WorkerHandle) -> InputBox {
         InputBox::Unreadable
     }
-    /// The assistant text drawn above an open question dialog: `None` when no dialog is on screen, `Some("")` when it has no text above it.
-    async fn dialog_text(&self, _handle: &WorkerHandle) -> EngineResult<Option<String>> {
-        Ok(None)
+    /// The assistant text drawn above an open question dialog, empty when it has none, or why no dialog is seen.
+    async fn dialog_text(&self, _handle: &WorkerHandle) -> EngineResult<Result<String, DialogMiss>> {
+        Ok(Err(DialogMiss::bare("engine_has_no_dialog")))
     }
     async fn stop(&self, handle: &WorkerHandle) -> EngineResult<()>;
     async fn alive(&self, handle: &WorkerHandle) -> bool;

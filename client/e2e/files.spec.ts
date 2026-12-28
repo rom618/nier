@@ -1,5 +1,5 @@
 import { type Page, expect, test } from "@playwright/test";
-import { sideView, start } from "./helpers";
+import { openTopic, post, sideView, start } from "./helpers";
 
 async function openFiles(page: Page) {
   await sideView(page, "files");
@@ -32,6 +32,16 @@ test.describe("topic files", () => {
     await expect(names(page, "in")).toHaveText(["brief.txt"]);
     await expect(page.locator("#fileDrop")).toContainText("Drop files here");
     await expect(page.locator('#filesPanel [data-dir="work"]')).toHaveCount(0);
+  });
+
+  test("UC-files-9: a file the agent writes into out/ while the tab is open appears there", async ({ page }) => {
+    await start(page);
+    await openTopic(page, "cine");
+    await openFiles(page);
+    await expect(page.locator('#filesPanel [data-dir="outputs"] .swg')).toHaveText("Empty");
+    const state = (await (await page.request.get("/dev/state")).json()) as { topics: { name: string; threads: { id: number }[] }[] };
+    await post(page, "/dev/file", { thread_id: state.topics.find((t) => t.name === "cine")!.threads[0].id, name: "made.md" });
+    await expect(names(page, "outputs")).toHaveText(["made.md"]);
   });
 
   test("UC-files-9: dropping a file on the panel puts it in in/", async ({ page }) => {

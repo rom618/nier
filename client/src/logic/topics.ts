@@ -16,6 +16,10 @@ export function listedTopics(list: Topic[]): Topic[] {
   return list.filter((t) => !isChatTopic(t));
 }
 
+export function noTopicYet(list: Topic[], loaded: boolean): boolean {
+  return loaded && !listedTopics(list).length;
+}
+
 export function isRunTopic(topic: Topic): boolean {
   return /^sort-\d+$/.test(topic.name);
 }

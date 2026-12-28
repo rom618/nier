@@ -27,21 +27,24 @@ that I never have to answer or refuse a form just to say something else.
 
 - UC-takeover-1 A form shown takes the place of the box: the box and its meta line are hidden, the form takes the focus, the draft stays and comes back
   when the form closes. "Chat about this" is the way to write instead of answering.
-- UC-takeover-2 Sending a message to a thread closes every open form of that thread before the message is
-  stored. A hook form (permission, AskUserQuestion) is denied with "The person wrote a message instead of
+- UC-takeover-2 Sending a message to a thread closes every open form the agent is stopped on before the
+  message is stored. A hook form (permission, AskUserQuestion) is denied with "The person wrote a message instead of
   answering this form. Read it next, before anything else; ask again only if it still applies."; its item
   closes as "overtaken by your message" and a notice appears. This is not a refusal. The message is never held:
   it is pasted right after the deny.
-- UC-takeover-3 A button question (no hook) is closed the same way and its text goes to the agent as labelled
-  context of the message. The client removes closed forms at once; when the send fails they come back with a
-  toast saying why.
-- UC-takeover-4 While the person types in a thread, a form arriving for it stays hidden until 15 s pass with
-  no draft-changing keystroke; a form already on screen stays. Sending closes hidden forms too. The desktop
-  notification waits until the form is shown.
+- UC-takeover-3 (unit, integration, e2e) A question sent without waiting (`signal question`, one question or
+  a form) is never closed by a message, seen or not: the agent is not stopped on it. The client removes the
+  closed forms at once; when the send fails they come back with a toast saying why.
+- UC-takeover-4 (unit, e2e) While the person types in a thread, a form arriving for it stays hidden until
+  10 s pass after the last key, also when a message was sent or the box emptied meanwhile; a form already on
+  screen stays. The desktop notification waits until the form is shown.
 - UC-takeover-5 (e2e, live) The agent asks a form, the person sends "stop, use green instead", the form
   closes as overtaken and the agent's first reply addresses the message.
 - UC-takeover-6 !shell commands and skill commands close forms like any message; the native server commands
   /compact and /clear answer 409 "answer or close the form first" while a form is open and close nothing.
+
+- UC-takeover-9 (unit, integration) A message still closes a hidden form the agent is stopped on, and the
+  agent is told that the person never saw it and to ask again if it still applies.
 
 ## Forms stay in their thread
 

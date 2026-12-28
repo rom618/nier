@@ -348,7 +348,7 @@ pub async fn resume_full(state: &AppState, thread_id: i64) -> ServiceResult<()> 
     {
         return Err(ServiceError::Conflict("the agent is working; resume when it is idle".into()));
     }
-    if pending_q::count_open_for_thread(&state.pool, thread_id).await? > 0 || state.lanes.busy(thread_id) {
+    if pending_q::count_waiting_for_thread(&state.pool, thread_id).await? > 0 || state.lanes.busy(thread_id) {
         return Err(ServiceError::Conflict("the agent is working; resume when it is idle".into()));
     }
     let _guard = state.workers.start_lock.lock().await;

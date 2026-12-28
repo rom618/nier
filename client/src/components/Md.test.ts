@@ -88,6 +88,14 @@ describe("Md rendering extras", () => {
     expect(html("[hosts](/etc/hosts)")).not.toContain("href");
     expect(html("[out/a.md](https://example.com/a)")).not.toContain("<button");
   });
+  it("UC-render-2: a link to a topic file with a line number opens the file", () => {
+    for (const link of ["out/a.md:12", "out/a.md:12:4", "out/a.md#L12", "out/a.md#L12-L20"]) {
+      expect(html(`[the line](${link})`), link).toContain('data-path="out/a.md"');
+      expect(html(`see \`${link}\``), link).toContain('data-path="out/a.md"');
+    }
+    expect(topicPath("/etc/hosts:12", null)).toBeNull();
+    expect(html("see out/a.md:12 there")).toContain('data-path="out/a.md"');
+  });
   it("UC-render-3: owner/repo#12 links to the issue", () => {
     const out = html("fixed in octo/nier#12, not a/b");
     expect(out).toContain('href="https://github.com/octo/nier/issues/12"');

@@ -1,3 +1,4 @@
+use crate::services::model::turn::is_shell;
 use serde_json::Value;
 
 fn text<'a>(input: &'a Value, key: &str) -> Option<&'a str> {
@@ -17,6 +18,22 @@ fn mcp_parts(tool: &str) -> Option<(&str, &str)> {
     (!server.is_empty() && !name.is_empty()).then_some((server, name))
 }
 
+pub fn permission_summary(payload: &Value) -> String {
+    let tool = payload.get("tool_name").and_then(Value::as_str).unwrap_or("tool");
+    let input = payload.get("tool_input").unwrap_or(&Value::Null);
+    if let Some(d) = input.get("description").and_then(Value::as_str).filter(|d| !d.trim().is_empty()) {
+        return d.trim().to_string();
+    }
+    let first = ["command", "file_path", "pattern", "url", "path"]
+        .iter()
+        .find_map(|k| input.get(*k).and_then(Value::as_str))
+        .or_else(|| input.as_object().and_then(|o| o.values().find_map(Value::as_str)))
+        .unwrap_or("");
+    let short: String = first.chars().take(60).collect();
+    let verb = if is_shell(tool) { "Run" } else { "Use" };
+    format!("{verb} {tool}: {short}")
+}
+
 pub fn permission_plain(payload: &Value) -> Option<String> {
     let tool = payload.get("tool_name").and_then(Value::as_str)?;
     let input = payload.get("tool_input").unwrap_or(&Value::Null);
@@ -34,6 +51,64 @@ pub fn plan_text(payload: &Value) -> Option<String> {
         return None;
     }
     payload.pointer("/tool_input/plan").and_then(Value::as_str).filter(|p| !p.trim().is_empty()).map(str::to_string)
+}
+
+fn words<'a>(v: &'a Value, key: &str, at: &str) -> Result<&'a str, String> {
+    text(v, key).ok_or_else(|| format!("{at}.{key} must be a text"))
+}
+
+fn list<'a>(v: &'a Value, key: &str, at: &str, what: &str, (min, max): (usize, usize)) -> Result<&'a [Value], String> {
+    let list = v.get(key).and_then(Value::as_array).filter(|l| (min..=max).contains(&l.len()));
+    list.map(Vec::as_slice).ok_or_else(|| format!("{at}.{key} must be a list of {min} to {max} {what}"))
+}
+
+fn distinct(mut all: Vec<&str>) -> bool {
+    let n = all.len();
+    all.sort_unstable();
+    all.dedup();
+    all.len() == n
+}
+
+/// The shape and limits of AskUserQuestion, for the `data.questions` of a question sent without waiting.
+pub fn check_questions(data: Option<&Value>) -> Result<(), String> {
+    let Some(data) = data.filter(|d| d.get("questions").is_some_and(|q| !q.is_null())) else { return Ok(()) };
+    if data.get("choices").is_some() {
+        return Err("give data.questions or data.choices, not both".into());
+    }
+    let questions = list(data, "questions", "data", "questions", (1, 4))?;
+    let mut asked = Vec::new();
+    for (i, q) in questions.iter().enumerate() {
+        let at = format!("data.questions[{i}]");
+        asked.push(words(q, "question", &at)?);
+        words(q, "header", &at)?;
+        if q.get("multiSelect").is_some_and(|m| !m.is_boolean()) {
+            return Err(format!("{at}.multiSelect must be true or false"));
+        }
+        let mut labels = Vec::new();
+        for (j, o) in list(q, "options", &at, "options", (2, 4))?.iter().enumerate() {
+            let at = format!("{at}.options[{j}]");
+            labels.push(words(o, "label", &at)?);
+            if let Some(key) = ["description", "preview"].into_iter().find(|k| o.get(k).is_some_and(|v| !v.is_string())) {
+                return Err(format!("{at}.{key} must be a text"));
+            }
+        }
+        if !distinct(labels) {
+            return Err(format!("{at}.options must have different labels"));
+        }
+    }
+    if !distinct(asked) {
+        return Err("data.questions must ask different questions".into());
+    }
+    Ok(())
+}
+
+/// What is stored of a `signal question`: with questions it is a form nobody is stopped on.
+pub fn sent_without_waiting(mut body: Value) -> Value {
+    if let Some(questions) = body.pointer("/data/questions").filter(|q| !q.is_null()).cloned() {
+        body["questions"] = questions;
+        body["no_wait"] = true.into();
+    }
+    body
 }
 
 pub const PLAN_TOOL: &str = "ExitPlanMode";

@@ -269,20 +269,13 @@ async fn open_form(env: &common::Env, thread: i64, kind: &str, payload: serde_js
 }
 
 #[tokio::test]
-async fn uc_takeover_3_a_message_over_a_button_question_is_never_held_and_carries_its_text() {
+async fn uc_takeover_3_a_message_over_a_button_question_leaves_it_open_and_is_held_like_any_other() {
     let env = holding_env().await;
-    let (thread, name) = busy_thread(&env).await;
-    let pasted = env.engine.sent(&name).len();
-    let id = open_form(&env, thread, "question", json!({"verb": "question", "text": "Which db?", "choices": []})).await;
+    let (thread, _) = busy_thread(&env).await;
+    open_form(&env, thread, "question", json!({"verb": "question", "text": "Which db?", "choices": []})).await;
     let out = say(&env, thread, "stop, use sqlite", None).await;
-    assert!(out["event_id"].as_i64().is_some() && out.get("held_id").is_none(), "{out}");
-    assert_eq!(out["overtaken"], json!([id]));
-    let sent = env.wait_sent(&name, pasted + 1).await;
-    assert!(sent[pasted].contains("stop, use sqlite") && sent[pasted].contains(&format!("Question #{id} was: \"Which db?\"")), "{}", sent[pasted]);
-    let (_, items) = env.call("GET", "/api/items", None).await;
-    assert!(items.as_array().unwrap().iter().all(|i| i["blocking"] != true), "{items}");
-    let again = say(&env, thread, "second", None).await;
-    assert!(again.get("overtaken").is_none(), "{again}");
+    assert!(out["held_id"].as_i64().is_some() && out.get("overtaken").is_none(), "{out}");
+    assert_eq!(nier::db::pending::count_open_for_thread(&env.state.pool, thread).await.unwrap(), 1);
 }
 
 #[tokio::test]

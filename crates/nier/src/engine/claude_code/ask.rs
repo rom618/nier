@@ -1,13 +1,37 @@
 use super::pane::is_rule;
+use crate::engine::DialogMiss;
 
 fn is_ask_title(line: &str) -> bool {
     let l = line.trim();
     l.starts_with("Ask · ") || l.starts_with("Ask  ")
 }
 
+const KEY_HINTS: [&str; 6] = ["to navigate", "to switch", "to toggle", "to select", "to confirm", "to submit"];
+
 pub fn dialog_shown(pane: &str) -> bool {
-    let footer = pane.lines().rev().find(|l| !l.trim().is_empty()).is_some_and(|l| l.contains("to navigate") && l.trim_end().ends_with("esc to cancel"));
-    footer && pane.lines().any(is_ask_title)
+    dialog_miss(pane).is_none()
+}
+
+pub fn dialog_miss(pane: &str) -> Option<DialogMiss> {
+    // A narrow pane wraps the footer or drops its first hints, so the last block is read as one line.
+    let mut block: Vec<&str> = pane.lines().rev().map(str::trim).skip_while(|l| l.is_empty()).take_while(|l| !l.is_empty()).collect();
+    block.reverse();
+    let footer = block.join(" ");
+    let title = pane.lines().any(is_ask_title);
+    let hints: String = KEY_HINTS.iter().map(|h| if footer.contains(h) { '1' } else { '0' }).collect();
+    let reason = if !footer.ends_with("esc to cancel") {
+        "no_cancel_at_end"
+    } else if !hints.contains('1') {
+        "no_key_hint"
+    } else if !title {
+        "no_ask_title"
+    } else {
+        return None;
+    };
+    let width = pane.lines().map(display_width).max().unwrap_or(0);
+    let below = pane.lines().rev().filter(|l| !l.trim().is_empty()).position(|l| l.to_lowercase().contains("to cancel"));
+    let up = below.map_or_else(|| "x".to_string(), |n| n.to_string());
+    Some(DialogMiss { reason, footer: format!("title{}.lines{}.width{width}.up{up}.hints{hints}", u8::from(title), block.len()) })
 }
 
 fn is_tool_block(block: &[&str]) -> bool {
@@ -168,6 +192,21 @@ mod tests {
 
     fn fixture(name: &str) -> String {
         std::fs::read_to_string(format!("{}/tests/fixtures/forms/tui/{name}", env!("CARGO_MANIFEST_DIR"))).unwrap()
+    }
+
+    #[test]
+    fn a_narrow_pane_that_drops_or_wraps_the_footer_hints_still_shows_the_question() {
+        for name in ["narrow-60", "narrow-34"] {
+            assert!(dialog_shown(&fixture(&format!("{name}.txt"))), "{name}");
+        }
+    }
+
+    #[test]
+    fn a_pane_not_read_as_a_question_says_why_without_any_of_its_text() {
+        let below = "  Ask · A\n\n  ↑/↓ to navigate · esc to cancel\n  secret words\n";
+        assert_eq!(dialog_miss(below), Some(DialogMiss { reason: "no_cancel_at_end", footer: "title1.lines2.width33.up1.hints100000".into() }));
+        assert_eq!(dialog_miss("  secret words\n\n  esc to cancel\n").unwrap().reason, "no_key_hint");
+        assert_eq!(dialog_miss("  secret words\n\n  enter to select · esc to cancel\n").unwrap().reason, "no_ask_title");
     }
 
     #[test]

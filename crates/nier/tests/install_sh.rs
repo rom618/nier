@@ -880,6 +880,33 @@ fn uc_install_24_uninstall_removes_what_install_added_and_keeps_nier_env_and_the
 }
 
 #[test]
+fn uc_install_30_uninstall_removes_the_cached_program_and_names_everything_it_leaves() {
+    let Some(env) = Env::new("f7f7f7f7f7f7") else { return };
+    install(&env, "f7f7f7f7f7f7");
+    let kept = [".cache/nier/bin/mine", ".cache/nier/topics/1/out/a.md", ".local/share/app.nier.client/state", ".cache/app.nier.client/state", ".claude.json.before-nier-42"];
+    for file in kept.iter().chain([&".cache/nier/bin/nier", &".cache/nier/bin/nier.tmp-7"]) {
+        std::fs::create_dir_all(env.path(file).parent().unwrap()).unwrap();
+        std::fs::write(env.path(file), "x").unwrap();
+    }
+    let before = fingerprint(&env.home);
+
+    let dry = env.run(&["uninstall", "--dry-run"], &[]);
+    assert_eq!(dry.code, Some(0), "{}{}", dry.out, dry.err);
+    assert!(dry.out.contains("would: remove ~/.cache/nier/bin/nier"), "{}", dry.out);
+    assert_eq!(fingerprint(&env.home), before);
+
+    let o = env.run(&["uninstall"], &[]);
+    assert_eq!(o.code, Some(0), "{}{}", o.out, o.err);
+    assert!(!env.path(".cache/nier/bin/nier").exists() && !env.path(".cache/nier/bin/nier.tmp-7").exists(), "{}", o.out);
+    for file in kept {
+        assert!(env.path(file).is_file(), "{file}: {}", o.out);
+    }
+    for left in ["left: ~/.cache/nier ", "left: ~/.local/share/app.nier.client ", "left: ~/.cache/app.nier.client ", "left: ~/.claude.json.before-nier-42 "] {
+        assert!(o.out.contains(left), "{left}: {}", o.out);
+    }
+}
+
+#[test]
 fn uc_install_25_uninstall_ends_the_programs_of_the_release_folder_and_a_dry_run_only_says_so() {
     let Some(env) = Env::new("f2f2f2f2f2f2") else { return };
     install(&env, "f2f2f2f2f2f2");

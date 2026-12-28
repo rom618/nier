@@ -507,3 +507,42 @@ async fn the_extra_text_is_refused_where_nothing_can_carry_it() {
     let (s, v) = env.call("POST", &format!("/api/items/{later}/answer"), Some(json!({"choice": "pg", "also": "x"}))).await;
     assert_eq!(s, 400, "{v}");
 }
+
+#[tokio::test]
+async fn uc_forms_13_an_answer_given_while_the_agent_shows_another_dialog_arrives_once_it_closes() {
+    let (env, topic, thread) = setup().await;
+    env.call("POST", &format!("/api/threads/{thread}/messages"), Some(json!({"text": "hi"}))).await;
+    env.wait_sent("nier-1", 2).await;
+    let v = json!({"verb": "question", "text": "Ship it?", "choices": [{"id": "y", "label": "Yes"}], "allow_other": true});
+    let pid = nier::services::pending::open(&env.state, thread, None, "question", &v).await.unwrap();
+    env.engine.set_input_box("nier-1", nier::engine::InputBox::Dialog);
+    let (_, list) = env.call("GET", &format!("/api/items?topic={topic}"), None).await;
+    let (s, v) = env.call("POST", &format!("/api/items/{}/answer", list[0]["id"]), Some(json!({"choice": "y"}))).await;
+    assert_eq!(s, 200, "{v}");
+    tokio::time::sleep(std::time::Duration::from_millis(800)).await;
+    assert_eq!(env.engine.sent("nier-1").len(), 2);
+    assert!(env.events(thread).await.iter().all(|e| e["body"]["delivery"] != "failed"), "{:?}", env.events(thread).await);
+    env.engine.set_input_box("nier-1", nier::engine::InputBox::Text(String::new()));
+    let sent = env.wait_sent("nier-1", 3).await;
+    assert!(sent[2].starts_with(&format!("Answer to question #{pid}: Yes")), "{sent:?}");
+}
+
+#[tokio::test]
+async fn an_answer_faster_than_its_item_still_closes_it_with_what_was_answered() {
+    let (env, topic, thread) = setup().await;
+    let form = two_questions()["tool_input"].clone();
+    let permission = json!({"tool_name": "Bash", "tool_input": {"command": "ls"}});
+    for (kind, payload, answer, line) in [
+        ("question", form, json!({"answers": both_answers()}), "Pick a color? -> Blue; Pick a shape? -> Square"),
+        ("question", json!({"text": "Which db?"}), json!({"choice": "sqlite"}), "sqlite"),
+        ("permission", permission.clone(), json!({"choice": "allow_always"}), "allowed always"),
+        ("permission", permission, json!({"allow": false}), "denied"),
+    ] {
+        let pool = &env.state.pool;
+        let id = nier::db::pending::insert(pool, thread, None, kind, &payload.to_string(), 1).await.unwrap();
+        nier::db::pending::answer(pool, id, &answer.to_string(), "person", 2).await.unwrap();
+        nier::services::pending::mirror_pending(&env.state, thread, id, kind, &payload).await.unwrap();
+        let item = nier::db::items::by_pending(pool, id).await.unwrap().unwrap();
+        assert_eq!(closed_line(&env, topic, item.id).await, line);
+    }
+}

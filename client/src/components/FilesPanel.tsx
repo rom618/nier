@@ -4,6 +4,7 @@ import type { FileEntry, FolderDir } from "../api/types";
 import { baseName, fmtSize, newestFirst, notBackedUp, previewKind, validUploadName } from "../logic/files";
 import { ageStr, minutesSince } from "../logic/format";
 import { openFile, openOnDesktop } from "../store/actions";
+import { useFilesStamp } from "../store/selectors";
 import { Btn, LinkBtn } from "./Primitives";
 
 type Lists = Partial<Record<FolderDir, FileEntry[]>>;
@@ -47,6 +48,7 @@ export function FilesPanel({ topic }: { topic: number }) {
   const picker = useRef<HTMLInputElement>(null);
   const live = useRef(topic);
   live.current = topic;
+  const stamp = useFilesStamp(topic);
 
   const load = useCallback(
     (dir: FolderDir) =>
@@ -64,9 +66,16 @@ export function FilesPanel({ topic }: { topic: number }) {
     setNote("");
     setConflict([]);
     setWorkOpen(false);
+  }, [topic]);
+
+  useEffect(() => {
     void load("outputs");
     void load("in");
-  }, [topic, load]);
+  }, [load, stamp]);
+
+  useEffect(() => {
+    if (workOpen) void load("work");
+  }, [load, stamp, workOpen]);
 
   const upload = async (files: File[]) => {
     setBusy(true);
@@ -171,11 +180,7 @@ export function FilesPanel({ topic }: { topic: number }) {
       <details
         className="fwork"
         open={workOpen}
-        onToggle={(e) => {
-          const open = (e.currentTarget as HTMLDetailsElement).open;
-          setWorkOpen(open);
-          if (open && !lists.work) void load("work");
-        }}
+        onToggle={(e) => setWorkOpen((e.currentTarget as HTMLDetailsElement).open)}
       >
         <summary>Work</summary>
         {workOpen && section("work", "")}

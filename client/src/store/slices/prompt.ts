@@ -30,7 +30,7 @@ import {
   typeFree,
   typeOther,
 } from "../../logic/promptForm";
-import { blockersOf } from "../selectors";
+import { blockersOf, formPlaced } from "../selectors";
 import { getState } from "../store";
 import { formOf, setForm } from "./nav";
 import { commitAnswer, dismissItem, setSending } from "./items";
@@ -50,7 +50,7 @@ function promptCtx() {
   const th = s.current;
   if (th === null) return null;
   const list = blockersOf(s, th);
-  const form = formOf(th);
+  const form = formPlaced(s, th);
   return { th, list, form, item: list[form.idx] as Item | undefined };
 }
 
@@ -283,7 +283,7 @@ export function denyPrompt(refuse = false) {
   const th = s.current;
   if (th === null) return;
   const list = blockersOf(s, th);
-  const form = formOf(th);
+  const form = formPlaced(s, th);
   const item = list[form.idx];
   if (!item) {
     const parents = [...new Set(list.flatMap((i) => (i.form ? [i.form.parent] : [])))];

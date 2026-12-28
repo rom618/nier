@@ -49,7 +49,7 @@ pub async fn rewind(state: &AppState, thread_id: i64, event_id: i64, dry_run: bo
     let text = serde_json::from_str::<Value>(&target.body_json).ok().and_then(|b| b.get("text").and_then(Value::as_str).map(str::to_string)).unwrap_or_default();
     let out = RewindOut { dry_run, hidden, text };
     let running_busy = state.busy(thread_id).await;
-    let busy = running_busy || state.lanes.busy(thread_id) || crate::db::pending::count_open_for_thread(&state.pool, thread_id).await? > 0;
+    let busy = running_busy || state.lanes.busy(thread_id) || crate::db::pending::count_waiting_for_thread(&state.pool, thread_id).await? > 0;
     if busy {
         return Err(ServiceError::Conflict("the agent is working; rewind when it is idle".into()));
     }

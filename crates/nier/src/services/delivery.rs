@@ -153,7 +153,7 @@ async fn deliver_message(state: &AppState, thread_id: i64, event_id: i64, text: 
     let ok = result.is_ok();
     match result {
         Ok(()) => {
-            if crate::db::pending::count_open_for_thread(&state.pool, thread_id).await.unwrap_or(0) > 0
+            if crate::db::pending::count_waiting_for_thread(&state.pool, thread_id).await.unwrap_or(0) > 0
                 && let Err(e) = events_q::set_during_form(&state.pool, event_id).await
             {
                 tracing::warn!(error = %e, event_id, "during_form flag not written");

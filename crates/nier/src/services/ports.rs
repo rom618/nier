@@ -67,6 +67,7 @@ pub trait WorkerControl {
     async fn send_message_ids(&self, thread_id: i64, text: &str, client_ids: &[String]) -> ServiceResult<(EventView, bool)>;
     async fn send_with_context(&self, thread_id: i64, text: &str, context: &str) -> ServiceResult<EventView>;
     async fn send_from_app(&self, thread_id: i64, text: &str) -> ServiceResult<EventView>;
+    async fn send_answer(&self, thread_id: i64, answer: Option<&str>, context: &str) -> ServiceResult<EventView>;
     async fn send_raw(&self, thread_id: i64, text: &str, event: Append) -> ServiceResult<EventView>;
     async fn retire_thread(&self, thread_id: i64);
     async fn stop_thread(&self, thread_id: i64) -> ServiceResult<()>;
@@ -77,7 +78,7 @@ pub trait WorkerControl {
     async fn has_open_tool_call(&self, thread_id: i64) -> bool;
     async fn dialog_shown(&self, thread_id: i64) -> bool;
     async fn cut_subagents(&self, thread_id: i64) -> ServiceResult<Vec<SubAgentView>>;
-    async fn dialog_text(&self, thread_id: i64) -> ServiceResult<Option<String>>;
+    async fn dialog_text(&self, thread_id: i64) -> ServiceResult<Result<String, crate::engine::DialogMiss>>;
     async fn dismiss_dialog(&self, thread_id: i64) -> ServiceResult<()>;
     async fn compact(&self, thread_id: i64, focus: Option<&str>) -> ServiceResult<()>;
     async fn clear_context(&self, thread_id: i64) -> ServiceResult<()>;

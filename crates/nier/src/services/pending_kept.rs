@@ -18,7 +18,7 @@ pub async fn adopt_open_dialogs(state: &AppState) -> ServiceResult<usize> {
 
 pub async fn adopt_thread(state: &AppState, thread_id: i64) -> ServiceResult<bool> {
     let Some(running) = state.workers.get(thread_id) else { return Ok(false) };
-    if !state.dialog_shown(thread_id).await || q::count_open_for_thread(&state.pool, thread_id).await? > 0 {
+    if !state.dialog_shown(thread_id).await || q::count_waiting_for_thread(&state.pool, thread_id).await? > 0 {
         return Ok(false);
     }
     let Some(call) = events_q::open_ask_call(&state.pool, thread_id).await? else { return Ok(false) };

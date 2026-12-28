@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { Item, Topic } from "../api/types";
-import { canAddThread, chatMissing, filterNeeds, isChatTopic, isRunTopic, kindTarget, listedTopics, needsArea, newTopicSlot, openCount, scriptLabel, sortTopics, sourceLabel, todoGroups, topicLabel } from "./topics";
+import { canAddThread, chatMissing, filterNeeds, isChatTopic, isRunTopic, kindTarget, listedTopics, needsArea, newTopicSlot, noTopicYet, openCount, scriptLabel, sortTopics, sourceLabel, todoGroups, topicLabel } from "./topics";
 
 const t = (id: number, last: number, started = true): Topic => ({
   id,
@@ -113,5 +113,16 @@ describe("new topic entry", () => {
     expect(canAddThread({ ...named("a"), kind: "general" })).toBe(false);
     expect(needsArea({ ...named("a"), kind: "task" })).toBe(true);
     expect(needsArea({ ...named("a"), kind: "area" })).toBe(false);
+  });
+});
+
+describe("noTopicYet", () => {
+  it("is true only once loaded, while nothing but Chat exists", () => {
+    const chat: Topic = { ...t(1, 1), kind: "chat" };
+    expect(noTopicYet([], true)).toBe(true);
+    expect(noTopicYet([chat], true)).toBe(true);
+    expect(noTopicYet([chat], false)).toBe(false);
+    expect(noTopicYet([chat, t(2, 2)], true)).toBe(false);
+    expect(noTopicYet([{ ...t(2, 2), state: "archived" }], true)).toBe(false);
   });
 });

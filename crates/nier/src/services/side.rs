@@ -3,11 +3,70 @@ use crate::db::{now_ms, topics as topics_q, transcripts as transcripts_q, worker
 use crate::engine::{EngineError, EngineEvent, EngineEventKind, Resume, WorkerHandle, WorkerSpec};
 use crate::error::{ServiceError, ServiceResult};
 use std::path::PathBuf;
+use std::sync::{Mutex, PoisonError};
 use std::time::Duration;
 use tokio::sync::mpsc;
 
 const QUESTION_MAX: usize = 4000;
 pub const SIDE_PREFIX: &str = "nier-btw-";
+pub const SPARE_PREFIX: &str = "nier-spare-";
+
+/// One throwaway worker started ahead: Claude Code takes seconds to load, and a question asked meanwhile waits for it.
+#[derive(Default)]
+pub struct SpareSlot(Mutex<Slot>);
+
+#[derive(Default)]
+enum Slot {
+    #[default]
+    Empty,
+    Starting,
+    Ready(Box<WorkerSpec>),
+}
+
+impl SpareSlot {
+    fn swap(&self, to: Slot, when: impl Fn(&Slot) -> bool) -> Option<Slot> {
+        let mut slot = self.0.lock().unwrap_or_else(PoisonError::into_inner);
+        when(&slot).then(|| std::mem::replace(&mut *slot, to))
+    }
+
+    fn take(&self, when: impl Fn(&WorkerSpec) -> bool) -> Option<WorkerSpec> {
+        match self.swap(Slot::Empty, |s| matches!(s, Slot::Ready(spec) if when(spec))) {
+            Some(Slot::Ready(spec)) => Some(*spec),
+            _ => None,
+        }
+    }
+}
+
+fn same_program(a: &WorkerSpec, b: &WorkerSpec) -> bool {
+    (&a.cwd, &a.model, &a.perm_mode, &a.env) == (&b.cwd, &b.model, &b.perm_mode, &b.env)
+}
+
+/// Starts the next spare like `used`, and stops it when no question came within `spare_ms`.
+fn start_spare(state: &AppState, used: WorkerSpec) {
+    let wait = Duration::from_millis(state.config.spare_ms);
+    if wait.is_zero() || state.spare.swap(Slot::Starting, |s| matches!(s, Slot::Empty)).is_none() {
+        return;
+    }
+    let state = state.clone();
+    tokio::spawn(async move {
+        let name = format!("{SPARE_PREFIX}{}", now_ms());
+        let spec = WorkerSpec { settings_dir: state.config.workers_dir.join(&name), name: name.clone(), bootstrap: None, ..used };
+        state.workers.hold_side(&name);
+        if let Err(e) = state.engine.start(spec.clone()).await {
+            tracing::warn!(error = %e, "no spare worker: the next question starts its own");
+            state.spare.swap(Slot::Empty, |_| true);
+            return drop_worker(&state, &spec);
+        }
+        state.spare.swap(Slot::Ready(Box::new(spec)), |_| true);
+        tokio::time::sleep(wait).await;
+        if let Some(spec) = state.spare.take(|s| s.name == name) {
+            if let Err(e) = state.engine.stop(&WorkerHandle { name }).await {
+                tracing::warn!(error = %e, "spare worker not stopped");
+            }
+            drop_worker(&state, &spec);
+        }
+    });
+}
 
 pub fn side_prompt(nonce: &str, question: &str) -> String {
     format!("[side question {nonce}] {question}")
@@ -99,26 +158,53 @@ pub async fn throwaway(state: &AppState, name: String, model: &str, prompt: &str
         ephemeral: true,
         confine: None,
     };
-    one_turn(state, spec, prompt, &chat, crate::engine::EngineKind::DEFAULT.id(), thread, wait).await
+    let next = spec.clone();
+    let spec = match state.spare.take(|s| same_program(s, &spec)) {
+        Some(spare) if state.engine.alive(&WorkerHandle { name: spare.name.clone() }).await => spare,
+        Some(dead) => {
+            drop_worker(state, &dead);
+            spec
+        }
+        None => spec,
+    };
+    let answer = one_turn(state, spec, prompt, &chat, crate::engine::EngineKind::DEFAULT.id(), thread, wait).await;
+    start_spare(state, next);
+    answer
+}
+
+fn drop_worker(state: &AppState, spec: &WorkerSpec) {
+    state.workers.release_side(&spec.name);
+    if let Err(e) = std::fs::remove_dir_all(&spec.settings_dir)
+        && e.kind() != std::io::ErrorKind::NotFound
+    {
+        tracing::warn!(error = %e, dir = %spec.settings_dir.display(), "side question settings not removed");
+    }
 }
 
 /// Runs a throwaway worker for one answer to `prompt` (its bootstrap), then stops it and removes its settings; its session is Nier's own, tied to `thread_id`.
 pub async fn one_turn(state: &AppState, spec: WorkerSpec, prompt: &str, topic: &topics_q::TopicRow, engine: &str, thread_id: i64, timeout: Duration) -> ServiceResult<String> {
-    let (name, settings_dir) = (spec.name.clone(), spec.settings_dir.clone());
-    state.workers.hold_side(&name);
-    let answer = run(state, spec, prompt, topic, engine, thread_id, timeout).await;
-    state.workers.release_side(&name);
-    if let Err(e) = std::fs::remove_dir_all(&settings_dir)
-        && e.kind() != std::io::ErrorKind::NotFound
-    {
-        tracing::warn!(error = %e, dir = %settings_dir.display(), "side question settings not removed");
-    }
+    state.workers.hold_side(&spec.name);
+    let answer = run(state, spec.clone(), prompt, topic, engine, thread_id, timeout).await;
+    drop_worker(state, &spec);
     answer
 }
 
 async fn run(state: &AppState, spec: WorkerSpec, prompt: &str, topic: &topics_q::TopicRow, engine: &str, thread_id: i64, timeout: Duration) -> ServiceResult<String> {
     let began = std::time::Instant::now();
-    let handle = state.engine.start(spec).await.map_err(|e| match e {
+    let started = match spec.bootstrap {
+        Some(_) => state.engine.start(spec).await,
+        None => {
+            let handle = WorkerHandle { name: spec.name };
+            match state.engine.send(&handle, prompt).await {
+                Ok(()) => Ok(handle),
+                Err(e) => {
+                    state.engine.kill(&handle.name).await.ok();
+                    Err(e)
+                }
+            }
+        }
+    };
+    let handle = started.map_err(|e| match e {
         EngineError::NotReady(secs) => ServiceError::Timeout(format!("the side question's Claude Code did not start within {secs} s (start phase, {} ms)", began.elapsed().as_millis())),
         e => ServiceError::Internal(format!("side question failed: {e}")),
     })?;

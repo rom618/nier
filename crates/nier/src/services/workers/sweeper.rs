@@ -32,7 +32,7 @@ pub async fn sweep_once(state: &AppState, now: i64) -> SweepReport {
             report.died += 1;
             continue;
         }
-        let waiting_on_user = crate::db::pending::count_open_for_thread(&state.pool, running.thread_id).await.unwrap_or(0) > 0;
+        let waiting_on_user = crate::db::pending::count_waiting_for_thread(&state.pool, running.thread_id).await.unwrap_or(0) > 0;
         let waiting = waiting_on_user || crate::services::warming::no_service(state, &running.engine, now);
         let tick = running.apply(WorkerEvent::SweepTick { waiting, disk_full, stuck_secs: state.config.stuck_secs }, now);
         if tick.stuck {

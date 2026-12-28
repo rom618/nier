@@ -50,3 +50,12 @@ Fixtures live in `crates/nier/tests/fixtures/forms/`: one `<name>.json` per form
   is sent with the Review, not on its pick. Cancel sends nothing of it; the draft survives changing tab
   and topic, not a reload, and is cleared once sent. In the box digits, arrows and Space type, Enter
   submits, Shift+Enter breaks the line, Tab leaves it; coming to Review does not put the cursor in it.
+- UC-forms-13 (integration) `signal question` with `data.questions` (the shape and limits of
+  AskUserQuestion) is a form nobody is stopped on: the call returns at once with the form's ids, the person
+  sees the same form, and the answer arrives as a message naming the question, after any dialog the agent is
+  showing. Several can be open; the agent withdraws one with `item-done`, and an answer on its way wins.
+  Ending the turn, a new session, compaction and a restart leave it open. A wrong shape is refused with what
+  is wrong.
+- UC-forms-14 (unit, e2e) A form arriving after another is added behind it, with the count ("2 forms"), and
+  moves nothing being filled in: the question, the picks, the typed text and the Review stay. Submit sends
+  every complete form, each as its own answer; a half-filled one does not hold the others back.

@@ -72,6 +72,9 @@ following; [setup](../setup.md#windows)).
   it stops with `an update is running` and changes nothing.
 - UC-install-29 Uninstall refuses a `NIER_UPDATE_DIR` that is relative, holds the home folder or
   holds no release, before changing anything.
+- UC-install-30 Uninstall removes the copy of the program that the server made in
+  `~/.cache/nier/bin` and nothing else there, then names each thing it leaves that exists, one
+  `left:` line each: the cache, the folders of the desktop window, the copies of `~/.claude.json`.
 
 ## Windows
 

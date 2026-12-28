@@ -310,9 +310,10 @@ impl Engine for FakeEngine {
         read
     }
 
-    async fn dialog_text(&self, handle: &WorkerHandle) -> EngineResult<Option<String>> {
+    async fn dialog_text(&self, handle: &WorkerHandle) -> EngineResult<Result<String, DialogMiss>> {
         let shown = self.boxes.lock().unwrap().get(&handle.name) == Some(&InputBox::Dialog);
-        Ok(shown.then(|| self.dialog_texts.lock().unwrap().get(&handle.name).cloned().unwrap_or_default()))
+        let text = shown.then(|| self.dialog_texts.lock().unwrap().get(&handle.name).cloned().unwrap_or_default());
+        Ok(text.ok_or_else(|| DialogMiss::bare("no_dialog")))
     }
 
     async fn stop(&self, handle: &WorkerHandle) -> EngineResult<()> {

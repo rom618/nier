@@ -5072,6 +5072,9 @@ components:
           type:
           - string
           - 'null'
+        no_wait:
+          type: boolean
+          description: 'A question nobody is stopped on: a message leaves it open.'
         origin:
           type:
           - string
@@ -5334,6 +5337,11 @@ components:
           - 'null'
         text:
           type: string
+        unseen:
+          type: array
+          items:
+            type: integer
+            format: int64
     MessageOut:
       type: object
       properties:

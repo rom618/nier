@@ -1,6 +1,6 @@
 import { useEffect } from "react";
-import { setRail } from "../store/actions";
-import { useCurrent } from "../store/selectors";
+import { setModal, setRail } from "../store/actions";
+import { useCurrent, useFirstTopic } from "../store/selectors";
 import { useStore } from "../store/store";
 import { AgentColumn, AgentView, useAgentsOpen } from "./AgentColumn";
 import { ChatEdges } from "./ChatEdges";
@@ -9,6 +9,7 @@ import { Composer } from "./composer/Composer";
 import { FindBar } from "./FindBar";
 import { MarginLater } from "./LaterList";
 import { Messages } from "./Messages";
+import { Btn } from "./Primitives";
 import { Rail } from "./Rail";
 import { WalkBar } from "./WalkBar";
 
@@ -22,6 +23,7 @@ export function ChatScreen() {
   const loadError = useStore((s) => s.loadError);
   const othersCount = useStore((s) => s.items.filter((t) => t.topic_id !== cur?.topic.id).length);
   const agOpen = useAgentsOpen();
+  const first = useFirstTopic();
 
   useEffect(() => {
     if (!othersCount && rail) setRail(false);
@@ -36,6 +38,15 @@ export function ChatScreen() {
         {agSel && <AgentView />}
         {cur && events ? (
           <Messages thread={cur.thread.id} events={events} activity={activity} />
+        ) : first ? (
+          <div className="thread nothing" id="thread">
+            <div className="firsttopic">
+              <div className="sysline">A topic is one piece of work, with its own conversation and files.</div>
+              <Btn variant="primary" id="firstTopic" onClick={() => setModal("newTopic")}>
+                Create your first topic
+              </Btn>
+            </div>
+          </div>
         ) : (
           <div className="thread" id="thread">
             <div className="inner">

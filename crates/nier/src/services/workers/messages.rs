@@ -135,6 +135,15 @@ pub(super) async fn send_as(state: &AppState, thread_id: i64, text: &str, origin
     Ok(send_as_ids(state, thread_id, text, origin, context, &[]).await?.0)
 }
 
+/// The answer to a question: typed by the person, or the app's word that they gave none.
+pub async fn send_answer(state: &AppState, thread_id: i64, answer: Option<&str>, context: &str) -> ServiceResult<EventView> {
+    let (text, origin, context) = match answer {
+        Some(text) => (text, Origin::Person, Some(context)),
+        None => (context, Origin::App, None),
+    };
+    Ok(send_as_ids(state, thread_id, text, origin, context, &[]).await?.0)
+}
+
 pub(super) async fn send_as_ids(state: &AppState, thread_id: i64, text: &str, origin: Origin, context: Option<&str>, client_ids: &[String]) -> ServiceResult<(EventView, bool)> {
     state.disk.ensure_room()?;
     validate_message(text)?;
@@ -150,7 +159,7 @@ pub enum Posted {
     Held(i64),
 }
 
-pub async fn post_message(state: &AppState, thread_id: i64, text: &str, now: bool, client_id: Option<&str>) -> ServiceResult<Posted> {
+pub async fn post_message(state: &AppState, thread_id: i64, text: &str, now: bool, client_id: Option<&str>, unseen: &[i64]) -> ServiceResult<Posted> {
     let ids: Vec<String> = client_id.map(str::to_string).into_iter().collect();
     if let Some(cid) = client_id {
         if cid.chars().count() > 64 {
@@ -166,7 +175,7 @@ pub async fn post_message(state: &AppState, thread_id: i64, text: &str, now: boo
     state.disk.ensure_room()?;
     validate_message(text)?;
     let thread = topics_q::get_thread(&state.pool, thread_id).await?.ok_or(ServiceError::NotFound)?;
-    let overtaken = if matches!(thread.state.as_str(), "done" | "paused") { Vec::new() } else { crate::services::pending_overtake::overtake_thread(state, thread_id).await? };
+    let overtaken = if matches!(thread.state.as_str(), "done" | "paused") { Vec::new() } else { crate::services::pending_overtake::overtake_thread(state, thread_id, unseen).await? };
     if overtaken.is_empty() && !now && !text.starts_with('!') && crate::services::held::should_hold(state, &thread).await? {
         return held_unless_sent(state, thread_id, text, client_id).await;
     }

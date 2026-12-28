@@ -51,6 +51,7 @@ pub struct Parser {
     link: Link,
     model: String,
     errors: u64,
+    reported: Option<(String, String)>,
     summaries: Summaries,
 }
 
@@ -87,6 +88,7 @@ fn fail_kind(error: &Value) -> FailKind {
         "usageLimitExceeded" => FailKind::Quota,
         "unauthorized" => FailKind::SignedOut,
         "sandboxError" => FailKind::NoSandbox,
+        _ if signed_out(text(error, "message")) => FailKind::SignedOut,
         _ => FailKind::Other,
     }
 }
@@ -95,9 +97,21 @@ fn change_kind(change: &Value) -> &str {
     change.get("kind").map(|k| text(k, "type")).unwrap_or("")
 }
 
+fn signed_out(message: &str) -> bool {
+    message.contains("401 Unauthorized")
+}
+
+/// Codex's error as the conversation says it; a refused sign-in also says what to do.
+fn said(prefix: &str, message: &str) -> String {
+    if signed_out(message) {
+        return format!("Codex is not signed in on this computer: run \"codex login\" in a terminal. Codex: {message}");
+    }
+    format!("{prefix}: {message}")
+}
+
 impl Parser {
     pub fn new(session: String, scope: String, link: Link) -> Self {
-        Self { session, scope, link, model: String::new(), errors: 0, summaries: Summaries::default() }
+        Self { session, scope, link, model: String::new(), errors: 0, reported: None, summaries: Summaries::default() }
     }
 
     fn server_request(&mut self, id: &Value, method: &str) -> Vec<EngineEvent> {
@@ -109,9 +123,9 @@ impl Parser {
         let method = id.as_i64().and_then(|i| lock(&self.link.methods).remove(&i));
         if let Some(error) = v.get("error") {
             let uuid = format!("codex:{}:rpc:{id}", self.scope);
-            let message = format!("Codex refused {}: {}", method.unwrap_or("a request"), text(error, "message"));
+            let message = said(&format!("Codex refused {}", method.unwrap_or("a request")), text(error, "message"));
             return match method {
-                Some("turn/start") => vec![failed(uuid, FailKind::Other, message), ev(None, None, EngineEventKind::TurnEnd)],
+                Some("turn/start") => vec![failed(uuid, fail_kind(error), message), ev(None, None, EngineEventKind::TurnEnd)],
                 _ => vec![notice(uuid, message)],
             };
         }
@@ -148,7 +162,9 @@ impl Parser {
             "thread/tokenUsage/updated" => self.usage(turn_id, &params["tokenUsage"]),
             "error" if params.get("willRetry").and_then(Value::as_bool) == Some(false) => {
                 self.errors += 1;
-                vec![failed(format!("codex:{}:{turn_id}:error:{}", self.session, self.errors), fail_kind(&params["error"]), format!("Codex error: {}", text(&params["error"], "message")))]
+                let message = text(&params["error"], "message");
+                self.reported = Some((turn_id.to_string(), message.to_string()));
+                vec![failed(format!("codex:{}:{turn_id}:error:{}", self.session, self.errors), fail_kind(&params["error"]), said("Codex error", message))]
             }
             _ => Vec::new(),
         }
@@ -169,7 +185,11 @@ impl Parser {
             "completed" => vec![ev(None, ts, EngineEventKind::TurnEnd)],
             "failed" => {
                 let message = turn.get("error").map(|e| text(e, "message")).filter(|m| !m.is_empty()).unwrap_or("the turn failed");
-                vec![failed(format!("{base}:failed"), fail_kind(&turn["error"]), format!("Codex: {message}")), ev(None, ts, EngineEventKind::TurnEnd)]
+                let end = ev(None, ts, EngineEventKind::TurnEnd);
+                if self.reported.as_ref().is_some_and(|(t, m)| t == text(turn, "id") && m == message) {
+                    return vec![end];
+                }
+                vec![failed(format!("{base}:failed"), fail_kind(&turn["error"]), said("Codex", message)), end]
             }
             "interrupted" => vec![ev(Some(format!("{base}:interrupted")), ts, EngineEventKind::UserText { text: INTERRUPTED.into() })],
             _ => Vec::new(),
@@ -509,6 +529,31 @@ mod tests {
         assert!(retry.is_empty());
         let fatal = feed(&mut p, json!({"method": "error", "params": {"threadId": S, "turnId": "t1", "willRetry": false, "error": {"message": "stream closed"}}}));
         assert_eq!(kinds(&fatal), vec![&EngineEventKind::Failed { kind: FailKind::Other, text: "Codex error: stream closed".into() }]);
+    }
+
+    #[test]
+    fn a_signed_out_codex_is_said_once_per_try_with_what_to_do() {
+        let (mut p, link) = parser();
+        let raw = "unexpected status 401 Unauthorized: Missing bearer or basic authentication in header";
+        let said = EngineEventKind::Failed { kind: FailKind::SignedOut, text: format!("Codex is not signed in on this computer: run \"codex login\" in a terminal. Codex: {raw}") };
+        for turn in ["t1", "t2"] {
+            let mut e = feed(&mut p, json!({"method": "error", "params": {"threadId": S, "turnId": turn, "willRetry": false, "error": {"message": raw}}}));
+            e.extend(feed(&mut p, json!({"method": "turn/completed", "params": {"threadId": S, "turn": {"id": turn, "items": [], "status": "failed", "error": {"message": raw}}}})));
+            assert_eq!(kinds(&e), vec![&said, &EngineEventKind::TurnEnd], "{turn}");
+        }
+        let alone = feed(&mut p, json!({"method": "turn/completed", "params": {"threadId": S, "turn": {"id": "t3", "items": [], "status": "failed", "error": {"message": raw}}}}));
+        assert_eq!(kinds(&alone), vec![&said, &EngineEventKind::TurnEnd]);
+        link.methods.lock().unwrap().insert(5, "turn/start");
+        let refused = feed(&mut p, json!({"id": 5, "error": {"code": -32600, "message": raw}}));
+        assert_eq!(kinds(&refused), vec![&said, &EngineEventKind::TurnEnd]);
+    }
+
+    #[test]
+    fn the_error_of_a_failed_turn_is_shown_once() {
+        let (mut p, _) = parser();
+        let mut e = feed(&mut p, json!({"method": "error", "params": {"threadId": S, "turnId": "t1", "willRetry": false, "error": {"message": "stream closed"}}}));
+        e.extend(feed(&mut p, json!({"method": "turn/completed", "params": {"threadId": S, "turn": {"id": "t1", "items": [], "status": "failed", "error": {"message": "stream closed"}}}})));
+        assert_eq!(kinds(&e), vec![&EngineEventKind::Failed { kind: FailKind::Other, text: "Codex error: stream closed".into() }, &EngineEventKind::TurnEnd]);
     }
 
     #[test]

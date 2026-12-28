@@ -6,7 +6,7 @@ use crate::db::{now_ms, topics as topics_q};
 use crate::error::{ServiceError, ServiceResult};
 use crate::services::bugs::{self, BugContext, BugKind};
 use crate::services::message::{check_length, with_also};
-use crate::services::model::turn::is_shell;
+use crate::services::form_view::permission_summary;
 use crate::services::pending_preface;
 use crate::services::stream::StreamMsg;
 use serde::{Deserialize, Serialize};
@@ -60,22 +60,6 @@ pub fn normalize_choices(data: Option<&Value>) -> Vec<Choice> {
             _ => None,
         })
         .collect()
-}
-
-pub fn permission_summary(payload: &Value) -> String {
-    let tool = payload.get("tool_name").and_then(Value::as_str).unwrap_or("tool");
-    let input = payload.get("tool_input").unwrap_or(&Value::Null);
-    if let Some(d) = input.get("description").and_then(Value::as_str).filter(|d| !d.trim().is_empty()) {
-        return d.trim().to_string();
-    }
-    let first = ["command", "file_path", "pattern", "url", "path"]
-        .iter()
-        .find_map(|k| input.get(*k).and_then(Value::as_str))
-        .or_else(|| input.as_object().and_then(|o| o.values().find_map(Value::as_str)))
-        .unwrap_or("");
-    let short: String = first.chars().take(60).collect();
-    let verb = if is_shell(tool) { "Run" } else { "Use" };
-    format!("{verb} {tool}: {short}")
 }
 
 impl From<PendingRow> for PendingView {
@@ -146,7 +130,7 @@ pub const WHY_GIVEN_UP: &str = "Claude Code stopped waiting for your answer and 
 const DIALOG_AFTER_HOOK_MS: u64 = 3000;
 
 pub fn held_by_hook(row: &PendingRow) -> bool {
-    row.kind == "permission" || serde_json::from_str::<Value>(&row.payload_json).is_ok_and(|p| p.get("questions").is_some())
+    row.kind == "permission" || serde_json::from_str::<Value>(&row.payload_json).is_ok_and(|p| p.get("questions").is_some() && p.get("no_wait").is_none())
 }
 
 pub fn expired_notice(summary: &str, why: &str) -> String {
@@ -172,13 +156,15 @@ pub async fn expire(state: &AppState, row: PendingRow, why: &str) -> ServiceResu
     Ok(())
 }
 
-pub async fn withdraw(state: &AppState, id: i64, reason: &str) -> ServiceResult<()> {
-    let Some(row) = q::get(&state.pool, id).await? else { return Ok(()) };
-    if q::answer(&state.pool, id, &json!({"withdrawn": reason}).to_string(), "agent", now_ms()).await? {
-        state.pending_waiters.take(id);
-        state.bus.send(StreamMsg::Pending { pending_id: id, thread_id: row.thread_id, kind: row.kind, open: false });
+/// False when an answer got there first.
+pub async fn withdraw(state: &AppState, id: i64, reason: &str) -> ServiceResult<bool> {
+    let Some(row) = q::get(&state.pool, id).await? else { return Ok(true) };
+    if !q::answer(&state.pool, id, &json!({"withdrawn": reason}).to_string(), "agent", now_ms()).await? {
+        return Ok(false);
     }
-    Ok(())
+    state.pending_waiters.take(id);
+    state.bus.send(StreamMsg::Pending { pending_id: id, thread_id: row.thread_id, kind: row.kind, open: false });
+    Ok(true)
 }
 
 pub async fn expire_for_worker(state: &AppState, worker_id: i64) -> ServiceResult<()> {
@@ -383,7 +369,7 @@ pub async fn answer_with_also(state: &AppState, id: i64, a: AnswerIn, also: Opti
     }
     let payload: Value = serde_json::from_str(&row.payload_json).unwrap_or(Value::Null);
     let plan = crate::services::form_view::is_plan(&payload);
-    let permission_allow = if plan { crate::services::form_view::plan_allows(a.choice.as_deref()).or_else(|| permission_allow(&a)) } else { permission_allow(&a) };
+    let permission_allow = allows(&payload, &a);
     check_answer(&row, &payload, &a, permission_allow)?;
     let is_form = row.kind == "question" && payload.get("questions").is_some();
     state.disk.ensure_room()?;
@@ -423,25 +409,15 @@ pub async fn answer_with_also(state: &AppState, id: i64, a: AnswerIn, also: Opti
                     tracing::warn!(error = %e, pending_id = id, "the question dialog was not closed before the answers were sent");
                 }
                 let (paste, context) = form_answers_paste(id, &payload, &a);
-                match paste {
-                    Some(text) => state.send_with_context(row.thread_id, &text, &context).await.is_ok(),
-                    None => state.send_from_app(row.thread_id, &context).await.is_ok(),
-                }
+                state.send_answer(row.thread_id, paste.as_deref(), &context).await.is_ok()
             }
         },
         _ => {
             let text = with_also(question_answer_text(id, &payload, &a), also);
-            state.send_with_context(row.thread_id, &text, &question_context(id, &payload)).await.is_ok()
+            state.send_answer(row.thread_id, Some(&text), &question_context(id, &payload)).await.is_ok()
         }
     };
-    let line = match (row.kind.as_str(), permission_allow) {
-        ("permission", Some(true)) if a.choice.as_deref() == Some(ALLOW_ALWAYS) => "allowed always".to_string(),
-        ("permission", Some(true)) => "allowed".to_string(),
-        ("permission", Some(false)) if plan => "kept planning".to_string(),
-        ("permission", _) => "denied".to_string(),
-        _ if is_form => form_answers_text(&a),
-        _ => a.choice.clone().or(a.text.clone()).unwrap_or_default(),
-    };
+    let line = answered_line(&row.kind, &payload, &a);
     let decision = match permission_allow {
         Some(true) => "allow",
         Some(false) => "deny",
@@ -450,6 +426,21 @@ pub async fn answer_with_also(state: &AppState, id: i64, a: AnswerIn, also: Opti
     tracing::info!(target: "applog", component = "pending", thread = row.thread_id, worker = row.worker_id, pending = id, kind = row.kind.as_str(), decision, delivered, ms_waited = (now_ms() - row.created).max(0), "pending answered");
     close_for_pending(state, id, &line, crate::db::items::By::Person).await?;
     Ok(AnswerOut { answered: true, delivered })
+}
+
+fn allows(payload: &Value, a: &AnswerIn) -> Option<bool> {
+    if crate::services::form_view::is_plan(payload) { crate::services::form_view::plan_allows(a.choice.as_deref()).or_else(|| permission_allow(a)) } else { permission_allow(a) }
+}
+
+fn answered_line(kind: &str, payload: &Value, a: &AnswerIn) -> String {
+    match (kind, allows(payload, a)) {
+        ("permission", Some(true)) if a.choice.as_deref() == Some(ALLOW_ALWAYS) => "allowed always".to_string(),
+        ("permission", Some(true)) => "allowed".to_string(),
+        ("permission", Some(false)) if crate::services::form_view::is_plan(payload) => "kept planning".to_string(),
+        ("permission", _) => "denied".to_string(),
+        ("question", _) if payload.get("questions").is_some() => form_answers_text(a),
+        _ => a.choice.clone().or(a.text.clone()).unwrap_or_default(),
+    }
 }
 
 async fn remember_rules(state: &AppState, thread_id: i64, payload: &Value) -> ServiceResult<()> {
@@ -574,8 +565,14 @@ pub async fn mirror_pending(state: &AppState, thread_id: i64, pending_id: i64, k
     if let Some(row) = q::get(&state.pool, pending_id).await?
         && let Some(answer) = row.answer_json.as_deref().filter(|_| row.answered.is_some())
     {
-        let line = if answer.contains("overtaken") { OVERTAKEN_LINE } else { "closed" };
-        close_for_pending(state, pending_id, line, By::Person).await?;
+        // The answer can land before the item exists, so this close may be the only one.
+        let stored: Value = serde_json::from_str(answer).map_err(|e| ServiceError::Internal(e.to_string()))?;
+        let gone = if stored.get("overtaken").is_some() { Some(OVERTAKEN_LINE) } else { stored.get("expired").or(stored.get("withdrawn")).map(|_| "closed") };
+        let line = match gone {
+            Some(line) => line.to_string(),
+            None => answered_line(kind, payload, &serde_json::from_value(stored).map_err(|e| ServiceError::Internal(e.to_string()))?),
+        };
+        close_for_pending(state, pending_id, &line, By::Person).await?;
     }
     Ok(())
 }

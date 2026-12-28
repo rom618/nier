@@ -4,7 +4,7 @@ use nier::services::auto_items::PREFIX;
 use serde_json::{Value, json};
 use std::time::Duration;
 
-const REPLY: &str = "It is fixed and tested.\n\nDo you want me to deploy to prod now? Yes or no.\nYou still have to warn Robin.";
+const REPLY: &str = "It is fixed and tested.\n\nAre we ready to deploy to prod now? Yes or no.\nYou still have to warn Robin.";
 
 async fn auto_env() -> common::Env {
     let env = common::env_with(|c| c.auto_items = true).await;
@@ -97,7 +97,7 @@ async fn a_question_left_in_the_reply_becomes_an_item_an_action_does_not_and_the
         &env,
         &name,
         json!({"items": [
-            {"kind": "question", "text": "Deploy to prod now?", "quote": "Do you want me to deploy to prod now?", "answer": "yes_no", "choices": ["Yes", "No"]},
+            {"kind": "question", "text": "Deploy to prod now?", "quote": "Are we ready to deploy to prod now?", "answer": "yes_no", "choices": ["Yes", "No"]},
             {"kind": "todo", "text": "Warn Robin", "quote": "You still have to warn Robin."},
         ]}),
     );
@@ -108,7 +108,7 @@ async fn a_question_left_in_the_reply_becomes_an_item_an_action_does_not_and_the
     let final_event = env.events(t).await.into_iter().rev().find(|e| e["kind"] == "assistant_text").unwrap()["id"].clone();
     let q = list.iter().find(|i| i["kind"] == "question").unwrap();
     assert_eq!((q["text"].as_str(), q["blocking"].as_bool(), q["origin"].as_str()), (Some("Deploy to prod now?"), Some(true), Some("auto")));
-    assert_eq!((q["body"].as_str(), &q["event_id"]), (Some("Do you want me to deploy to prod now?"), &final_event));
+    assert_eq!((q["body"].as_str(), &q["event_id"]), (Some("Are we ready to deploy to prod now?"), &final_event));
     assert_eq!(q["choices"], json!([{"id": "Yes", "label": "Yes"}, {"id": "No", "label": "No"}]));
 
     let id = q["id"].as_i64().unwrap();
@@ -125,8 +125,8 @@ async fn the_text_of_an_item_is_never_cut() {
     let (t, worker) = busy(&env, "job").await;
     end_turn(&env, &worker, REPLY);
     let name = classifier(&env, 1).await;
-    let long = format!("Do you want me to deploy {}?", "to prod now ".repeat(10).trim_end());
-    haiku_says(&env, &name, json!({"items": [{"kind": "question", "text": long, "quote": "Do you want me to deploy to prod now?", "answer": "open"}]}));
+    let long = format!("Are we ready to deploy {}?", "to prod now ".repeat(10).trim_end());
+    haiku_says(&env, &name, json!({"items": [{"kind": "question", "text": long, "quote": "Are we ready to deploy to prod now?", "answer": "open"}]}));
     let list = wait_items(&env, t, 1).await;
     assert_eq!(list[0]["text"].as_str(), Some(long.as_str()));
     assert_eq!(list[0]["short"].as_str(), Some(nier::services::items::short_of(&long).as_str()));
@@ -143,7 +143,7 @@ async fn a_yes_no_question_gets_two_buttons_and_other_and_a_badly_typed_one_is_d
         &env,
         &name,
         json!({"items": [
-            {"kind": "question", "text": "Deploy to prod now?", "quote": "Do you want me to deploy to prod now?", "answer": "yes_no", "choices": ["Yes", "No"]},
+            {"kind": "question", "text": "Deploy to prod now?", "quote": "Are we ready to deploy to prod now?", "answer": "yes_no", "choices": ["Yes", "No"]},
             {"kind": "question", "text": "When?", "quote": "Options: A) yes, B) no, C) tomorrow.", "answer": "options", "choices": ["Tomorrow"]},
             {"kind": "todo", "text": "Warn Robin", "quote": "You still have to warn Robin."},
         ]}),
@@ -172,7 +172,7 @@ async fn what_an_open_item_already_covers_is_not_made_twice() {
     end_turn(&env, &worker, REPLY);
     let name = classifier(&env, 1).await;
     assert!(env.engine.spec(&name).unwrap().bootstrap.unwrap().contains(&format!("- #{} [later] Deploy  to prod?\n", open.id)), "the open items are listed for Haiku");
-    haiku_says(&env, &name, json!({"items": [{"kind": "question", "text": "deploy to prod?", "quote": "Do you want me to deploy to prod now?", "answer": "open"}]}));
+    haiku_says(&env, &name, json!({"items": [{"kind": "question", "text": "deploy to prod?", "quote": "Are we ready to deploy to prod now?", "answer": "open"}]}));
     classifier_done(&env, &name).await;
     assert_eq!(items(&env, t).await.len(), 1, "no second item");
 }
@@ -193,7 +193,7 @@ async fn an_open_item_of_another_thread_of_the_topic_covers_it_too() {
     end_turn(&env, &worker, REPLY);
     let name = classifier(&env, 1).await;
     assert!(env.engine.spec(&name).unwrap().bootstrap.unwrap().contains(&format!("- #{} [later] Deploy  to prod?\n", open.id)), "the topic's open items are listed for Haiku");
-    haiku_says(&env, &name, json!({"items": [{"kind": "question", "text": "deploy to prod?", "quote": "Do you want me to deploy to prod now?", "answer": "open"}]}));
+    haiku_says(&env, &name, json!({"items": [{"kind": "question", "text": "deploy to prod?", "quote": "Are we ready to deploy to prod now?", "answer": "open"}]}));
     classifier_done(&env, &name).await;
     assert_eq!(items(&env, t).await.len(), 0, "nothing new in this thread");
     assert_eq!(items(&env, other.id).await.len(), 1);
@@ -302,7 +302,7 @@ async fn an_item_made_by_another_thread_of_the_topic_during_the_turn_does_not_st
     assert_eq!(items(&env, other.id).await.len(), 1);
     end_turn(&env, &worker, REPLY);
     let name = classifier(&env, 1).await;
-    haiku_says(&env, &name, json!({"items": [{"kind": "question", "text": "Deploy to prod now?", "quote": "Do you want me to deploy to prod now?", "answer": "yes_no", "choices": ["Yes", "No"]}]}));
+    haiku_says(&env, &name, json!({"items": [{"kind": "question", "text": "Deploy to prod now?", "quote": "Are we ready to deploy to prod now?", "answer": "yes_no", "choices": ["Yes", "No"]}]}));
     let list = wait_items(&env, t, 1).await;
     assert_eq!(list[0]["kind"], "question");
 }
@@ -322,7 +322,7 @@ async fn a_classifier_that_did_not_start_is_retried_once_and_makes_its_items_onc
     assert!(classifiers(&env).is_empty() && items(&env, t).await.is_empty());
     env.engine.set_not_ready(false);
     let name = classifier(&env, 1).await;
-    haiku_says(&env, &name, json!({"items": [{"kind": "question", "text": "Deploy to prod now?", "quote": "Do you want me to deploy to prod now?", "answer": "open"}]}));
+    haiku_says(&env, &name, json!({"items": [{"kind": "question", "text": "Deploy to prod now?", "quote": "Are we ready to deploy to prod now?", "answer": "open"}]}));
     wait_items(&env, t, 1).await;
     classifier_done(&env, &name).await;
     tokio::time::sleep(Duration::from_millis(500)).await;
@@ -381,13 +381,171 @@ async fn the_retry_does_nothing_when_a_newer_reply_exists() {
     assert!(classifiers(&env).len() <= 1, "only the newer reply may be classified, not the old one again");
 }
 
+const SURE: &str = "It is corrected and tested.\n\n**Do you want me to publish the page?** No rush.";
+
+fn read_as(text: &str, choices: [&str; 2]) -> Value {
+    json!({"items": [{"kind": "question", "text": text, "quote": "Do you want me to publish the page?", "answer": "yes_no", "choices": choices}]})
+}
+
+#[tokio::test]
+async fn a_sure_question_shows_within_two_seconds_and_the_models_reading_corrects_it_in_place() {
+    let env = auto_env().await;
+    let (t, worker) = busy(&env, "job").await;
+    let ended = std::time::Instant::now();
+    end_turn(&env, &worker, SURE);
+    let shown = wait_items(&env, t, 1).await.remove(0);
+    assert!(ended.elapsed() < Duration::from_secs(2), "{:?}", ended.elapsed());
+    assert_eq!((shown["text"].as_str(), shown["origin"].as_str(), shown["blocking"].as_bool()), (Some("Do you want me to publish the page?"), Some("auto"), Some(true)));
+    assert_eq!(shown["choices"], json!([{"id": "Yes", "label": "Yes"}, {"id": "No", "label": "No"}]));
+    let name = classifier(&env, 1).await;
+    assert!(env.engine.spec(&name).unwrap().bootstrap.unwrap().contains("Open items of this conversation:\n(none)"), "the model reads the reply as if nothing was shown");
+    haiku_says(&env, &name, read_as("Publish the corrected home page?", ["No (recommended)", "Yes"]));
+    classifier_done(&env, &name).await;
+    let list = items(&env, t).await;
+    assert_eq!(list.len(), 1);
+    assert_eq!((&list[0]["id"], list[0]["text"].as_str()), (&shown["id"], Some("Publish the corrected home page?")));
+    assert_eq!(list[0]["choices"], shown["choices"], "the buttons do not move under the pointer");
+}
+
+#[tokio::test]
+async fn a_sure_question_the_model_does_not_keep_stays() {
+    for answered in [false, true] {
+        let env = auto_env().await;
+        let (t, worker) = busy(&env, "job").await;
+        end_turn(&env, &worker, SURE);
+        let id = wait_items(&env, t, 1).await[0]["id"].as_i64().unwrap();
+        let name = classifier(&env, 1).await;
+        if answered {
+            let (s, v) = env.call("POST", &format!("/api/items/{id}/answer"), Some(json!({"choice": "Yes"}))).await;
+            assert_eq!(s, 200, "{v}");
+        }
+        haiku_says(&env, &name, json!({"items": []}));
+        classifier_done(&env, &name).await;
+        let row = nier::db::items::get(&env.state.pool, id).await.unwrap().unwrap();
+        let expected = if answered { ("closed", Some("person")) } else { ("open", None) };
+        assert_eq!((row.state.as_str(), row.closed_by.as_deref()), expected);
+    }
+}
+
+#[tokio::test]
+async fn the_same_question_found_in_other_words_joins_the_shown_item_and_another_one_is_added() {
+    let env = auto_env().await;
+    let (t, worker) = busy(&env, "job").await;
+    end_turn(&env, &worker, &format!("{SURE}\n\nIn short, do we publish this page? And do we keep the old images?"));
+    let id = wait_items(&env, t, 1).await[0]["id"].clone();
+    let name = classifier(&env, 1).await;
+    haiku_says(
+        &env,
+        &name,
+        json!({"items": [
+            {"kind": "question", "text": "Publish the page?", "quote": "In short, do we publish this page?", "answer": "yes_no", "choices": ["Yes", "No"]},
+            {"kind": "question", "text": "Keep the old images?", "quote": "And do we keep the old images?", "answer": "yes_no", "choices": ["Yes", "No"]},
+        ]}),
+    );
+    classifier_done(&env, &name).await;
+    let mut list = items(&env, t).await;
+    list.sort_by_key(|i| i["id"].as_i64());
+    assert_eq!(list.iter().map(|i| i["text"].as_str().unwrap()).collect::<Vec<_>>(), ["Publish the page?", "Keep the old images?"]);
+    assert_eq!(list[0]["id"], id);
+}
+
+#[tokio::test]
+async fn a_shown_question_the_model_reads_as_an_open_item_of_the_topic_is_withdrawn() {
+    let env = auto_env().await;
+    let (t, worker) = busy(&env, "job").await;
+    let topic_id = nier::db::topics::get_thread(&env.state.pool, t).await.unwrap().unwrap().topic_id;
+    let open = nier::db::items::NewItem { kind: "later".into(), text: "Publish the page?".into(), short: "Publish the page?".into(), topic_id: Some(topic_id), thread_id: Some(t), ..Default::default() };
+    let kept = nier::db::items::insert(&env.state.pool, &open, 1).await.unwrap();
+    end_turn(&env, &worker, SURE);
+    wait_items(&env, t, 2).await;
+    let name = classifier(&env, 1).await;
+    haiku_says(&env, &name, read_as("Publish the page?", ["Yes", "No"]));
+    classifier_done(&env, &name).await;
+    assert_eq!(items(&env, t).await.iter().map(|i| i["id"].as_i64().unwrap()).collect::<Vec<_>>(), [kept.id]);
+}
+
+#[tokio::test]
+async fn a_thread_with_an_open_question_waits_for_the_model() {
+    let env = auto_env().await;
+    let (t, worker) = busy(&env, "job").await;
+    let topic_id = nier::db::topics::get_thread(&env.state.pool, t).await.unwrap().unwrap().topic_id;
+    nier::db::items::insert(
+        &env.state.pool,
+        &nier::db::items::NewItem { kind: "question".into(), text: "Put the page online?".into(), short: "Put the page online?".into(), topic_id: Some(topic_id), thread_id: Some(t), ..Default::default() },
+        1,
+    )
+    .await
+    .unwrap();
+    end_turn(&env, &worker, SURE);
+    let name = classifier(&env, 1).await;
+    assert_eq!(items(&env, t).await.len(), 1, "only the model tells a repeated question");
+    haiku_says(&env, &name, json!({"items": []}));
+    classifier_done(&env, &name).await;
+    assert_eq!(items(&env, t).await.len(), 1);
+}
+
+fn spares(env: &common::Env) -> Vec<String> {
+    env.engine.names().into_iter().filter(|n| n.starts_with(nier::services::side::SPARE_PREFIX)).collect()
+}
+
+async fn spare_env(spare_ms: u64) -> common::Env {
+    let env = common::env_with(|c| {
+        c.auto_items = true;
+        c.spare_ms = spare_ms;
+    })
+    .await;
+    nier::services::topics::ensure_chat(&env.state).await.unwrap();
+    env
+}
+
+async fn first_spare(env: &common::Env, worker: &str) -> String {
+    end_turn(env, worker, "With pleasure.");
+    let name = classifier(env, 1).await;
+    haiku_says(env, &name, json!({"items": []}));
+    for _ in 0..400 {
+        if let Some(spare) = spares(env).pop() {
+            return spare;
+        }
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
+    panic!("no spare worker was started");
+}
+
+#[tokio::test]
+async fn the_next_reply_is_read_by_the_worker_started_ahead() {
+    let env = spare_env(60_000).await;
+    let (t, worker) = busy(&env, "job").await;
+    let spare = first_spare(&env, &worker).await;
+    assert!(env.engine.spec(&spare).unwrap().bootstrap.is_none() && env.engine.sent(&spare).is_empty(), "it waits without a question: no model use");
+    tokio::time::sleep(Duration::from_millis(50)).await;
+    env.call("POST", &format!("/api/threads/{t}/messages"), Some(json!({"text": "and then?"}))).await;
+    env.wait_sent(&worker, 3).await;
+    end_turn(&env, &worker, REPLY);
+    let sent = env.wait_sent(&spare, 1).await;
+    assert!(sent[0].contains(REPLY), "{sent:?}");
+    haiku_says(&env, &spare, json!({"items": [{"kind": "question", "text": "Deploy?", "quote": "Are we ready to deploy to prod now?", "answer": "open"}]}));
+    wait_items(&env, t, 1).await;
+    classifier_done(&env, &spare).await;
+    assert_eq!(classifiers(&env).len(), 1, "no worker of its own for the second reply");
+}
+
+#[tokio::test]
+async fn a_worker_started_ahead_and_not_used_is_stopped() {
+    let env = spare_env(200).await;
+    let (_, worker) = busy(&env, "job").await;
+    let spare = first_spare(&env, &worker).await;
+    classifier_done(&env, &spare).await;
+    assert_eq!(spares(&env), [spare], "and none replaces it");
+    assert!(env.engine.sent(&spares(&env)[0]).is_empty());
+}
+
 /// Language cases: a classifier that first answers in French to an English reply.
 #[tokio::test]
 async fn a_question_in_another_language_is_asked_again_and_the_second_answer_makes_the_item() {
     let env = auto_env().await;
     let (t, worker) = busy(&env, "job").await;
     end_turn(&env, &worker, REPLY);
-    let answer = |text: &str, choices: [&str; 2]| json!({"items": [{"kind": "question", "text": text, "quote": "Do you want me to deploy to prod now?", "answer": "yes_no", "choices": choices}]});
+    let answer = |text: &str, choices: [&str; 2]| json!({"items": [{"kind": "question", "text": text, "quote": "Are we ready to deploy to prod now?", "answer": "yes_no", "choices": choices}]});
     let first = classifier(&env, 1).await;
     haiku_says(&env, &first, answer("Veux-tu que je le déploie sur le serveur ?", ["Oui", "Non"]));
     let second = classifier(&env, 2).await;

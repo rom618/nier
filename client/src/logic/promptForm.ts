@@ -23,6 +23,9 @@ export interface FormState {
   msg?: string;
   rcur?: number;
   note?: string;
+  at?: number;
+  review?: boolean;
+  rows?: number;
 }
 
 export const initialForm = (): FormState => ({ idx: 0, answers: {} });
@@ -103,6 +106,20 @@ export function answerText(item: Item, form: FormState): string {
   const c = choicesOf(item)[a?.sel ?? -1];
   if (!c) return "";
   return c.free ? (a.free ?? "").trim() : c.label;
+}
+
+/** Where the person is, by item and not by rank: forms arrive and leave around it. */
+export function placed(form: FormState, items: Item[]): FormState {
+  const i = form.review ? (isLone(items) ? 0 : items.length) : items.findIndex((x) => x.id === form.at);
+  const idx = i < 0 ? form.idx : i;
+  // The Review cursor counts answers, then Submit and Cancel: those two move with the number of answers.
+  const below = form.review && form.rcur !== undefined && form.rows !== undefined && form.rcur >= form.rows;
+  if (below && form.rows !== items.length) return { ...form, idx, rcur: form.rcur! + items.length - form.rows!, rows: items.length };
+  return idx === form.idx ? form : { ...form, idx };
+}
+
+export function pinned(form: FormState, items: Item[]): FormState {
+  return { ...form, at: items[form.idx]?.id, review: (items.length > 0 && !isLone(items) && form.idx >= items.length) || undefined, rows: items.length };
 }
 
 export function go(form: FormState, count: number, delta: number): FormState {
@@ -218,6 +235,7 @@ export function moveReview(form: FormState, count: number, dir: 1 | -1): FormSta
 export const reviewCursor = (form: FormState, count: number): number => form.rcur ?? count;
 
 export function firstGap(items: Item[], form: FormState): number | null {
+  if (formSends(items, form).length || readyAnswers(items, form).length) return null;
   const started = new Set(items.filter((i) => i.form && isAnswered(i, form)).map((i) => i.form!.parent));
   const inStarted = items.findIndex((i) => i.form && started.has(i.form.parent) && !isAnswered(i, form));
   if (inStarted >= 0) return inStarted;

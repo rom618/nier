@@ -36,6 +36,9 @@ pub fn validate(verb: &Verb, text: &str, data: Option<&Value>) -> Result<(), Str
             return Err(format!("data.{key} is required for {}", verb.name));
         }
     }
+    if verb.name == "question" {
+        crate::services::form_view::check_questions(data)?;
+    }
     if verb.name == "propose-kind" && !matches!(data.and_then(|d| d.get("kind")).and_then(Value::as_str), Some("area" | "task" | "general")) {
         return Err("data.kind must be area, task or general".into());
     }
@@ -232,8 +235,8 @@ pub async fn press(state: &AppState, worker: &WorkerRow, verb: &str, text: &str,
     if verb == "question" {
         conversation::append(state, Append { thread_id: worker.thread_id, kind: "button", role: "assistant", body: body.clone(), internal: false, source_uuid: None, ts: None }).await?;
         state.bus.send(StreamMsg::Button { thread_id: worker.thread_id, verb: verb.to_string(), text: text.to_string() });
-        let id = pending::open(state, worker.thread_id, Some(worker.id), "question", &body).await?;
-        return Ok(json!({"shown": true, "pending_id": id}));
+        let id = pending::open(state, worker.thread_id, Some(worker.id), "question", &crate::services::form_view::sent_without_waiting(body)).await?;
+        return Ok(json!({"shown": true, "pending_id": id, "item_id": items_q::by_pending(&state.pool, id).await?.map(|i| i.id)}));
     }
     let mut route_target: Option<(Option<i64>, Option<String>, String)> = None;
     if verb == "propose-route" {

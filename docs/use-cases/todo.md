@@ -105,7 +105,12 @@ Actor: the user through the client or the agent route, unless noted. The import 
   asking the person to report later ("dis-moi quand", "let me know when") makes nothing; the person wrote
   again before Haiku answered and nothing is made; internal turns, interrupted turns, the Chat topic
   and sort runs are never classified. `/auto-items off` (or `on`) in a thread turns it off (on) for
-  its topic; it is on by default. The worker rules say that work with a step only the
+  its topic; it is on by default. A yes/no question that plain rules recognise surely (a direct opener,
+  French or English, no "or", no quotation, no question of the thread already open) is an item at once, before Haiku
+  answers; Haiku's reading then replaces its text in place (its yes/no buttons do not move), also when
+  it finds the same question in other words; a shown question Haiku does not find stays. Only one that Haiku reads as
+  an item already open is withdrawn. After a reading, the next throwaway worker is started ahead and waits 10
+  minutes for a question, then stops. The worker rules say that work with a step only the
   person can do stays with the agent, which asks for that step in the chat; `todo-for-you` is for a
   step the person asked to be reminded of or put off.
 - UC-todo-8 (client step, e2e) the topic list shows open counts, the blocking mark, the "needs you"

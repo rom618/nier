@@ -88,7 +88,7 @@ impl Engine for MultiEngine {
         self.route(&handle.name).input_box(handle).await
     }
 
-    async fn dialog_text(&self, handle: &WorkerHandle) -> EngineResult<Option<String>> {
+    async fn dialog_text(&self, handle: &WorkerHandle) -> EngineResult<Result<String, DialogMiss>> {
         self.route(&handle.name).dialog_text(handle).await
     }
 

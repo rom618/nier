@@ -482,7 +482,7 @@ test.describe("ask forms", () => {
     await expect(page.locator("#prompt .ptab", { hasText: "Database" })).toBeVisible();
   });
 
-  test("UC-takeover-4: a form arriving while you type waits for 15 s without typing, then covers the box", async ({ page }) => {
+  test("UC-takeover-4: a form arriving while you type waits for 10 s without typing, then covers the box", async ({ page }) => {
     await start(page);
     await openTopic(page, "nier");
     await pauseClock(page);
@@ -491,7 +491,7 @@ test.describe("ask forms", () => {
     await post(page, "/dev/item", { topic_id: 5, item: FORM });
     await page.waitForTimeout(700);
     await expect(page.locator("#prompt .ptab", { hasText: "Database" })).toHaveCount(0);
-    await page.clock.fastForward(14000);
+    await page.clock.fastForward(8000);
     await page.waitForTimeout(300);
     await expect(page.locator("#prompt .ptab", { hasText: "Database" })).toHaveCount(0);
     await page.clock.fastForward(2000);

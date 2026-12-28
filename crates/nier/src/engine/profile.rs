@@ -199,7 +199,7 @@ static PROFILES: [EngineProfile; 4] = [
         kind: EngineKind::Agy,
         id: "agy",
         label: "Antigravity",
-        shown: "Gemini",
+        shown: "Antigravity",
         setting: "NIER_AGY_BIN",
         program: |c| &c.agy_bin,
         name_prefix: super::agy::app::NAME_PREFIX,

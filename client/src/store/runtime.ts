@@ -18,7 +18,7 @@ export const rt = {
   liveStamps: {} as Record<string, number>,
   liveCounter: 0,
   waitLast: null as string | null,
-  inFlight: new Map<number, { thread: number; text: string; shell: boolean; now: boolean; clientId: string; remember: boolean; hidden?: number[] }>(),
+  inFlight: new Map<number, { thread: number; text: string; shell: boolean; now: boolean; clientId: string; remember: boolean; hidden?: number[]; unseen?: number[] }>(),
   resumeTimer: undefined as ReturnType<typeof setInterval> | undefined,
   shown: new Map<string, number>(),
   onLive: null as (() => void) | null,

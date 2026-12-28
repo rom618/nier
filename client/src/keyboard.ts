@@ -35,7 +35,7 @@ import {
   walkStep,
   openWaitItem,
 } from "./store/actions";
-import { blockersOf, currentThread } from "./store/selectors";
+import { blockersOf, currentThread, formPlaced } from "./store/selectors";
 
 let lastEsc = 0;
 let altTimer: ReturnType<typeof setTimeout> | undefined;
@@ -68,7 +68,7 @@ export function promptKey(e: KeyboardEvent): boolean {
   const thread = s.current;
   const list = blockersOf(s, thread);
   const n = list.length;
-  const form = (thread !== null && s.forms[thread]) || initialForm();
+  const form = thread === null ? initialForm() : formPlaced(s, thread);
   const k = e.key;
   const digit = digitOf(e);
   const target = e.target as HTMLElement | null;
