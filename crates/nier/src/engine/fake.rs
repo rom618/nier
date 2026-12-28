@@ -156,9 +156,13 @@ impl FakeEngine {
 
     pub fn push(&self, name: &str, kind: EngineEventKind) {
         let uuid = self.next_uuid();
+        self.push_event(name, EngineEvent::new(uuid, kind));
+    }
+
+    pub fn push_event(&self, name: &str, event: EngineEvent) {
         let tx = self.workers.lock().unwrap().get(name).map(|w| w.tx.clone());
         if let Some(tx) = tx {
-            let _ = tx.try_send(EngineEvent::new(uuid, kind));
+            let _ = tx.try_send(event);
         }
     }
 

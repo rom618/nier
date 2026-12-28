@@ -20,10 +20,16 @@ right topic only when I agree.
 - UC-chat-9 (unit) A card for an existing topic goes to its last active open thread, the one
   `message_topic` would pick; a paused thread is skipped.
 - UC-chat-10 (unit) Chat sends nothing to a topic without a card: `message_topic` from Chat is
-  refused, and so is adding or moving an agent to-do into another topic, or handing a to-do of
-  another topic to its sessions; each refusal says to use propose-route. Topics keep all of these.
+  refused, and so is adding or moving an agent to-do into another topic, handing a to-do of
+  another topic to its sessions, or dating, rewording or reopening an agent to-do there; each
+  refusal says to use propose-route. Chat still closes such a to-do. Topics keep all of these.
 - UC-chat-11 (unit) Chat's topic lines, at its start and in `topic_list`, give the goal, or the
   three most recent thread titles when there is none, and where the topic stands: waiting for you,
   working or quiet. A private topic's line adds neither.
+- UC-chat-12 (unit, live) Chat cannot do a topic's work itself: its worker is refused file writes
+  outside its own folders, changes to a repository, builds, installs, deploys and the tools that
+  start agents, and its start text does not say how to work on a repository. A topic's worker
+  starts as before. This holds for a
+  Claude Code worker only, and a script or inline code that writes elsewhere is not caught.
 - Failure: Not now sends nothing; propose-route from a non-Chat worker is 400; Chat never takes a
   slot and is hidden from the switcher.

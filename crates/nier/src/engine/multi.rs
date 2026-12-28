@@ -136,7 +136,7 @@ mod tests {
     async fn names_route_to_the_right_engine() {
         let (a, b, c, d) = (Arc::new(FakeEngine::new()), Arc::new(FakeEngine::new()), Arc::new(FakeEngine::new()), Arc::new(FakeEngine::new()));
         let multi = MultiEngine::new(a.clone(), b.clone(), c.clone(), d.clone());
-        let spec = |name: &str| WorkerSpec { effort: None, name: name.into(), cwd: "/tmp".into(), model: "m".into(), perm_mode: "auto".into(), env: vec![], settings_dir: "/tmp/w".into(), bootstrap: None, extra_dirs: vec![], allow_rules: vec![], resume: None, ephemeral: false };
+        let spec = |name: &str| WorkerSpec { effort: None, name: name.into(), cwd: "/tmp".into(), model: "m".into(), perm_mode: "auto".into(), env: vec![], settings_dir: "/tmp/w".into(), ..Default::default() };
         multi.start(spec("nier-1")).await.unwrap();
         multi.start(spec("nier-pi-2")).await.unwrap();
         multi.start(spec("nier-codex-3")).await.unwrap();

@@ -105,6 +105,8 @@ paths:
               schema:
                 $ref: '#/components/schemas/ItemOut'
         '400': {}
+        '403':
+          description: Chat giving an agent to-do to another topic
         '404': {}
         '409': {}
   /api/agent/items/{id}/close:
@@ -160,7 +162,7 @@ paths:
                 $ref: '#/components/schemas/ItemOut'
         '400': {}
         '403':
-          description: an imported TODO line
+          description: an imported TODO line, or an agent to-do of another topic touched from Chat
         '404': {}
         '409':
           description: the item is not open
@@ -189,7 +191,7 @@ paths:
               schema:
                 $ref: '#/components/schemas/ItemOut'
         '403':
-          description: an imported TODO line
+          description: an imported TODO line, or an agent to-do of another topic touched from Chat
         '404': {}
         '409': {}
   /api/agent/items/{id}/update:
@@ -218,7 +220,7 @@ paths:
                 $ref: '#/components/schemas/ItemOut'
         '400': {}
         '403':
-          description: an imported TODO line
+          description: an imported TODO line, or an agent to-do of another topic touched from Chat
         '404': {}
         '409':
           description: the item is not open, or a partial topic name is ambiguous

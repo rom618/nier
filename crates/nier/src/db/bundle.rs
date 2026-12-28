@@ -8,13 +8,15 @@ use std::path::Path;
 pub type JsonRow = Map<String, Value>;
 pub type Tx = Transaction<'static, Sqlite>;
 
-pub const EXPORT_TABLES: [&str; 14] = [
+pub const EXPORT_TABLES: [&str; 16] = [
     "topics",
     "threads",
     "transcripts",
     "events",
     "events_fts",
     "workers",
+    "agent_runs",
+    "agent_run_events",
     "pending",
     "items",
     "item_links",
@@ -69,6 +71,8 @@ fn filter(table: &str, topics: &[i64]) -> String {
         "threads" => format!("topic_id IN ({t})"),
         "transcripts" => format!("topic_id IN ({t}) OR thread_id IN ({threads})"),
         "events" => format!("thread_id IN ({threads})"),
+        "agent_runs" => format!("thread_id IN ({threads})"),
+        "agent_run_events" => format!("run_id IN (SELECT id FROM agent_runs WHERE thread_id IN ({threads}))"),
         "workers" => format!("session_id IS NOT NULL AND session_id <> '' AND thread_id IN ({threads})"),
         "pending" => format!("answered IS NOT NULL AND thread_id IN ({threads})"),
         "items" => format!("topic_id IN ({t}) OR thread_id IN ({threads})"),
@@ -82,6 +86,7 @@ fn filter(table: &str, topics: &[i64]) -> String {
 fn order(table: &str) -> &'static str {
     match table {
         "events" => "thread_id, seq",
+        "agent_run_events" => "run_id, seq",
         "topic_auto_items_off" => "topic_id",
         "item_links" => "item_id, after_id",
         _ => "id",

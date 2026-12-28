@@ -97,18 +97,20 @@ async fn build_state(config: Arc<Config>, boot: &nier::services::boot_status::Bo
     let secrets = [config.client_token_path.clone(), nier::cli::agent_key::default_key_file(), config.gate_secret_file.clone()];
     adapter.deny_rules = nier::engine::claude_code::adapter::secret_deny_rules(&secrets, dirs::home_opt().as_deref());
     adapter.disabled_plugins = config.worker_disabled_plugins.clone();
-    adapter.append_prompt_file = config.worker_append_prompt_file.clone();
     adapter.plugin_dirs = config.worker_plugin_dirs.clone();
     adapter.plugin_allow = nier::config::plugin_script_rules(&config.worker_plugin_dirs);
     adapter.nier_url = Some(format!("http://{}", config.http_addr));
     adapter.judge = config.permission_judge;
     let claude = Arc::new(ClaudeCodeEngine::new(tmux::runner(), adapter));
-    let pi_cfg = PiConfig::new(
+    let mut pi_cfg = PiConfig::new(
         config.pi_bin.clone(),
         config.pi_sessions_dir.clone(),
         worker_exe.clone(),
         config.socket_path.clone(),
     );
+    if let Some(dir) = std::env::var_os("PI_CODING_AGENT_DIR") {
+        pi_cfg.agent_dir = dir.into();
+    }
     let pi = Arc::new(PiEngine::new(tmux::runner(), pi_cfg));
     let codex_cfg = CodexConfig::new(config.codex_bin.clone(), config.workers_dir.clone(), worker_exe.clone(), config.socket_path.clone());
     let codex = Arc::new(CodexEngine::new(tmux::runner(), codex_cfg));
@@ -116,7 +118,6 @@ async fn build_state(config: Arc<Config>, boot: &nier::services::boot_status::Bo
     agy_cfg.hooks_file = config.agy_hooks.clone();
     agy_cfg.guard = config.agy_guard.clone();
     agy_cfg.context_command = config.agy_context_command.clone();
-    agy_cfg.append_prompt_file = config.worker_append_prompt_file.clone();
     if let nier::config::UsageConfig::Meter { url, key_path } = &config.usage {
         agy_cfg.meter = Some((url.clone(), key_path.clone()));
     }
@@ -125,6 +126,7 @@ async fn build_state(config: Arc<Config>, boot: &nier::services::boot_status::Bo
     let engine = Arc::new(MultiEngine::new(claude, pi, codex, agy));
     let mut state = AppState::new(pool, config.clone(), engine, nier::services::bugs::load_sink(&config.dsn_path));
     state.client_token = Arc::new(nier::services::auth::ensure_client_token(&config.client_token_path)?);
+    state.agent_rules = Arc::new(nier::services::agent_rules::agent_rules_from(config.agent_rules_file.as_deref()).unwrap_or_else(|e| nier::config::bad_setting("NIER_AGENT_RULES_FILE", &e)));
     Ok(state)
 }
 

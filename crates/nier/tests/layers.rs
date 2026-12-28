@@ -5,6 +5,7 @@ use std::path::Path;
 
 const RANKS: &[(&str, u8)] = &[
     ("agent", 6),
+    ("agent_rules", 2),
     ("agent_keys", 3),
     ("agent_log", 3),
     ("agent_spec", 6),
@@ -18,6 +19,7 @@ const RANKS: &[(&str, u8)] = &[
     ("bugs", 3),
     ("buttons", 6),
     ("change_log", 3),
+    ("chat_guard", 3),
     ("cli", 8),
     ("commands", 6),
     ("config", 0),

@@ -14,7 +14,7 @@ async fn env_with_programs(program: &str) -> common::Env {
         c.pi_bin = program.clone();
         c.codex_bin = program.clone();
         c.agy_bin = program;
-        c.models_command = Vec::new();
+        c.models_command = None;
     })
     .await
 }

@@ -1,3 +1,5 @@
+/// The command-line programs that start an agent.
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum EngineKind {
     ClaudeCode,

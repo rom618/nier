@@ -247,7 +247,7 @@ async fn a_cmd_script_is_refused_as_claude_before_anything_starts() {
     let tmux = Arc::new(FakeTmux::default());
     let script = dir.path().join("claude.cmd").to_string_lossy().into_owned();
     let engine = ClaudeCodeEngine::new(tmux.clone(), AdapterConfig::new(script, dir.path().join("p"), dir.path().join("w"), NIER.into(), dir.path().join("s")));
-    let spec = WorkerSpec { effort: None, name: "nier-1".into(), cwd: dir.path().into(), model: "m".into(), perm_mode: "auto".into(), env: vec![], settings_dir: dir.path().join("w1"), bootstrap: None, extra_dirs: vec![], allow_rules: vec![], resume: None, ephemeral: false };
+    let spec = WorkerSpec { effort: None, name: "nier-1".into(), cwd: dir.path().into(), model: "m".into(), perm_mode: "auto".into(), env: vec![], settings_dir: dir.path().join("w1"), ..Default::default() };
     let refused = engine.start(spec).await.unwrap_err();
     assert!(matches!(&refused, EngineError::Failed(why) if why.contains("claude.exe")), "{refused:?}");
     assert!(tmux.calls().is_empty());

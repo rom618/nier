@@ -1,5 +1,5 @@
 use crate::AppState;
-use crate::db::events::{self as events_q, MissingEcho};
+use crate::db::echoes::{self, MissingEcho};
 use crate::engine::{InputBox, Key};
 use crate::services::bugs::{self, BugContext, BugKind};
 use crate::services::conversation::{WHY_NOT_DELIVERED, publish};
@@ -82,7 +82,7 @@ async fn make_red(state: &AppState, running: &Running, row: &MissingEcho, repair
 
 pub async fn repair_thread(state: &AppState, running: &Running, now: i64, cutoff: i64) -> Repairs {
     let mut out = Repairs::default();
-    let rows = events_q::missing_echo(&state.pool, running.thread_id, cutoff).await.unwrap_or_default();
+    let rows = echoes::missing_echo(&state.pool, running.thread_id, cutoff).await.unwrap_or_default();
     let patience = state.config.undelivered_secs * 1000;
     for row in rows {
         if let (Some(repair), Some(at)) = (row.repair.as_deref(), row.repair_at) {
@@ -117,7 +117,7 @@ pub async fn repair_thread(state: &AppState, running: &Running, now: i64, cutoff
             }
         };
         tracing::info!(thread_id = running.thread_id, event_id = row.id, repair, "message with no echo repaired");
-        if let Err(e) = events_q::set_repair(&state.pool, row.id, repair, now).await {
+        if let Err(e) = echoes::set_repair(&state.pool, row.id, repair, now).await {
             bugs::report(state, BugKind::DbWriteFailed, None, &format!("repair mark not written: {e}")).await;
         }
         out.repaired += 1;

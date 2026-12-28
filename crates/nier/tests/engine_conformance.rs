@@ -114,7 +114,7 @@ fn name_prefixes_are_unique_and_route_back() {
     }
     let fakes: Vec<Arc<FakeEngine>> = (0..4).map(|_| Arc::new(FakeEngine::new())).collect();
     let multi = MultiEngine::new(fakes[0].clone(), fakes[1].clone(), fakes[2].clone(), fakes[3].clone());
-    let spec = |name: String| WorkerSpec { effort: None, name, cwd: "/tmp".into(), model: "m".into(), perm_mode: "auto".into(), env: vec![], settings_dir: "/tmp/w".into(), bootstrap: None, extra_dirs: vec![], allow_rules: vec![], resume: None, ephemeral: false };
+    let spec = |name: String| WorkerSpec { effort: None, name, cwd: "/tmp".into(), model: "m".into(), perm_mode: "auto".into(), env: vec![], settings_dir: "/tmp/w".into(), ..Default::default() };
     let rt = tokio::runtime::Builder::new_current_thread().build().unwrap();
     rt.block_on(async {
         for (slot, kind) in EngineKind::ALL.into_iter().enumerate() {

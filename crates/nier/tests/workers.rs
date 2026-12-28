@@ -33,6 +33,38 @@ async fn message_starts_worker_once_and_conversation_hides_bootstrap() {
 }
 
 #[tokio::test]
+async fn every_engines_worker_is_given_the_rules_as_written_and_its_rules_file_leaves_with_it() {
+    let dir = tempfile::tempdir().unwrap();
+    let source = dir.path().join("house.md");
+    std::fs::write(&source, "rule one\n").unwrap();
+    let path = source.clone();
+    let env = common::env_with(|c| c.worker_append_prompt_file = Some(path)).await;
+    for (engine, worker) in [("claude-code", "nier-1"), ("pi", "nier-pi-2"), ("codex", "nier-codex-3"), ("agy", "nier-agy-4")] {
+        let t = env.new_thread(engine).await;
+        env.call("POST", &format!("/api/threads/{t}/engine"), Some(json!({"engine": engine}))).await;
+        say(&env, t, "hi").await;
+        env.wait_events(t, 2).await;
+        assert_eq!(env.engine.spec(worker).unwrap().rules.as_deref(), Some("rule one"), "{engine}");
+    }
+    let worker_dir = env.state.config.workers_dir.join("1");
+    std::fs::create_dir_all(&worker_dir).unwrap();
+    std::fs::write(worker_dir.join("rules.md"), "rule one").unwrap();
+    env.engine.die("nier-1");
+    assert_eq!(workers::sweep_once(&env.state, nier::db::now_ms()).await.died, 1);
+    assert!(!worker_dir.join("rules.md").exists());
+}
+
+#[tokio::test]
+async fn an_unreadable_rules_file_stops_the_start() {
+    let env = common::env_with(|c| c.worker_append_prompt_file = Some(c.topics_dir.join("missing.md"))).await;
+    let t = env.new_thread("job").await;
+    let (_, v) = env.call("POST", &format!("/api/threads/{t}/messages"), Some(json!({"text": "hello"}))).await;
+    let failed = env.wait_delivery(t, v["event_id"].as_i64().unwrap(), "failed").await;
+    assert!(failed["body"]["error"].as_str().unwrap().contains("NIER_WORKER_APPEND_PROMPT_FILE"), "{failed}");
+    assert!(env.engine.names().is_empty());
+}
+
+#[tokio::test]
 async fn message_errors() {
     let env = common::env().await;
     let t = env.new_thread("job").await;
@@ -245,7 +277,7 @@ async fn died_worker_found_at_send_time_is_reported_too() {
 async fn orphan_session_is_killed_and_reported() {
     use nier::engine::{Engine, WorkerSpec};
     let env = common::env().await;
-    let spec = WorkerSpec { effort: None, name: "nier-99".into(), cwd: env.dir.path().into(), model: "m".into(), perm_mode: "auto".into(), env: vec![], settings_dir: env.dir.path().join("w"), bootstrap: None, extra_dirs: vec![], allow_rules: vec![], resume: None, ephemeral: false };
+    let spec = WorkerSpec { effort: None, name: "nier-99".into(), cwd: env.dir.path().into(), model: "m".into(), perm_mode: "auto".into(), env: vec![], settings_dir: env.dir.path().join("w"), ..Default::default() };
     env.engine.start(spec).await.unwrap();
     let report = workers::sweep_once(&env.state, nier::db::now_ms()).await;
     assert_eq!(report.orphans, 1);
@@ -1416,7 +1448,15 @@ async fn a_running_background_sub_agent_keeps_the_worker_from_an_idle_swap() {
 
 #[tokio::test]
 async fn resume_full_restarts_the_swapped_session_with_its_whole_context() {
-    let env = common::env_with(|c| c.idle_swap_secs = 0).await;
+    let dir = tempfile::tempdir().unwrap();
+    let source = dir.path().join("house.md");
+    std::fs::write(&source, "rule one").unwrap();
+    let path = source.clone();
+    let env = common::env_with(|c| {
+        c.idle_swap_secs = 0;
+        c.worker_append_prompt_file = Some(path);
+    })
+    .await;
     let t = env.new_thread("job").await;
     let path = format!("/api/threads/{t}/resume-full");
     let (s, v) = env.call("POST", &path, None).await;
@@ -1424,9 +1464,11 @@ async fn resume_full_restarts_the_swapped_session_with_its_whole_context() {
     say(&env, t, "remember 42").await;
     env.wait_events(t, 2).await;
     assert_eq!(workers::sweep_once(&env.state, nier::db::now_ms() + 1000).await.swapped, 1);
+    std::fs::write(&source, "rule two").unwrap();
     let (s, v) = env.call("POST", &path, None).await;
     assert_eq!((s.as_u16(), v["resumed"].as_bool()), (202, Some(true)), "{v}");
     let spec = env.engine.spec("nier-2").unwrap();
+    assert_eq!(spec.rules.as_deref(), Some("rule two"), "read at each start, resumes included");
     assert_eq!(spec.resume, Some(nier::engine::Resume { session: "session-nier-1".into(), fork: false }));
     assert_eq!(spec.bootstrap, None);
     let (s, v) = env.call("POST", &path, None).await;

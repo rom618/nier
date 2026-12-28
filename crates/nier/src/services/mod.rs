@@ -1,6 +1,7 @@
 pub mod agent;
 pub mod agent_keys;
 pub mod agent_log;
+pub mod agent_rules;
 pub mod applog;
 pub mod agent_spec;
 pub mod agent_threads;
@@ -17,6 +18,7 @@ pub mod boot_status;
 pub mod bootstrap;
 pub mod bugs;
 pub mod change_log;
+pub mod chat_guard;
 pub mod buttons;
 pub mod commands;
 pub mod conversation;

@@ -1,7 +1,13 @@
 mod common;
 use nier::db::workers as workers_q;
+use nier::engine::Engine;
+use nier::engine::claude_code::tmux::{FakeTmux, shell_quote};
+use nier::engine::claude_code::{AdapterConfig, ClaudeCodeEngine, confine};
+use nier::services::bootstrap::layout_paragraph;
 use nier::services::buttons;
 use serde_json::{Value, json};
+use std::sync::Arc;
+use std::time::Duration;
 
 async fn chat(env: &common::Env) -> (i64, i64) {
     nier::services::topics::ensure_chat(&env.state).await.unwrap();
@@ -68,6 +74,37 @@ async fn chat_worker_knows_the_active_topics_and_the_routing_rule() {
     assert!(boot.contains("do it here with that skill and send no route card") && boot.contains("try the skill first"), "{boot}");
     assert!(boot.contains("cleared after an hour of quiet") && boot.contains("history_search"), "{boot}");
     assert!(boot.contains("never call mcp__nier__message_topic") && !boot.contains("send its agent a message"), "{boot}");
+}
+
+#[tokio::test]
+async fn uc_chat_12_chat_is_held_to_its_folders() {
+    let env = common::env_with(|c| c.chat_denied_tools = vec!["mcp__helpers__spawn".into()]).await;
+    let thread = env.new_thread("photos").await;
+    warm(&env, thread).await;
+    let (_, chat_thread) = chat(&env).await;
+    warm(&env, chat_thread).await;
+    let photos = env.topic_folder("photos").await;
+    let specs: Vec<_> = env.engine.names().iter().map(|name| env.engine.spec(name).unwrap()).collect();
+    let (mut topic, mut held): (Vec<_>, Vec<_>) = specs.into_iter().partition(|spec| spec.cwd == photos);
+    let (topic, held) = (topic.remove(0), held.remove(0));
+    let repos = env.state.config.repos_dir.clone();
+    assert!(topic.confine.is_none() && topic.extra_dirs.contains(&repos));
+    let (boot, chat_boot) = (topic.bootstrap.unwrap(), held.bootstrap.unwrap());
+    let layout = layout_paragraph(&topic.cwd.to_string_lossy(), &topic.extra_dirs[0].to_string_lossy(), &repos.to_string_lossy());
+    assert!(boot.contains(&layout), "{boot}");
+    for word in ["git clone", "worktree add", "commit and push", &*repos.to_string_lossy()] {
+        assert!(!chat_boot.contains(word), "{word}: {chat_boot}");
+    }
+    assert!(chat_boot.contains("propose a card at once"), "{chat_boot}");
+    assert_eq!(held.extra_dirs.len(), 1, "no shared repositories");
+    let rules = held.confine.unwrap();
+    let edit = |dir: &std::path::Path| format!("Edit(/{}/**)", dir.to_string_lossy());
+    for rule in ["Agent", "Workflow", "mcp__helpers__spawn", "Bash(git commit *)", "Bash(git -C * push)", "PowerShell(cargo test *)", &edit(&repos), &edit(&topic.cwd), &edit(&topic.extra_dirs[0])] {
+        assert!(rules.iter().any(|r| r == rule), "{rule}: {rules:?}");
+    }
+    assert!(!rules.contains(&edit(&held.cwd)) && !rules.contains(&edit(&held.extra_dirs[0])));
+    let written = confine::apply(r#"{"permissions":{"deny":["Read(//s)"]}}"#.into(), Some(&rules[..1])).unwrap();
+    assert_eq!(written, r#"{"permissions":{"deny":["Read(//s)","Agent"],"blockWritesOutsideWorkingDirectories":true}}"#);
 }
 
 async fn new_area(env: &common::Env, name: &str, threads: &[&str]) -> (i64, Vec<i64>) {
@@ -370,6 +407,39 @@ async fn chat_gives_no_agent_todo_to_another_topic() {
     assert_eq!(s, 200, "{v}");
 }
 
+#[tokio::test]
+async fn chat_leaves_the_agent_todos_of_other_topics_as_they_are() {
+    let env = common::env().await;
+    let photos = env.new_thread("photos").await;
+    env.new_thread("garden").await;
+    let (chat_topic, chat_thread) = chat(&env).await;
+    let (from_chat, from_photos) = (worker_key(&env, chat_thread, 91).await, worker_key(&env, photos, 92).await);
+    let todo = |topic: &str, text: &str| json!({"topic": topic, "kind": "later", "text": text, "owner": "agent"});
+    let (s, v) = agent(&env, &from_photos, "/api/agent/items", todo("garden", "water the roses")).await;
+    assert_eq!(s, 200, "{v}");
+    let there = v["item"]["id"].as_i64().unwrap();
+    let update = format!("/api/agent/items/{there}/update");
+
+    for change in [json!({"text": "water the tulips"}), json!({"not_before": "2027-01-05"}), json!({"not_before": "2027-01-05", "dry_run": true}), json!({"topic": chat_topic.to_string()})] {
+        refused(agent(&env, &from_chat, &update, change).await);
+    }
+    let (s, v) = agent(&env, &from_chat, &format!("/api/agent/items/{there}/close"), json!({})).await;
+    assert_eq!(s, 200, "closing stays a short action of Chat: {v}");
+    refused(agent(&env, &from_chat, &format!("/api/agent/items/{there}/reopen"), json!({})).await);
+    let (s, v) = agent(&env, &from_photos, &format!("/api/agent/items/{there}/reopen"), json!({})).await;
+    assert_eq!(s, 200, "{v}");
+    let (s, v) = agent(&env, &from_photos, &update, json!({"not_before": "2027-01-05"})).await;
+    assert_eq!(s, 200, "a topic still dates it: {v}");
+
+    let (s, v) = agent(&env, &from_chat, "/api/agent/items", todo(&chat_topic.to_string(), "read the list")).await;
+    assert_eq!(s, 200, "{v}");
+    let own = v["item"]["id"].as_i64().unwrap();
+    for (path, body) in [("update", json!({"text": "read the whole list", "not_before": "2027-01-05"})), ("close", json!({})), ("reopen", json!({}))] {
+        let (s, v) = agent(&env, &from_chat, &format!("/api/agent/items/{own}/{path}"), body).await;
+        assert_eq!(s, 200, "{path}: {v}");
+    }
+}
+
 const HOUR_MS: i64 = 3_600_000;
 
 async fn quiet_chat() -> (common::Env, i64) {
@@ -461,4 +531,31 @@ async fn uc_chat_clear_5_events_before_the_marker_stay_in_the_page_and_in_search
     let (s, hits) = env.call("GET", "/api/search?q=zebrafish", None).await;
     assert_eq!(s, 200);
     assert!(!hits.as_array().unwrap().is_empty(), "{hits}");
+}
+
+#[tokio::test]
+async fn uc_chat_12b_a_topic_worker_starts_with_the_command_and_settings_it_had_before() {
+    let env = common::env_with(|c| (c.default_model, c.default_effort) = ("opus".into(), "medium".into())).await;
+    let thread = env.new_thread("photos").await;
+    warm(&env, thread).await;
+    let spec = env.engine.spec(&env.engine.names()[0]).unwrap();
+    let tmux = Arc::new(FakeTmux::default());
+    let mut config = AdapterConfig::new("claude".into(), env.dir.path().join("projects"), env.dir.path().join("workers"), "/opt/nier".into(), env.dir.path().join("sock"));
+    config.ready_wait = Duration::from_millis(50);
+    let _ = ClaudeCodeEngine::new(tmux.clone(), config).start(spec.clone()).await;
+    let command = tmux.calls().into_iter().find(|c| c.args[0] == "new-session").unwrap().args.pop().unwrap();
+    let (command, session) = command.rsplit_once(" --session-id ").unwrap();
+    let topic = env.topic_folder("photos").await;
+    let id = topic.file_name().unwrap().to_string_lossy().into_owned();
+    let path = |p: std::path::PathBuf| shell_quote(&p.to_string_lossy());
+    let settings = spec.settings_dir.join("settings.json");
+    let expected = format!(
+        "claude --settings {} --mcp-config {} --model opus --permission-mode auto --effort medium --add-dir {} --add-dir {}",
+        path(settings.clone()), path(spec.settings_dir.join("mcp.json")), path(env.state.config.scratch_dir.join(id)), path(env.state.config.repos_dir.clone())
+    );
+    assert_eq!((command, session.len()), (expected.as_str(), 36));
+    let written: Value = serde_json::from_str(&std::fs::read_to_string(settings).unwrap()).unwrap();
+    let handoffs = format!("/{}/handoffs/**", topic.to_string_lossy());
+    assert_eq!(written["permissions"], json!({"allow": [format!("Write({handoffs})"), format!("Edit({handoffs})"), "mcp__nier__*"], "deny": []}));
+    assert_eq!(written.as_object().unwrap().keys().collect::<Vec<_>>(), ["permissions", "hooks", "statusLine", "idleCompaction"]);
 }

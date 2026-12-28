@@ -81,6 +81,9 @@ fn thread_params(spec: &WorkerSpec) -> Value {
     if !spec.model.is_empty() {
         params["model"] = json!(spec.model);
     }
+    if let Some(rules) = &spec.rules {
+        params["developerInstructions"] = json!(rules);
+    }
     params
 }
 

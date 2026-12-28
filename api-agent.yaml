@@ -44,6 +44,7 @@ routes:
   errors:
     '400': bad input
     '401': no key, or a wrong key
+    '403': a read key on a write, or Chat giving an agent to-do to another topic (use propose-route)
     '404': topic, row or file not found
     '409': 'conflict: partial name with candidates, a later change stands, or the state does not allow it'
 - id: items.close
@@ -143,7 +144,7 @@ routes:
   errors:
     '400': bad input
     '401': no key, or a wrong key
-    '403': the item is an imported TODO line
+    '403': the item is an imported TODO line, or Chat touches an agent to-do of another topic (use propose-route)
     '404': topic, row or file not found
     '409': the item is not open
 - id: items.reopen
@@ -177,7 +178,7 @@ routes:
       due: false
   errors:
     '401': no key, or a wrong key
-    '403': the item is an imported TODO line
+    '403': the item is an imported TODO line, or Chat touches an agent to-do of another topic (use propose-route)
     '404': topic, row or file not found
     '409': 'conflict: partial name with candidates, a later change stands, or the state does not allow it'
 - id: items.update
@@ -216,7 +217,7 @@ routes:
   errors:
     '400': bad input
     '401': no key, or a wrong key
-    '403': the item is an imported TODO line
+    '403': the item is an imported TODO line, or Chat touches an agent to-do of another topic (use propose-route)
     '404': topic, row or file not found
     '409': the item is not open, or a partial topic name is ambiguous
 - id: scratch.sweep

@@ -168,11 +168,19 @@ fn tool_notes_on(windows: bool, tool_search: bool, chat: bool) -> String {
     if tool_search { format!("{notes} {ITEMS_RULE} {QUESTIONS_RULE} They are deferred: load them with ToolSearch before first use.") } else { format!("{notes} {ITEMS_RULE} {QUESTIONS_RULE}") }
 }
 
+/// Chat's folders, without the way to work on a repository: that is a topic's.
+fn chat_layout(folder: &str, scratch: &str) -> String {
+    let (s, script_kind) = if cfg!(windows) { ("\\", " as PowerShell scripts (.ps1, saved as UTF-8 with BOM)") } else { ("/", "") };
+    format!(
+        "Your working directory is your own folder {folder}. Documents, pages, images and small files for the user go to {folder}{s}out{s}. Large media or archives go to {scratch}{s}out{s} (never backed up); name them in your reply. Working files go to {scratch}{s}work{s}, throwaway files to {scratch}{s}tmp{s} (deleted after 30 days). Scripts the user must run go to {folder}{s}pending{s}{script_kind} (through the run-script button). Never write into {folder}{s}in{s}: it holds the user's files. {folder}{s}handoffs{s} is Nier's. Never change a repository or another topic's files: a refused edit or command means it is topic work, so propose a card at once and do not look for another way."
+    )
+}
+
 fn topic_section(t: &TopicBlock) -> String {
     let mut out = format!("## Topic\n{} (id {})\n", t.name, t.id);
     out.push_str(&format!("Goal: {}\n", t.goal.as_deref().unwrap_or("none")));
     out.push_str(&format!("Docs page: {}\n", t.doc_page.as_deref().unwrap_or("none")));
-    out.push_str(&layout_paragraph(&t.folder, &t.scratch, &t.repos));
+    out.push_str(&if t.chat_topics.is_some() { chat_layout(&t.folder, &t.scratch) } else { layout_paragraph(&t.folder, &t.scratch, &t.repos) });
     out.push('\n');
     if t.open_items.is_empty() {
         out.push_str("Open items: none\n");

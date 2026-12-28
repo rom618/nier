@@ -318,7 +318,7 @@ pub async fn retry(state: &AppState, thread_id: i64, event_id: i64) -> ServiceRe
     } else {
         None
     };
-    if let Err(e) = events_q::clear_repair(&state.pool, event_id).await {
+    if let Err(e) = crate::db::echoes::clear_repair(&state.pool, event_id).await {
         tracing::warn!(error = %e, event_id, "repair marks not cleared before a retry");
     }
     state.clear_hold(thread_id);

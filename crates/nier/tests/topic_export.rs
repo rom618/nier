@@ -61,6 +61,8 @@ async fn source() -> Source {
             (300, 30, 1, 1000, 'user_text', 'user', '{"text":"third topic notes"}', 0, NULL, NULL)"#.to_string(),
         "INSERT INTO events_fts (rowid, text, thread_id, topic_id) VALUES (100, 'hello zebra crossing', 10, 1), (101, 'hi there', 10, 1), (103, 'imported from terminal', 10, 1), (104, 'child thread talk', 11, 1), (200, 'other topic secret walrus', 20, 2), (300, 'third topic notes', 30, 3)".to_string(),
         "INSERT INTO workers (id, thread_id, engine, session_id, tmux_name, token_hash, state, started, last_activity) VALUES (1, 10, 'claude-code', 'sess1', 'nier-1', 'hash1', 'dead', 100, 100)".to_string(),
+        format!("INSERT INTO agent_runs (id, thread_id, parent_run, depth, engine, model, title, prompt, cwd, access, network, state, session_id, created, started, ended) VALUES (7, 10, NULL, 1, 'codex', 'gpt-example', 'look', 'look around', '{t1}/work', 'read', 0, 'done', 'run-sess', 100, 101, 102), (8, 10, 7, 2, 'codex', 'gpt-example', 'deeper', 'look deeper', '{t1}', 'read', 0, 'running', NULL, 103, 104, NULL), (9, 20, NULL, 1, 'codex', 'gpt-example', 'other', 'other work', '{t2}', 'read', 0, 'done', NULL, 100, 101, 102)", t1 = t1.display(), t2 = t2.display()),
+        r#"INSERT INTO agent_run_events (run_id, seq, ts, source_uuid, kind_json) VALUES (7, 1, 101, 'u1', '{"Notice":{"text":"found it"}}'), (7, 2, 102, NULL, '"TurnEnd"'), (8, 1, 104, 'u1', '"TurnEnd"'), (9, 1, 101, 'u1', '"TurnEnd"')"#.to_string(),
         "INSERT INTO pending (id, thread_id, worker_id, kind, payload_json, created, answered, answer_json) VALUES (3, 10, 1, 'permission', '{}', 100, 110, '{\"allow\":true}'), (4, 10, 1, 'permission', '{}', 120, NULL, NULL)".to_string(),
         "INSERT INTO items (id, kind, text, short, topic_id, thread_id, state, pending_id, event_id, created, updated) VALUES (1, 'permission', 'allow ls', 'ls', 1, 10, 'closed', 3, 100, 100, 110), (2, 'later', 'water plants', 'water', 1, NULL, 'open', NULL, NULL, 100, 100), (3, 'permission', 'allow rm', 'rm', 1, 10, 'open', 4, NULL, 120, 120), (4, 'later', 'other item', 'other', 2, 20, 'open', NULL, NULL, 100, 100), (5, 'check', 'third check', 'gc', 3, 30, 'closed', NULL, 300, 100, 100)".to_string(),
         format!("UPDATE items SET log_path = '{}/out/run.log', source_file = '{}/docs/todo.md', source_text = 'water', source_line = 3 WHERE id = 2", t1.display(), cfg.topics_dir.parent().unwrap().display()),
@@ -238,6 +240,32 @@ async fn export_then_import_remaps_ids_paths_and_files() {
 
     assert_eq!(count(&src.pool, "SELECT count(*) FROM topics").await, 3, "the source is untouched");
     assert!(src.cfg.topics_dir.join("1/in/a.txt").exists());
+}
+
+#[tokio::test]
+async fn export_then_import_keeps_the_runs_of_the_exported_topics_and_stops_the_live_ones() {
+    let src = source().await;
+    let (_keep, bundle, export) = exported(&src, &[1], false).await;
+    assert_eq!((export.counts["agent_runs"], export.counts["agent_run_events"]), (2, 3));
+    let (tdir, tcfg, tpool) = target().await;
+    exec(&tpool, "INSERT INTO agent_runs (id, thread_id, depth, engine, model, title, prompt, cwd, access, network, state, created) VALUES (7, 10, 1, 'codex', 'gpt-example', 'mine', 'mine', '/e/1', 'read', 0, 'done', 1)").await;
+
+    let report = topic_import::run(&tcfg, &import_opts(tdir.path(), &bundle, false)).await.unwrap();
+
+    assert_eq!((report.counts["agent_runs"], report.counts["agent_run_events"]), (2, 3));
+    let topic = report.topics[0].1;
+    let runs = db::agent_runs::of_thread(&tpool, report.threads.iter().find(|t| t.0 == 10).unwrap().1).await.unwrap();
+    let [first, second] = &runs[..] else { panic!("{runs:?}") };
+    assert!(first.id > 7, "new ids do not reuse the target's");
+    assert_eq!((first.title.as_str(), first.state.as_str(), first.session_id.as_deref()), ("look", "done", Some("run-sess")));
+    assert_eq!(first.cwd, tcfg.topics_dir.join(format!("{topic}/work")).to_string_lossy());
+    assert_eq!(second.parent_run, Some(first.id));
+    assert_eq!((second.state.as_str(), second.fail_kind.as_deref(), second.ended), ("failed", Some("interrupted"), Some(104)));
+    let events = db::agent_runs::events(&tpool, first.id).await.unwrap();
+    assert_eq!(events.len(), 2);
+    assert_eq!(events[0].uuid.as_deref(), Some("u1"));
+    assert_eq!(db::agent_runs::events(&tpool, second.id).await.unwrap().len(), 1);
+    assert_eq!(count(&tpool, "SELECT count(*) FROM agent_runs").await, 3);
 }
 
 #[tokio::test]

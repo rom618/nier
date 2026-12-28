@@ -177,6 +177,31 @@ pub async fn thread_activity(pool: &Pool, topic_id: i64) -> Result<Vec<(i64, i64
     sqlx::query_as(THREAD_ACTIVITY_SQL).bind(topic_id).fetch_all(pool).await
 }
 
+#[derive(Clone, Debug, FromRow)]
+pub struct GlanceRow {
+    pub topic_id: i64,
+    pub topic_blocked: bool,
+    pub thread_id: Option<i64>,
+    pub title: Option<String>,
+    pub state: Option<String>,
+    pub blocked: bool,
+}
+
+/// One row per unarchived thread of the topics given as a JSON list, the last active first; one without a thread for a topic with none.
+pub async fn glance_rows(pool: &Pool, topic_ids: &[i64]) -> Result<Vec<GlanceRow>, DbError> {
+    sqlx::query_as(
+        "WITH held(thread_id) AS (SELECT thread_id FROM items WHERE blocking = 1 AND state IN ('open', 'selected') AND thread_id IS NOT NULL UNION SELECT thread_id FROM pending WHERE answered IS NULL)
+         SELECT w.value AS topic_id,
+                w.value IN (SELECT topic_id FROM items WHERE blocking > 0 AND state = 'open' AND owner = 'person' AND topic_id IS NOT NULL) AS topic_blocked,
+                t.id AS thread_id, t.title, t.state, t.id IS NOT NULL AND t.id IN (SELECT thread_id FROM held) AS blocked
+         FROM json_each(?) w LEFT JOIN threads t ON t.topic_id = w.value AND t.archived = 0
+         ORDER BY w.value, COALESCE((SELECT MAX(e.ts) FROM events e WHERE e.thread_id = t.id AND e.internal = 0 AND e.kind IN ('user_text', 'assistant_text', 'button')), 0) DESC, t.created DESC, t.id",
+    )
+    .bind(serde_json::Value::from(topic_ids).to_string())
+    .fetch_all(pool)
+    .await
+}
+
 pub async fn item_counts(pool: &Pool, topic_id: i64, stale_before: i64, last_activity: Option<i64>) -> Result<ItemCounts, DbError> {
     sqlx::query_as(
         "SELECT count(*) AS open, COALESCE(SUM(blocking), 0) AS blocking,

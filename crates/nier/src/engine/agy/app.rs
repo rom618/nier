@@ -34,7 +34,6 @@ pub struct AgyConfig {
     pub hooks_file: PathBuf,
     pub guard: Option<String>,
     pub context_command: Option<String>,
-    pub append_prompt_file: Option<PathBuf>,
     pub meter: Option<(String, PathBuf)>,
     pub summary_override: Option<String>,
 }
@@ -53,7 +52,6 @@ impl AgyConfig {
             hooks_file: PathBuf::from("hooks.json"),
             guard: None,
             context_command: None,
-            append_prompt_file: None,
             meter: None,
             summary_override: None,
         }
@@ -225,7 +223,7 @@ impl AgyEngine {
         Arc::new(Rt { core, model, effort, feed: Feed::default(), followed: dir.join(FOLLOWED) })
     }
 
-    async fn system_prompt(&self, cwd: &Path) -> EngineResult<Option<String>> {
+    async fn system_prompt(&self, cwd: &Path, rules: Option<&str>) -> EngineResult<Option<String>> {
         let mut parts: Vec<String> = Vec::new();
         if let Some(command) = &self.cfg.context_command {
             let words: Vec<&str> = command.split_whitespace().collect();
@@ -241,10 +239,7 @@ impl AgyEngine {
             }
             parts.push(String::from_utf8_lossy(&out.stdout).trim().to_string());
         }
-        if let Some(path) = &self.cfg.append_prompt_file {
-            let body = std::fs::read_to_string(path).map_err(|e| EngineError::Failed(format!("NIER_WORKER_APPEND_PROMPT_FILE {}: {e}", path.display())))?;
-            parts.push(body.trim().to_string());
-        }
+        parts.extend(rules.map(str::to_string));
         parts.retain(|p| !p.is_empty());
         Ok((!parts.is_empty()).then(|| parts.join("\n\n")))
     }
@@ -374,7 +369,7 @@ impl Engine for AgyEngine {
         if let Some(guard) = &self.cfg.guard {
             check_guard(&self.cfg.hooks_file, guard)?;
         }
-        let append = self.system_prompt(&spec.cwd).await?;
+        let append = self.system_prompt(&spec.cwd, spec.rules.as_deref()).await?;
         let mut env = spec.env.clone();
         env.push(("NIER_SOCKET".into(), self.cfg.socket.to_string_lossy().into_owned()));
         if let Some((base, key_path)) = &self.cfg.meter {

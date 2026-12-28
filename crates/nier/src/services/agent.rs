@@ -467,11 +467,14 @@ pub async fn item_close(state: &AppState, id: i64, note: Option<&str>, actor: &s
     recorded(state, "item_close", &row, after, &summary, actor).await
 }
 
-pub async fn item_reopen(state: &AppState, id: i64, actor: &str, dry_run: bool) -> ServiceResult<ItemOut> {
+pub async fn item_reopen(state: &AppState, id: i64, from: Option<i64>, actor: &str, dry_run: bool) -> ServiceResult<ItemOut> {
     let row = own_item(state, id).await?;
     if matches!(row.state.as_str(), "open" | "selected") {
         let nothing = format!("nothing to do: item {id} is already open");
         return Ok(ItemOut::already(dry_run, item_view(state, row).await?, nothing));
+    }
+    if let Some(topic_id) = row.topic_id.filter(|_| row.owner == iq::Owner::Agent.as_str()) {
+        no_todo_from_chat(state, from, topic_id).await?;
     }
     if dry_run {
         return Ok(ItemOut::dry(Some(item_view(state, row.clone()).await?), Some(format!("reopen item {id}: {}", row.short)), String::new()));
@@ -485,7 +488,7 @@ pub async fn item_reopen(state: &AppState, id: i64, actor: &str, dry_run: bool) 
     recorded(state, "item_reopen", &row, after, &summary, actor).await
 }
 
-/// Chat hands work to a topic by a route card only, never by giving a to-do to its sessions.
+/// Chat hands work to a topic by a route card only, never through the to-dos of its sessions.
 async fn no_todo_from_chat(state: &AppState, from: Option<i64>, topic_id: i64) -> ServiceResult<()> {
     let (Some(from), Some(chat)) = (from, tq::chat_topic(&state.pool).await?) else { return Ok(()) };
     if topic_id != chat.id && tq::get_thread(&state.pool, from).await?.is_some_and(|t| t.topic_id == chat.id) {
@@ -516,7 +519,8 @@ pub async fn item_update(state: &AppState, id: i64, text: Option<&str>, topic: O
     let Some(new_topic) = new_topic else {
         return Err(ServiceError::BadRequest("the item has no topic: give topic".into()));
     };
-    if row.owner == iq::Owner::Agent.as_str() && Some(new_topic) != row.topic_id {
+    if row.owner == iq::Owner::Agent.as_str() {
+        no_todo_from_chat(state, from, row.topic_id.unwrap_or(new_topic)).await?;
         no_todo_from_chat(state, from, new_topic).await?;
     }
     let new_wait = if wait.is_empty() { Wait::of(&row) } else { item_wait::check(state, Some(&row), Some(new_topic), wait).await? };

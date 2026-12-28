@@ -1,4 +1,4 @@
-use crate::engine::{ContextRead, EngineEvent, EngineEventKind, STOP_CUT};
+use crate::engine::{ContextRead, EngineEvent, EngineEventKind, FailKind, STOP_CUT};
 use serde_json::Value;
 use std::collections::HashSet;
 use std::io::{Read, Seek, SeekFrom};
@@ -283,6 +283,15 @@ fn connection_cut(line: &Value) -> bool {
     line.get("isApiErrorMessage").and_then(Value::as_bool) == Some(true) && (is("error", "server_error") || is("apiError", "connection_failed"))
 }
 
+fn api_fail_kind(error: &str) -> FailKind {
+    match error {
+        "rate_limit" => FailKind::Quota,
+        "authentication_failed" => FailKind::SignedOut,
+        "model_not_found" => FailKind::ModelUnknown,
+        _ => FailKind::Other,
+    }
+}
+
 impl Parser {
     pub fn new() -> Self {
         Self::default()
@@ -403,8 +412,9 @@ impl Parser {
                 }
             }
         }
+        let said = texts.join("\n\n");
         if !texts.is_empty() {
-            out.push(EngineEvent::new(uuid.map(str::to_string), EngineEventKind::AssistantText { text: texts.join("\n\n"), message_id: message_id.clone(), stop_reason }));
+            out.push(EngineEvent::new(uuid.map(str::to_string), EngineEventKind::AssistantText { text: said.clone(), message_id: message_id.clone(), stop_reason }));
         }
         out.extend(calls);
         if let (Some(id), Some(usage)) = (message_id, msg.get("usage"))
@@ -422,6 +432,10 @@ impl Parser {
                     message_id: id,
                 },
             ));
+        }
+        if v.get("isApiErrorMessage").and_then(Value::as_bool) == Some(true) {
+            let kind = api_fail_kind(v.get("error").and_then(Value::as_str).unwrap_or(""));
+            out.push(EngineEvent::new(None, EngineEventKind::Failed { kind, text: said }));
         }
         out
     }
@@ -692,6 +706,30 @@ mod tests {
             assert_eq!(stop(json!({"isApiErrorMessage": true, "error": refused})), "stop_sequence");
         }
         assert_eq!(stop(json!({})), "stop_sequence");
+    }
+
+    #[test]
+    fn an_api_error_answer_stays_an_answer_and_also_says_why_it_failed() {
+        let cases = [
+            ("rate_limit", 429, "You've hit your session limit", FailKind::Quota),
+            ("authentication_failed", 401, "Failed to authenticate. API Error: 401 Invalid bearer token", FailKind::SignedOut),
+            ("model_not_found", 404, "There's an issue with the selected model (claude-example-1).", FailKind::ModelUnknown),
+            ("unknown", 408, "API Error: 408 Request Timeout", FailKind::Other),
+            ("a_code_of_tomorrow", 500, "API Error: something new", FailKind::Other),
+        ];
+        for (error, status, said, kind) in cases {
+            let line = json!({"type": "assistant", "uuid": "a1", "isApiErrorMessage": true, "error": error, "apiErrorStatus": status,
+                "message": {"id": "m1", "model": "<synthetic>", "stop_reason": "stop_sequence", "content": [{"type": "text", "text": said}], "usage": {"input_tokens": 0, "output_tokens": 0}}});
+            let events = Parser::new().parse_line(&line.to_string());
+            assert_eq!(*kinds(&events)[0], EngineEventKind::AssistantText { text: said.into(), message_id: Some("m1".into()), stop_reason: Some("stop_sequence".into()) }, "{error}");
+            assert_eq!(events[0].uuid.as_deref(), Some("a1"));
+            let failed: Vec<&EngineEvent> = events.iter().filter(|e| matches!(e.kind, EngineEventKind::Failed { .. })).collect();
+            assert_eq!(failed.len(), 1, "{error}");
+            assert_eq!(failed[0].kind, EngineEventKind::Failed { kind, text: said.into() });
+            assert_eq!(failed[0].uuid, None, "the answer above is what a conversation shows");
+        }
+        let fine = json!({"type": "assistant", "uuid": "a2", "message": {"id": "m2", "content": [{"type": "text", "text": "done"}]}});
+        assert!(!Parser::new().parse_line(&fine.to_string()).iter().any(|e| matches!(e.kind, EngineEventKind::Failed { .. })));
     }
 
     #[test]

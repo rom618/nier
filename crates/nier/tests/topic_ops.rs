@@ -1,7 +1,7 @@
 use nier::engine::Engine;
 mod common;
-use nier::engine::EngineEventKind;
-use serde_json::json;
+use nier::engine::{EngineEvent, EngineEventKind, FailKind};
+use serde_json::{Value, json};
 
 async fn wait_worker(env: &common::Env, name: &str) {
     for _ in 0..200 {
@@ -284,7 +284,7 @@ async fn engines_list_labels_models_and_efforts() {
     let dir = tempfile::tempdir().unwrap();
     let command = fake_models(dir.path(), PI_LIST);
     let env = common::env_with(|c| {
-        c.models_command = command;
+        c.models_command = Some(command);
         c.pi_model = Some("ccflare-codex/astra".into());
     })
     .await;
@@ -313,7 +313,7 @@ async fn engines_list_labels_models_and_efforts() {
 async fn a_model_outside_the_engine_list_is_400() {
     let dir = tempfile::tempdir().unwrap();
     let command = fake_models(dir.path(), PI_LIST);
-    let env = common::env_with(|c| c.models_command = command).await;
+    let env = common::env_with(|c| c.models_command = Some(command)).await;
     let (_, thread) = warm_topic(&env).await;
     let (s, _) = env.call("POST", &format!("/api/threads/{thread}/model"), Some(json!({"model": "gpt-5"}))).await;
     assert_eq!(s, 400);
@@ -330,13 +330,11 @@ async fn a_model_outside_the_engine_list_is_400() {
 }
 
 #[tokio::test]
-async fn without_a_models_command_codex_and_pi_have_no_list_and_no_error() {
-    let env = common::env_with(|c| c.models_command = Vec::new()).await;
+async fn without_a_models_command_pi_has_no_list_and_no_error() {
+    let env = common::env_with(|c| c.models_command = None).await;
     let (_, v) = env.call("GET", "/api/engines", None).await;
-    for name in ["pi", "codex"] {
-        let engine = v.as_array().unwrap().iter().find(|e| e["name"] == name).unwrap();
-        assert_eq!((&engine["models"], &engine["models_error"]), (&json!([]), &json!(null)), "{engine}");
-    }
+    let engine = v.as_array().unwrap().iter().find(|e| e["name"] == "pi").unwrap();
+    assert_eq!((&engine["models"], &engine["models_error"]), (&json!([]), &json!(null)), "{engine}");
 }
 
 #[tokio::test]
@@ -346,7 +344,7 @@ async fn a_failing_models_command_is_reported_and_kept_for_five_minutes() {
     assert_eq!(v[0]["models_error"], json!(null));
     let dir = tempfile::tempdir().unwrap();
     let command = fake_models(dir.path(), "oops");
-    let env = common::env_with(|c| c.models_command = command).await;
+    let env = common::env_with(|c| c.models_command = Some(command)).await;
     let (_, thread) = warm_topic(&env).await;
     sqlx::query("UPDATE threads SET engine = 'pi' WHERE id = ?").bind(thread).execute(&env.state.pool).await.unwrap();
     let (s, v) = env.call("POST", &format!("/api/threads/{thread}/model"), Some(json!({"model": "x"}))).await;
@@ -386,7 +384,7 @@ async fn a_slow_engine_listing_its_models_does_not_block_a_cached_one() {
     let models = fake_models(dir.path(), PI_LIST);
     let env = common::env_with(|c| {
         c.agy_bin = script.display().to_string();
-        c.models_command = models;
+        c.models_command = Some(models);
     })
     .await;
     nier::services::models::list(&env.state, "pi", false).await.unwrap();
@@ -432,7 +430,7 @@ fn notices(events: Vec<serde_json::Value>, text: &str) -> usize {
 async fn a_pi_thread_runs_in_auto_whatever_the_topic_mode() {
     let dir = tempfile::tempdir().unwrap();
     let command = fake_models(dir.path(), PI_LIST);
-    let env = common::env_with(|c| c.models_command = command).await;
+    let env = common::env_with(|c| c.models_command = Some(command)).await;
     let (_, t) = env.call("POST", "/api/topics", Some(json!({"name": "job", "kind": "task"}))).await;
     let thread = t["threads"][0]["id"].as_i64().unwrap();
     env.call("POST", &format!("/api/threads/{thread}/engine"), Some(json!({"engine": "pi"}))).await;
@@ -457,7 +455,7 @@ async fn a_pi_thread_runs_in_auto_whatever_the_topic_mode() {
 async fn a_pi_model_and_effort_reach_the_worker_and_restart_it() {
     let dir = tempfile::tempdir().unwrap();
     let command = fake_models(dir.path(), PI_LIST);
-    let env = common::env_with(|c| c.models_command = command).await;
+    let env = common::env_with(|c| c.models_command = Some(command)).await;
     let (_, t) = env.call("POST", "/api/topics", Some(json!({"name": "job", "kind": "task"}))).await;
     let thread = t["threads"][0]["id"].as_i64().unwrap();
     env.call("POST", &format!("/api/threads/{thread}/engine"), Some(json!({"engine": "pi"}))).await;
@@ -644,6 +642,26 @@ async fn without_a_status_line_the_percentage_is_the_one_the_engine_shows() {
     until(9_000, Some(0.0)).await;
     push(EngineEventKind::ContextPercent { percent: None });
     until(9_000, None).await;
+}
+
+#[tokio::test]
+async fn a_failure_is_shown_like_a_notice_and_not_twice_when_the_answer_already_says_it() {
+    let env = common::env().await;
+    let (_, thread) = warm_topic(&env).await;
+    env.engine.push_event("nier-1", EngineEvent::new(None, EngineEventKind::Failed { kind: FailKind::Quota, text: "repeated answer".into() }));
+    env.engine.push_event("nier-1", EngineEvent::new(Some("codex:s:t:failed".to_string()), EngineEventKind::Failed { kind: FailKind::Quota, text: "Codex: usage limit".into() }));
+    env.engine.push("nier-1", EngineEventKind::TurnEnd);
+    let mut events = Value::Null;
+    for _ in 0..300 {
+        events = env.call("GET", &format!("/api/threads/{thread}/events"), None).await.1;
+        if events.as_array().unwrap().iter().any(|e| e["kind"] == "notice") {
+            break;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+    }
+    let notices: Vec<&Value> = events.as_array().unwrap().iter().filter(|e| e["kind"] == "notice").collect();
+    assert_eq!(notices.len(), 1, "{events}");
+    assert_eq!((notices[0]["role"].as_str(), notices[0]["body"].clone()), (Some("system"), json!({"text": "Codex: usage limit"})));
 }
 
 async fn allowed_always(env: &common::Env, thread: i64, command: &str) {
@@ -966,7 +984,7 @@ async fn a_move_whose_agent_writes_no_summary_still_stops_its_worker() {
 async fn a_restart_whose_agent_writes_no_summary_still_applies_now() {
     let dir = tempfile::tempdir().unwrap();
     let command = fake_models(dir.path(), PI_LIST);
-    let env = common::env_with(|c| c.models_command = command).await;
+    let env = common::env_with(|c| c.models_command = Some(command)).await;
     let (_, t) = env.call("POST", "/api/topics", Some(json!({"name": "job", "kind": "task"}))).await;
     let thread = t["threads"][0]["id"].as_i64().unwrap();
     set_thread_engine(&env, thread, "pi").await;

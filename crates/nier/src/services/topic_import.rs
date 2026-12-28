@@ -113,7 +113,7 @@ async fn import_into(cfg: &Config, opts: &ImportOpts, pool: &db::Pool, root: &Pa
     };
     let mut report = ImportReport::default();
     let mut tx = db::begin_write(pool).await?;
-    let files = match import_rows(&mut tx, root, &mut map, &mut report).await {
+    let files = match import_db(&mut tx, root, &mut map, &mut report).await {
         Ok(f) => f,
         Err(e) => {
             let _ = tx.rollback().await;
@@ -202,6 +202,43 @@ fn copy_files(cfg: &Config, opts: &ImportOpts, root: &Path, manifest: &Manifest,
         report.lines.push(format!("WARN {} transcript file(s) already existed and were kept", transcripts.existed));
     }
     report.lines.push(format!("{} {} transcript file(s), {} bytes", if opts.dry_run { "WOULD COPY" } else { "COPIED" }, transcripts.files, transcripts.bytes));
+    Ok(())
+}
+
+async fn import_db(tx: &mut q::Tx, root: &Path, map: &mut PathMap, report: &mut ImportReport) -> ServiceResult<Vec<TranscriptFile>> {
+    let files = import_rows(tx, root, map, report).await?;
+    import_agent_runs(tx, root, map, report).await?;
+    Ok(files)
+}
+
+/// A run that was not finished has no process here: it arrives failed, as a worker arrives dead.
+async fn import_agent_runs(tx: &mut q::Tx, root: &Path, map: &PathMap, report: &mut ImportReport) -> ServiceResult<()> {
+    let threads: HashMap<i64, i64> = report.threads.iter().copied().collect();
+    let mut runs: HashMap<i64, i64> = HashMap::new();
+    for mut row in read_rows(&db_file(root, "agent_runs"))? {
+        let old = get_i64(&row, "id").unwrap_or(0);
+        row.remove("id");
+        remap(&mut row, "thread_id", &threads);
+        remap(&mut row, "parent_run", &runs);
+        let cwd = map.rewrite(get_str(&row, "cwd").unwrap_or(""));
+        row.insert("cwd".into(), Value::String(cwd));
+        if matches!(get_str(&row, "state"), Some("queued" | "running")) {
+            let ended = get_i64(&row, "started").or_else(|| get_i64(&row, "created"));
+            set_opt(&mut row, "ended", ended);
+            row.insert("state".into(), "failed".into());
+            row.insert("fail_kind".into(), "interrupted".into());
+            row.insert("fail_text".into(), "Not finished when its topic was exported; it can be continued.".into());
+            row.insert("wait_text".into(), Value::Null);
+        }
+        runs.insert(old, q::insert_row(tx, "agent_runs", &row).await?);
+        bump(&mut report.counts, "agent_runs");
+    }
+    for row in rows_iter(&db_file(root, "agent_run_events"))? {
+        let mut row = row?;
+        remap(&mut row, "run_id", &runs);
+        q::insert_row(tx, "agent_run_events", &row).await?;
+        bump(&mut report.counts, "agent_run_events");
+    }
     Ok(())
 }
 

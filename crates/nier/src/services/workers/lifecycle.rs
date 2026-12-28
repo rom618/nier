@@ -40,8 +40,18 @@ pub(super) async fn tail_for(state: &AppState, thread_id: i64, after_seq: Option
     Ok((items, live_rows))
 }
 
+fn remove_rules(worker_dir: &std::path::Path) {
+    let file = worker_dir.join(crate::engine::RULES_FILE);
+    if let Err(e) = std::fs::remove_file(&file)
+        && e.kind() != std::io::ErrorKind::NotFound
+    {
+        tracing::warn!(error = %e, file = %file.display(), "rules file not removed");
+    }
+}
+
 pub(super) async fn set_dead(state: &AppState, worker_id: i64) -> ServiceResult<()> {
     projection::project(&state.pool, worker_id, DbState::Dead).await?;
+    remove_rules(&state.config.workers_dir.join(worker_id.to_string()));
     crate::services::pending::expire_for_worker(state, worker_id).await?;
     crate::services::agent_keys::revoke_for_worker(&state.pool, worker_id).await
 }
@@ -198,7 +208,7 @@ pub(super) async fn start_worker(state: &AppState, thread: &topics_q::ThreadRow,
 pub(super) const RESTART_BEFORE_READ: &str = "the agent restarted before reading this message; retry it";
 
 pub(super) async fn release_unechoed(state: &AppState, thread_id: i64, resumed: bool) -> ServiceResult<()> {
-    let ids = events_q::delivered_unechoed(&state.pool, thread_id, now_ms()).await?;
+    let ids = crate::db::echoes::delivered_unechoed(&state.pool, thread_id, now_ms()).await?;
     for id in ids {
         if resumed {
             crate::services::delivery::publish(state, thread_id, id, "failed", Some(RESTART_BEFORE_READ)).await;
@@ -218,6 +228,7 @@ pub(super) async fn start_worker_inner(state: &AppState, thread: &topics_q::Thre
         Some(_) => None,
         None => Some(bootstrap_text(state, thread, &topic, &folder).await?),
     };
+    let rules = crate::services::worker_spec::worker_rules(&state.config)?;
     let reason = if resume.is_some() { "resume" } else { "cold" };
     let token = new_token();
     let now = now_ms();
@@ -232,7 +243,8 @@ pub(super) async fn start_worker_inner(state: &AppState, thread: &topics_q::Thre
     if let Err(e) = crate::services::topic_files::ensure_layout(&areas) {
         tracing::warn!(error = %e, topic = topic.id, "topic layout not created before worker start");
     }
-    let repos = crate::services::folder_trust::repos_for_worker(state, &thread.engine).await;
+    let confine = crate::services::chat_guard::confine(state, &topic).await?;
+    let repos = if confine.is_some() { None } else { crate::services::folder_trust::repos_for_worker(state, &thread.engine).await };
     let scratch = areas.scratch;
     let name = crate::engine::multi::worker_name(&thread.engine, worker_id);
     let spec_had_bootstrap = text.is_some();
@@ -252,10 +264,12 @@ pub(super) async fn start_worker_inner(state: &AppState, thread: &topics_q::Thre
         env: vec![("NIER_WORKER_TOKEN".into(), token), ("NIER_AGENT_KEY".into(), agent_key)],
         settings_dir: state.config.workers_dir.join(worker_id.to_string()),
         bootstrap: text,
+        rules,
         extra_dirs: std::iter::once(scratch).chain(repos).collect(),
         allow_rules: crate::services::perm_rules::allow_list(state, topic.id).await?,
         resume: resume.map(|session| crate::engine::Resume { session, fork: false }),
         ephemeral: false,
+        confine,
     };
     let handle = match state.engine.start(spec).await {
         Ok(h) => h,

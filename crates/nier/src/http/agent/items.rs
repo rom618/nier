@@ -83,7 +83,7 @@ pub async fn list(State(state): State<AppState>, Query(q): Query<ItemsQuery>) ->
     Ok(Json(agent::item_list(&state, q.topic.as_deref(), q.state.as_deref(), q.kind.as_deref(), q.limit).await?))
 }
 
-#[utoipa::path(post, path = "/api/agent/items", tag = "agent", operation_id = "agent_items_create", request_body = CreateItemIn, responses((status = 200, body = ItemOut), (status = 400), (status = 404), (status = 409)))]
+#[utoipa::path(post, path = "/api/agent/items", tag = "agent", operation_id = "agent_items_create", request_body = CreateItemIn, responses((status = 200, body = ItemOut), (status = 400), (status = 403, description = "Chat giving an agent to-do to another topic"), (status = 404), (status = 409)))]
 pub async fn create(State(state): State<AppState>, WriteKey(key): WriteKey, AgentJson(body): AgentJson<CreateItemIn>) -> Result<Json<Value>, AgentError> {
     write(&state, &key, "POST /api/agent/items", body.dry_run, async {
         let thread_id = crate::services::agent_keys::worker_thread(&state.pool, &key).await?;
@@ -107,10 +107,11 @@ pub async fn close(State(state): State<AppState>, WriteKey(key): WriteKey, Path(
     .await
 }
 
-#[utoipa::path(post, path = "/api/agent/items/{id}/reopen", tag = "agent", operation_id = "agent_items_reopen", params(("id" = i64, Path)), request_body = ReopenIn, responses((status = 200, body = ItemOut), (status = 403, description = "an imported TODO line"), (status = 404), (status = 409)))]
+#[utoipa::path(post, path = "/api/agent/items/{id}/reopen", tag = "agent", operation_id = "agent_items_reopen", params(("id" = i64, Path)), request_body = ReopenIn, responses((status = 200, body = ItemOut), (status = 403, description = "an imported TODO line, or an agent to-do of another topic touched from Chat"), (status = 404), (status = 409)))]
 pub async fn reopen(State(state): State<AppState>, WriteKey(key): WriteKey, Path(id): Path<i64>, AgentJson(body): AgentJson<ReopenIn>) -> Result<Json<Value>, AgentError> {
     write(&state, &key, "POST /api/agent/items/{id}/reopen", body.dry_run, async {
-        let out = agent::item_reopen(&state, id, &actor(&key), body.dry_run).await?;
+        let from = crate::services::agent_keys::worker_thread(&state.pool, &key).await?;
+        let out = agent::item_reopen(&state, id, from, &actor(&key), body.dry_run).await?;
         let Some(item) = &out.item else { return done(&out, String::new(), None) };
         let summary = if out.changed { format!("reopened item {id}: {}", item.short) } else { format!("item {id} was already open") };
         done(&out, summary, out.id)
@@ -118,7 +119,7 @@ pub async fn reopen(State(state): State<AppState>, WriteKey(key): WriteKey, Path
     .await
 }
 
-#[utoipa::path(post, path = "/api/agent/items/{id}/update", tag = "agent", operation_id = "agent_items_update", params(("id" = i64, Path)), request_body = UpdateItemIn, responses((status = 200, body = ItemOut), (status = 400), (status = 403, description = "an imported TODO line"), (status = 404), (status = 409, description = "the item is not open, or a partial topic name is ambiguous")))]
+#[utoipa::path(post, path = "/api/agent/items/{id}/update", tag = "agent", operation_id = "agent_items_update", params(("id" = i64, Path)), request_body = UpdateItemIn, responses((status = 200, body = ItemOut), (status = 400), (status = 403, description = "an imported TODO line, or an agent to-do of another topic touched from Chat"), (status = 404), (status = 409, description = "the item is not open, or a partial topic name is ambiguous")))]
 pub async fn update(State(state): State<AppState>, WriteKey(key): WriteKey, Path(id): Path<i64>, AgentJson(body): AgentJson<UpdateItemIn>) -> Result<Json<Value>, AgentError> {
     write(&state, &key, "POST /api/agent/items/{id}/update", body.dry_run, async {
         let wait = WaitIn { not_before: body.not_before.clone(), after_item: body.after_item };
@@ -131,7 +132,7 @@ pub async fn update(State(state): State<AppState>, WriteKey(key): WriteKey, Path
     .await
 }
 
-#[utoipa::path(post, path = "/api/agent/items/{id}/owner", tag = "agent", operation_id = "agent_items_owner", params(("id" = i64, Path)), request_body = OwnerIn, responses((status = 200, body = ItemOut), (status = 400), (status = 403, description = "an imported TODO line"), (status = 404), (status = 409, description = "the item is not open")))]
+#[utoipa::path(post, path = "/api/agent/items/{id}/owner", tag = "agent", operation_id = "agent_items_owner", params(("id" = i64, Path)), request_body = OwnerIn, responses((status = 200, body = ItemOut), (status = 400), (status = 403, description = "an imported TODO line, or an agent to-do of another topic touched from Chat"), (status = 404), (status = 409, description = "the item is not open")))]
 pub async fn owner(State(state): State<AppState>, WriteKey(key): WriteKey, Path(id): Path<i64>, AgentJson(body): AgentJson<OwnerIn>) -> Result<Json<Value>, AgentError> {
     write(&state, &key, "POST /api/agent/items/{id}/owner", body.dry_run, async {
         let from = crate::services::agent_keys::worker_thread(&state.pool, &key).await?;

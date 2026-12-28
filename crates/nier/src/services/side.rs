@@ -70,10 +70,12 @@ pub async fn ask(state: &AppState, thread_id: i64, question: &str) -> ServiceRes
         perm_mode: crate::services::worker_spec::worker_mode(state, &topic, &thread.engine).0.to_string(),
         env: Vec::new(),
         bootstrap: Some(prompt.clone()),
+        rules: None,
         extra_dirs: Vec::new(),
         allow_rules: Vec::new(),
         resume: Some(Resume { session, fork: true }),
         ephemeral: true,
+        confine: None,
     };
     one_turn(state, spec, &prompt, &topic, &thread.engine, thread_id, Duration::from_millis(state.config.side_timeout_ms)).await
 }
@@ -90,10 +92,12 @@ pub async fn throwaway(state: &AppState, name: String, model: &str, prompt: &str
         perm_mode: crate::services::worker_spec::worker_mode(state, &chat, crate::engine::EngineKind::DEFAULT.id()).0.to_string(),
         env: Vec::new(),
         bootstrap: Some(prompt.to_string()),
+        rules: None,
         extra_dirs: Vec::new(),
         allow_rules: Vec::new(),
         resume: None,
         ephemeral: true,
+        confine: None,
     };
     one_turn(state, spec, prompt, &chat, crate::engine::EngineKind::DEFAULT.id(), thread, wait).await
 }

@@ -1,4 +1,7 @@
 use crate::AppState;
+use crate::engine::profile::probe::{self, EngineState, Found};
+use crate::engine::profile::{profile, profile_of};
+use crate::engine::EngineKind;
 use serde::Serialize;
 use serde_json::Value;
 use std::collections::HashMap;
@@ -21,7 +24,14 @@ pub struct ModelChoice {
     pub provider: Option<String>,
 }
 
-pub type Slot = Arc<tokio::sync::Mutex<Option<(Instant, Result<Vec<ModelChoice>, String>)>>>;
+/// What was last read for a key; `state` stays `Ready` for a list the engine was not asked for.
+#[derive(Clone, Debug)]
+pub struct Answer {
+    pub state: EngineState,
+    pub models: Result<Vec<ModelChoice>, String>,
+}
+
+pub type Slot = Arc<tokio::sync::Mutex<Option<(Instant, Answer)>>>;
 
 pub type Cache = tokio::sync::Mutex<HashMap<String, Slot>>;
 
@@ -58,7 +68,7 @@ pub fn parse(engine: &str, out: &str) -> Result<Vec<ModelChoice>, String> {
             let model = m["model"].as_str().ok_or("a model has no id")?;
             let label = m["label"].as_str().unwrap_or(model);
             let provider = m["provider"].as_str().map(String::from);
-            let prefixed = crate::engine::profile_of(engine).is_some_and(|p| p.provider_prefixed_models);
+            let prefixed = profile_of(engine).is_some_and(|p| p.provider_prefixed_models);
             let id = match (prefixed, &provider) {
                 (true, Some(p)) => format!("{p}/{model}"),
                 _ => model.to_string(),
@@ -72,7 +82,7 @@ pub fn parse(engine: &str, out: &str) -> Result<Vec<ModelChoice>, String> {
 
 async fn run(command: &[String], engine: &str) -> Result<Vec<ModelChoice>, String> {
     let (program, args) = command.split_first().ok_or("the models command is empty")?;
-    let agy = crate::engine::EngineKind::parse(engine) == Some(crate::engine::EngineKind::Agy);
+    let agy = EngineKind::parse(engine) == Some(EngineKind::Agy);
     let mut cmd = tokio::process::Command::new(program);
     cmd.args(args);
     if agy {
@@ -90,30 +100,74 @@ async fn run(command: &[String], engine: &str) -> Result<Vec<ModelChoice>, Strin
     if agy { parse_agy(&stdout) } else { parse(engine, &stdout) }
 }
 
-pub async fn list(state: &AppState, engine: &str, refresh: bool) -> Result<Vec<ModelChoice>, String> {
-    use crate::engine::EngineKind;
-    let kind = EngineKind::parse(engine);
-    match kind {
-        Some(EngineKind::ClaudeCode) => return Ok(claude_models()),
-        Some(EngineKind::Pi | EngineKind::Codex | EngineKind::Agy) | None => {}
-    }
-    if kind != Some(EngineKind::Agy) && state.config.models_command.is_empty() {
-        return Ok(Vec::new());
-    }
-    let slot = state.models.lock().await.entry(engine.to_string()).or_default().clone();
+async fn cached(state: &AppState, key: &str, refresh: bool, read: impl Future<Output = Answer>) -> Answer {
+    let slot = state.models.lock().await.entry(key.to_string()).or_default().clone();
     let mut entry = slot.lock().await;
     if refresh {
         *entry = None;
     }
     if let Some((at, known)) = entry.as_ref() {
-        if known.is_ok() || at.elapsed() < ERROR_TTL {
+        let good = known.models.is_ok() && known.state == EngineState::Ready;
+        if good || at.elapsed() < ERROR_TTL {
             return known.clone();
         }
     }
-    let command = if kind == Some(EngineKind::Agy) { vec![state.config.agy_bin.clone()] } else { state.config.models_command.clone() };
-    let fresh = run(&command, engine).await;
+    let fresh = read.await;
     *entry = Some((Instant::now(), fresh.clone()));
     fresh
+}
+
+fn choices(found: Vec<Found>) -> Vec<ModelChoice> {
+    let choice = |f: Found| {
+        let group = if f.label != f.id { "main" } else { "older" };
+        ModelChoice { id: f.id, label: f.label, group: group.into(), provider: None }
+    };
+    found.into_iter().map(choice).collect()
+}
+
+async fn ask_engine(state: &AppState, kind: EngineKind) -> Answer {
+    let label = profile(kind).label;
+    let probed = match kind {
+        EngineKind::ClaudeCode => probe::claude(&state.config.claude_bin).await,
+        EngineKind::Codex => probe::codex(&state.config.codex_bin).await,
+        EngineKind::Pi | EngineKind::Agy => Err(format!("Nier cannot read {label}'s state yet.")),
+    };
+    let (engine_state, found) = match probed {
+        Ok((engine_state, found)) => (engine_state, Ok(found)),
+        Err(why) => (EngineState::Unknown { why: why.clone() }, Err(why)),
+    };
+    let models = match (kind, &engine_state) {
+        // Claude Code keeps its fixed list when the engine gives none.
+        (EngineKind::ClaudeCode, _) => Ok(found.ok().filter(|f| !f.is_empty()).map_or_else(claude_models, choices)),
+        (_, EngineState::NotInstalled) => Err(format!("{label} is not installed on this computer.")),
+        (_, EngineState::SignedOut { how }) => Err(format!("{label} is signed out. The person must sign in: `{how}`.")),
+        _ => found.map(choices),
+    };
+    Answer { state: engine_state, models }
+}
+
+async fn probed(state: &AppState, kind: EngineKind, refresh: bool) -> Answer {
+    cached(state, &format!("{} probe", kind.id()), refresh, ask_engine(state, kind)).await
+}
+
+pub async fn state(state: &AppState, engine: EngineKind, refresh: bool) -> EngineState {
+    probed(state, engine, refresh).await.state
+}
+
+pub async fn list(state: &AppState, engine: &str, refresh: bool) -> Result<Vec<ModelChoice>, String> {
+    let kind = EngineKind::parse(engine);
+    let command = &state.config.models_command;
+    match kind {
+        Some(kind @ (EngineKind::ClaudeCode | EngineKind::Codex)) if command.is_none() => return probed(state, kind, refresh).await.models,
+        Some(EngineKind::ClaudeCode) => return Ok(claude_models()),
+        Some(EngineKind::Pi | EngineKind::Codex | EngineKind::Agy) | None => {}
+    }
+    let command = match command {
+        _ if kind == Some(EngineKind::Agy) => vec![state.config.agy_bin.clone()],
+        Some(command) => command.clone(),
+        None => return Ok(Vec::new()),
+    };
+    cached(state, engine, refresh, async { Answer { state: EngineState::Ready, models: run(&command, engine).await } }).await.models
 }
 
 #[cfg(test)]

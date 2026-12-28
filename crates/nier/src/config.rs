@@ -42,7 +42,7 @@ pub struct Config {
     pub agy_context_command: Option<String>,
     pub default_model: String,
     pub default_effort: String,
-    pub models_command: Vec<String>,
+    pub models_command: Option<Vec<String>>,
     pub pi_model: Option<String>,
     pub codex_model: Option<String>,
     pub agy_model: Option<String>,
@@ -74,6 +74,8 @@ pub struct Config {
     pub sort_weekly: bool,
     pub hold_engines: Vec<String>,
     pub worker_disabled_plugins: Vec<String>,
+    /// Tools of this machine's plugins that Chat's worker is refused too, such as those that start agents.
+    pub chat_denied_tools: Vec<String>,
     pub worker_append_prompt_file: Option<PathBuf>,
     pub held_flush_secs: i64,
     pub gate_secret: Option<String>,
@@ -86,6 +88,7 @@ pub struct Config {
     pub mirror_tmp_dir: PathBuf,
     pub mirror_host_label: Option<String>,
     pub permission_judge: PermissionJudge,
+    pub agent_rules_file: Option<PathBuf>,
     pub update_url: Option<String>,
     pub update_dir: PathBuf,
     pub systemctl_bin: String,
@@ -212,7 +215,7 @@ pub fn parse_reader_repos(value: &str) -> Result<Vec<ReaderRepo>, String> {
     Ok(out)
 }
 
-fn bad_setting(name: &str, why: &str) -> ! {
+pub fn bad_setting(name: &str, why: &str) -> ! {
     eprintln!("nier: bad setting {name}: {why}");
     std::process::exit(BAD_SETTING_EXIT)
 }
@@ -363,7 +366,7 @@ impl Config {
             agy_context_command: env_opt("NIER_AGY_CONTEXT_COMMAND"),
             default_model: std::env::var("NIER_MODEL").unwrap_or_else(|_| "opus".into()),
             default_effort: std::env::var("NIER_EFFORT").unwrap_or_else(|_| "medium".into()),
-            models_command: std::env::var("NIER_MODELS_COMMAND").map(|v| v.split_whitespace().map(String::from).collect()).unwrap_or_default(),
+            models_command: std::env::var("NIER_MODELS_COMMAND").ok().map(|v| v.split_whitespace().map(String::from).collect()).filter(|v: &Vec<String>| !v.is_empty()),
             pi_model: env_opt("NIER_PI_MODEL"),
             codex_model: env_opt("NIER_CODEX_MODEL"),
             agy_model: Some(env_opt("NIER_AGY_MODEL").unwrap_or_else(|| "gemini-4-neon".into())),
@@ -388,7 +391,7 @@ impl Config {
             side_timeout_ms: 120_000, auto_items_retry_ms: 60_000,
             auto_items: true,
             hold_engines: std::env::var("NIER_HOLD_ENGINES").map(|v| v.split(',').map(|s| s.trim().to_string()).filter(|s| !s.is_empty()).collect()).unwrap_or_default(),
-            worker_disabled_plugins: std::env::var("NIER_WORKER_DISABLED_PLUGINS").map(|v| v.split(',').map(|s| s.trim().to_string()).filter(|s| !s.is_empty()).collect()).unwrap_or_default(),
+            worker_disabled_plugins: std::env::var("NIER_WORKER_DISABLED_PLUGINS").map(|v| v.split(',').map(|s| s.trim().to_string()).filter(|s| !s.is_empty()).collect()).unwrap_or_default(), chat_denied_tools: std::env::var("NIER_CHAT_DENIED_TOOLS").map(|v| v.split(',').map(|s| s.trim().to_string()).filter(|s| !s.is_empty()).collect()).unwrap_or_default(),
             worker_append_prompt_file: env_opt("NIER_WORKER_APPEND_PROMPT_FILE").map(PathBuf::from),
             held_flush_secs: 120,
             gate_secret: gate_secret(std::env::var("NIER_GATE_SECRET").ok(), &env_path("NIER_GATE_SECRET_FILE", || home.join(".config/nier/gate-secret"))),
@@ -397,7 +400,7 @@ impl Config {
             mirror_config_path: env_path("NIER_MIRROR_CONFIG", || home.join(".config/nier/mirror.json")),
             mirror_state_path: env_path("NIER_MIRROR_STATE", || home.join(".local/state/nier/mirror-state")),
             mirror_tmp_dir: env_path("NIER_MIRROR_TMP", || dirs::runtime_dir().filter(|r| !r.as_os_str().is_empty()).map(|r| r.join("nier-mirror")).unwrap_or_else(|| home.join(".cache/nier/mirror"))),
-            mirror_host_label: env_opt("NIER_MIRROR_HOST_LABEL"),
+            mirror_host_label: env_opt("NIER_MIRROR_HOST_LABEL"), agent_rules_file: env_opt("NIER_AGENT_RULES_FILE").map(PathBuf::from),
             permission_judge: parse_permission_judge(std::env::var("NIER_PERMISSION_JUDGE").ok().as_deref()).unwrap_or_else(|e| bad_setting("NIER_PERMISSION_JUDGE", &e)),
             update_url: env_opt("NIER_UPDATE_URL").map(|v| v.trim_end_matches('/').to_string()),
             systemctl_bin: service::default_bin(),
@@ -430,9 +433,10 @@ impl Config {
         c.claude_json_path = dir.join("claude.json");
         c.workers_dir = dir.join("workers");
         c.net_dir = dir.join("net");
-        c.models_command = vec!["false".into()];
+        c.models_command = Some(vec!["false".into()]);
         c.hold_engines = Vec::new();
         c.worker_disabled_plugins = Vec::new();
+        c.chat_denied_tools = Vec::new();
         c.worker_append_prompt_file = None;
         c.dsn_path = dir.join("errors-dsn");
         c.docs_repos = vec![dir.join("docs")];
@@ -461,6 +465,7 @@ impl Config {
         c.mirror_tmp_dir = dir.join("mirror-tmp");
         c.mirror_host_label = None;
         c.permission_judge = PermissionJudge::Nier;
+        c.agent_rules_file = None;
         c.auto_items = false;
         c.sso_url = None;
         c.logs_url = None;

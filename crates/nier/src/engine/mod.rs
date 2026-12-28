@@ -87,7 +87,7 @@ pub enum EngineError {
 
 pub type EngineResult<T> = Result<T, EngineError>;
 
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, Default)]
 pub struct WorkerSpec {
     pub name: String,
     pub cwd: PathBuf,
@@ -97,10 +97,25 @@ pub struct WorkerSpec {
     pub env: Vec<(String, String)>,
     pub settings_dir: PathBuf,
     pub bootstrap: Option<String>,
+    pub rules: Option<String>,
     pub extra_dirs: Vec<PathBuf>,
     pub allow_rules: Vec<String>,
     pub resume: Option<Resume>,
     pub ephemeral: bool,
+    /// Rules refused to this worker, which also writes files only in its working directories.
+    pub confine: Option<Vec<String>>,
+}
+
+pub const RULES_FILE: &str = "rules.md";
+
+impl WorkerSpec {
+    /// Writes the rules text in the worker's folder, readable by its owner only; the path to hand the engine.
+    pub fn write_rules(&self) -> EngineResult<Option<PathBuf>> {
+        let Some(text) = &self.rules else { return Ok(None) };
+        let path = self.settings_dir.join(RULES_FILE);
+        std::fs::create_dir_all(&self.settings_dir).and_then(|()| crate::platform::files::write_private(&path, text.as_bytes())).map_err(|e| EngineError::Failed(format!("{}: {e}", path.display())))?;
+        Ok(Some(path))
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -132,6 +147,27 @@ pub struct WorkerHandle {
     pub name: String,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum FailKind {
+    NotInstalled,
+    SignedOut,
+    Quota,
+    ModelUnknown,
+    NoSandbox,
+    NeededAnswer,
+    StartFailed,
+    Interrupted,
+    Other,
+}
+
+pub fn fail_kind_of_start(error: &EngineError) -> FailKind {
+    match error {
+        EngineError::Failed(_) | EngineError::NoWorker(_) | EngineError::StartBlocked | EngineError::NotReady(_) => FailKind::StartFailed,
+        EngineError::HandoffMissing => FailKind::Other,
+    }
+}
+
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub enum EngineEventKind {
     UserText { text: String },
@@ -144,6 +180,7 @@ pub enum EngineEventKind {
     Compacted,
     TurnEnd,
     Notice { text: String },
+    Failed { kind: FailKind, text: String },
     /// The engine says in `text` that its last answer was cut, where no answer of its own carries `STOP_CUT`.
     Cut { text: String },
     ContextWindow { tokens: i64 },
@@ -242,6 +279,15 @@ pub trait Engine: Send + Sync {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_start_that_did_not_happen_is_a_failed_start_and_nothing_more_is_guessed() {
+        for error in [EngineError::Failed("x".into()), EngineError::NoWorker("w".into()), EngineError::StartBlocked, EngineError::NotReady(3)] {
+            assert_eq!(fail_kind_of_start(&error), FailKind::StartFailed, "{error}");
+        }
+        assert_eq!(fail_kind_of_start(&EngineError::HandoffMissing), FailKind::Other);
+        assert_eq!(serde_json::to_value(FailKind::ModelUnknown).unwrap(), serde_json::json!("model_unknown"));
+    }
 
     #[test]
     fn wrappers_keep_their_fallbacks() {

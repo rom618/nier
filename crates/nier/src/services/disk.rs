@@ -1,5 +1,5 @@
 use crate::AppState;
-use crate::db::events as events_q;
+use crate::db::echoes;
 use crate::db::now_ms;
 use crate::error::{ServiceError, ServiceResult};
 use crate::services::conversation::{self, Append};
@@ -193,7 +193,7 @@ fn stamp(ms: i64) -> String {
 async fn note_lost_replies(state: &AppState, since: Option<i64>) {
     let start = since.unwrap_or_else(now_ms);
     let end = now_ms();
-    if let Err(e) = events_q::mark_echo_lost(&state.pool, start - DISK_POLL.as_millis() as i64, end).await {
+    if let Err(e) = echoes::mark_echo_lost(&state.pool, start - DISK_POLL.as_millis() as i64, end).await {
         tracing::warn!("messages sent during the disk outage were not marked: {e}");
     }
     state.note_disk_growth(end);

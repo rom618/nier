@@ -32,7 +32,7 @@ fn spec(dir: &std::path::Path, bootstrap: Option<&str>) -> WorkerSpec {
         extra_dirs: vec![dir.join("scratch")],
         allow_rules: vec![],
         resume: None,
-        ephemeral: false,
+        ..Default::default()
     }
 }
 
@@ -119,7 +119,7 @@ async fn start_builds_command_pastes_bootstrap_and_tails_transcript() {
     assert!(new.windows(2).any(|w| w == ["-e", "NIER_WORKER_TOKEN=tok"]));
     assert!(new.windows(2).any(|w| w == ["-e", "CACHE_KEEPALIVE_DISABLE=1"]));
     let command = new.last().unwrap();
-    assert!(command.starts_with("claude --settings "));
+    assert!(command.starts_with("claude --settings ") && !command.contains("--append-system-prompt"));
     assert!(command.contains("--model haiku --permission-mode auto --add-dir "));
     assert!(command.contains(&format!("{}scratch", std::path::MAIN_SEPARATOR)));
     let settings = std::fs::read_to_string(dir.path().join("w7/settings.json")).unwrap();
@@ -500,6 +500,48 @@ async fn a_throwaway_without_a_session_to_fork_starts_a_new_one_and_discards_it(
     assert!(engine.start(sp).await.is_err(), "a throwaway never resumes a session in place");
 }
 
+fn long_rules() -> String {
+    format!("{}the last rule", "a rule of the house\n".repeat(3_000))
+}
+
+fn assert_private_rules_file(file: &std::path::Path) {
+    assert_eq!(std::fs::read_to_string(file).unwrap(), long_rules());
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        assert_eq!(std::fs::metadata(file).unwrap().permissions().mode() & 0o777, 0o600);
+    }
+}
+
+#[tokio::test]
+async fn claude_code_gets_a_60_kb_rules_text_as_a_private_file_at_a_start_and_a_resume() {
+    let dir = tempfile::tempdir().unwrap();
+    let tmux = Arc::new(FakeTmux::default());
+    tmux.set_pane("────────\n❯ \n────────\n");
+    let mut cfg = config(dir.path());
+    cfg.resume_settle = Duration::from_millis(10);
+    let engine = ClaudeCodeEngine::new(tmux.clone(), cfg.clone());
+    let mut sp = spec(dir.path(), None);
+    sp.rules = Some(long_rules());
+    let project = nier::engine::claude_code::transcript::project_dir(&cfg.projects_dir, &sp.cwd);
+    std::fs::create_dir_all(&project).unwrap();
+    std::fs::write(project.join("s-old.jsonl"), "{}\n").unwrap();
+    let file = sp.settings_dir.join("rules.md");
+    for resume in [None, Some(nier::engine::Resume { session: "s-old".into(), fork: false })] {
+        let resumed = resume.is_some();
+        sp.resume = resume;
+        let handle = engine.start(sp.clone()).await.unwrap();
+        let new = tmux.calls().into_iter().rev().find(|c| c.args[0] == "new-session").unwrap();
+        let command = new.args.last().unwrap();
+        assert_eq!(command.contains("--resume s-old"), resumed);
+        assert!(command.contains("--append-system-prompt-file ") && command.contains("rules.md"), "{command}");
+        assert!(command.len() < 4_000 && !command.contains("a rule of the house"), "{}", command.len());
+        assert_private_rules_file(&file);
+        engine.stop(&handle).await.unwrap();
+        std::fs::remove_file(&file).unwrap();
+    }
+}
+
 mod pi {
     use super::*;
     use nier::engine::pi::{PiConfig, PiEngine};
@@ -626,6 +668,40 @@ mod pi {
     }
 
     #[tokio::test]
+    async fn pi_is_given_the_rules_file_after_its_own_append_system_file() {
+        let dir = tempfile::tempdir().unwrap();
+        let tmux = Arc::new(FakeTmux::default());
+        let cfg = pcfg(dir.path());
+        let engine = PiEngine::new(tmux.clone(), cfg.clone());
+        let mut sp = spec(dir.path(), None);
+        std::fs::create_dir_all(sp.cwd.join(".pi")).unwrap();
+        std::fs::create_dir_all(nier::engine::pi::transcript::session_dir(&cfg.sessions_root, &sp.cwd)).unwrap();
+        let file = sp.settings_dir.join("rules.md");
+        let global = dir.path().join("APPEND_SYSTEM.md");
+        let project = sp.cwd.join(".pi/APPEND_SYSTEM.md");
+        let flag = |path: &std::path::Path| format!("--append-system-prompt {}", path.display());
+        for (rules, own) in [(None, None), (Some(long_rules()), None), (Some(long_rules()), Some(&global)), (Some(long_rules()), Some(&project))] {
+            if let Some(own) = own {
+                std::fs::write(own, "mine").unwrap();
+            }
+            sp.rules = rules.clone();
+            let handle = engine.start(sp.clone()).await.unwrap();
+            let new = tmux.calls().into_iter().rev().find(|c| c.args[0] == "new-session").unwrap();
+            let command = new.args.last().unwrap().replace('\'', "");
+            assert_eq!(command.matches("--append-system-prompt ").count(), usize::from(rules.is_some()) + usize::from(own.is_some()), "{command}");
+            assert!(command.len() < 4_000, "{}", command.len());
+            if rules.is_some() {
+                let given = own.map(|o| format!("{} {}", flag(o), flag(&file))).unwrap_or_else(|| flag(&file));
+                assert!(command.ends_with(&given), "{command}");
+                assert_private_rules_file(&file);
+            } else {
+                assert!(!file.exists());
+            }
+            engine.stop(&handle).await.unwrap();
+        }
+    }
+
+    #[tokio::test]
     async fn a_pi_mcp_file_that_is_not_json_is_never_overwritten() {
         let dir = tempfile::tempdir().unwrap();
         let tmux = Arc::new(FakeTmux::default());
@@ -724,7 +800,7 @@ mod codex {
             extra_dirs: vec![],
             allow_rules: vec![],
             resume: resume.map(|s| Resume { session: s.into(), fork: false }),
-            ephemeral: false,
+            ..Default::default()
         }
     }
 
@@ -806,9 +882,12 @@ mod codex {
         let tmux = Arc::new(FakeTmux::default());
         let lines = fake_server(dir.path(), &tmux, Some(started("t1")));
         let engine = CodexEngine::new(tmux.clone(), config(dir.path()));
-        let handle = engine.start(spec(dir.path(), None)).await.unwrap();
+        let mut sp = spec(dir.path(), None);
+        sp.rules = Some(super::long_rules());
+        let handle = engine.start(sp).await.unwrap();
         assert_eq!(engine.session_id(&handle).await.as_deref(), Some("t1"));
         let l = wait_lines(&lines, 3).await;
+        assert_eq!(l[2]["params"]["developerInstructions"], super::long_rules());
         assert_eq!((l[0]["id"].clone(), l[0]["method"].as_str()), (json!(1), Some("initialize")));
         assert_eq!(l[0]["params"]["clientInfo"]["name"], "nier");
         let opt_out = l[0]["params"]["capabilities"]["optOutNotificationMethods"].as_array().unwrap();
@@ -836,9 +915,12 @@ mod codex {
         let tmux = Arc::new(FakeTmux::default());
         let lines = fake_server(dir.path(), &tmux, Some(started("old-session")));
         let engine = CodexEngine::new(tmux.clone(), config(dir.path()));
-        let handle = engine.start(spec(dir.path(), Some("old-session"))).await.unwrap();
+        let mut sp = spec(dir.path(), Some("old-session"));
+        sp.rules = Some(super::long_rules());
+        let handle = engine.start(sp).await.unwrap();
         assert_eq!(engine.session_id(&handle).await.as_deref(), Some("old-session"));
         let l = wait_lines(&lines, 3).await;
+        assert_eq!(l[2]["params"]["developerInstructions"], super::long_rules());
         assert_eq!(l[2]["method"], "thread/resume");
         assert_eq!(l[2]["params"]["threadId"], "old-session");
         assert_eq!(l[2]["params"]["approvalPolicy"], "never");
@@ -899,6 +981,7 @@ mod codex {
         sp.bootstrap = Some("[nier-internal] boot".into());
         engine.start(sp).await.unwrap();
         let l = wait_lines(&lines, 4).await;
+        assert!(l[2]["params"].get("developerInstructions").is_none());
         assert_eq!(l[3]["method"], "turn/start");
         assert_eq!(l[3]["params"]["input"][0]["text"], "[nier-internal] boot");
     }
@@ -1109,7 +1192,7 @@ mod agy {
             extra_dirs: vec![],
             allow_rules: vec![],
             resume: resume.map(|s| Resume { session: s.into(), fork: false }),
-            ephemeral: false,
+            ..Default::default()
         }
     }
 
@@ -1194,18 +1277,17 @@ mod agy {
     async fn a_cold_start_initializes_creates_the_session_with_the_mcp_server_and_the_rules_and_sets_the_effort() {
         let dir = tempfile::tempdir().unwrap();
         std::fs::create_dir_all(dir.path().join("cwd")).unwrap();
-        let rules = dir.path().join("rules.md");
-        std::fs::write(&rules, "worker rule\n").unwrap();
         let key = dir.path().join("meter-key");
         std::fs::write(&key, "k-1\n").unwrap();
         let tmux = Arc::new(FakeTmux::default());
         let lines = fake_server(dir.path(), &tmux, Some(started()));
         let mut cfg = config(dir.path());
         cfg.context_command = Some("echo context-line".into());
-        cfg.append_prompt_file = Some(rules);
         cfg.meter = Some(("https://a.test".into(), key));
         let engine = AgyEngine::new(tmux.clone(), cfg);
-        let handle = engine.start(spec(dir.path(), None)).await.unwrap();
+        let mut sp = spec(dir.path(), None);
+        sp.rules = Some(super::long_rules());
+        let handle = engine.start(sp).await.unwrap();
         assert_eq!(engine.session_id(&handle).await.as_deref(), Some(SESSION));
         let l = wait_lines(&lines, 4).await;
         assert_eq!((l[0]["id"].clone(), l[0]["method"].as_str()), (json!(1), Some("initialize")));
@@ -1215,7 +1297,7 @@ mod agy {
         assert_eq!(l[1]["params"]["cwd"], dir.path().join("cwd").to_string_lossy().as_ref());
         assert_eq!(l[1]["params"]["mcpServers"], json!([{"name": "nier", "command": "/nier bin/nier", "args": ["mcp"], "env": [
             {"name": "NIER_WORKER_TOKEN", "value": "tok"}, {"name": "NIER_AGENT_KEY", "value": "agent"}, {"name": "NIER_SOCKET", "value": dir.path().join("sock").to_string_lossy()}]}]));
-        assert_eq!(l[1]["params"]["_meta"]["antigravity"]["systemPrompt"]["append"], "context-line\n\nworker rule");
+        assert_eq!(l[1]["params"]["_meta"]["antigravity"]["systemPrompt"]["append"], format!("context-line\n\n{}", super::long_rules()));
         assert_eq!(l[2]["method"], "session/set_config_option");
         assert_eq!(l[2]["params"], json!({"sessionId": SESSION, "configId": "model", "value": "gemini-4-hydrogen"}));
         assert_eq!(l[3]["method"], "session/set_config_option");
@@ -1256,6 +1338,7 @@ mod agy {
         let engine = AgyEngine::new(tmux.clone(), config(dir.path()));
         let mut sp = spec(dir.path(), Some("old-session"));
         sp.effort = None;
+        sp.rules = Some("worker rule".into());
         let handle = engine.start(sp).await.unwrap();
         assert_eq!(engine.session_id(&handle).await.as_deref(), Some("old-session"));
         let l = wait_lines(&lines, 2).await;

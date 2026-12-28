@@ -7,7 +7,7 @@ fn nothing_outside_nier_is_named_without_a_setting() {
         unsafe { std::env::remove_var(name) };
     }
     let config = Config::from_env();
-    assert!(config.models_command.is_empty());
+    assert!(config.models_command.is_none());
     assert!(config.reader_repos.is_empty());
     assert!(config.worker_disabled_plugins.is_empty());
 }

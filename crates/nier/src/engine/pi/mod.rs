@@ -28,11 +28,13 @@ pub struct PiConfig {
     pub stop_grace: Duration,
     pub handoff_wait: Duration,
     pub retry_wait: Duration,
+    pub agent_dir: PathBuf,
 }
 
 impl PiConfig {
     pub fn new(pi_bin: String, sessions_root: PathBuf, nier_exe: PathBuf, socket: PathBuf) -> Self {
         Self {
+            agent_dir: sessions_root.parent().unwrap_or(&sessions_root).to_path_buf(),
             pi_bin,
             sessions_root,
             nier_exe,
@@ -76,7 +78,7 @@ pub fn mcp_config(existing: Option<&str>, nier_exe: &Path) -> Result<String, Str
 }
 
 /// `-e` adds the extension to the person's own; theirs keep loading.
-pub fn pi_command(cfg: &PiConfig, session_id: &str, model: &str, effort: Option<&str>, extension: &Path) -> Vec<String> {
+pub fn pi_command(cfg: &PiConfig, session_id: &str, model: &str, effort: Option<&str>, extension: &Path, appended: &[PathBuf]) -> Vec<String> {
     let mut cmd = vec![cfg.pi_bin.clone(), "--session-id".into(), session_id.into(), "--approve".into(), "-e".into(), extension.to_string_lossy().into_owned()];
     if !model.is_empty() {
         cmd.push("--model".into());
@@ -85,6 +87,9 @@ pub fn pi_command(cfg: &PiConfig, session_id: &str, model: &str, effort: Option<
     if let Some(e) = effort {
         cmd.push("--thinking".into());
         cmd.push(e.into());
+    }
+    for file in appended {
+        cmd.extend(["--append-system-prompt".to_string(), file.to_string_lossy().into_owned()]);
     }
     cmd
 }
@@ -106,6 +111,13 @@ impl PiEngine {
 
     async fn run(&self, args: Vec<String>, stdin: Option<Vec<u8>>) -> EngineResult<tmux::TmuxOutput> {
         self.tmux.run(args, stdin).await.map_err(|e| EngineError::Failed(format!("tmux: {e}")))
+    }
+
+    /// pi reads its `APPEND_SYSTEM.md` only when no `--append-system-prompt` is given, so it is named again before Nier's rules.
+    fn appended(&self, spec: &WorkerSpec) -> EngineResult<Vec<PathBuf>> {
+        let Some(rules) = spec.write_rules()? else { return Ok(Vec::new()) };
+        let own = [spec.cwd.join(".pi"), self.cfg.agent_dir.clone()].into_iter().map(|dir| dir.join("APPEND_SYSTEM.md")).find(|file| file.exists());
+        Ok(own.into_iter().chain([rules]).collect())
     }
 
     async fn paste(&self, name: &str, text: &str) -> EngineResult<()> {
@@ -202,7 +214,8 @@ impl Engine for PiEngine {
         let mut env = spec.env.clone();
         env.push(("NIER_SOCKET".into(), self.cfg.socket.to_string_lossy().into_owned()));
         env.push(("NIER_EXE".into(), self.cfg.nier_exe.to_string_lossy().into_owned()));
-        let created = self.run(tmux::new_session(&spec.name, &spec.cwd.to_string_lossy(), &env, &pi_command(&self.cfg, &session_id, &spec.model, spec.effort.as_deref(), &extension)), None).await?;
+        let command = pi_command(&self.cfg, &session_id, &spec.model, spec.effort.as_deref(), &extension, &self.appended(&spec)?);
+        let created = self.run(tmux::new_session(&spec.name, &spec.cwd.to_string_lossy(), &env, &command), None).await?;
         if !created.success {
             return Err(EngineError::Failed("tmux new-session failed".into()));
         }
@@ -338,8 +351,8 @@ mod tests {
     fn command_has_session_id_approve_and_optional_model() {
         let cfg = PiConfig::new("pi".into(), "/s".into(), "/n".into(), "/sock".into());
         let file = Path::new("/w/context.ts");
-        assert_eq!(pi_command(&cfg, "nier1", "", None, file), ["pi", "--session-id", "nier1", "--approve", "-e", "/w/context.ts"]);
-        assert_eq!(pi_command(&cfg, "nier1", "ccflare-codex/astra", Some("high"), file), ["pi", "--session-id", "nier1", "--approve", "-e", "/w/context.ts", "--model", "ccflare-codex/astra", "--thinking", "high"]);
+        assert_eq!(pi_command(&cfg, "nier1", "", None, file, &[]), ["pi", "--session-id", "nier1", "--approve", "-e", "/w/context.ts"]);
+        assert_eq!(pi_command(&cfg, "nier1", "ccflare-codex/astra", Some("high"), file, &[]), ["pi", "--session-id", "nier1", "--approve", "-e", "/w/context.ts", "--model", "ccflare-codex/astra", "--thinking", "high"]);
         assert_eq!(new_session_id().len(), 20);
     }
 }

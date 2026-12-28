@@ -58,7 +58,6 @@ pub struct AdapterConfig {
     pub disabled_plugins: Vec<String>,
     pub plugin_dirs: Vec<PathBuf>,
     pub plugin_allow: Vec<String>,
-    pub append_prompt_file: Option<PathBuf>,
     pub nier_url: Option<String>,
     pub judge: PermissionJudge,
 }
@@ -83,7 +82,6 @@ impl AdapterConfig {
             disabled_plugins: Vec::new(),
             plugin_dirs: Vec::new(),
             plugin_allow: Vec::new(),
-            append_prompt_file: None,
             nier_url: None,
             judge: PermissionJudge::Nier,
         }
@@ -172,16 +170,7 @@ pub fn ephemeral_settings_json(disabled_plugins: &[String]) -> String {
     with_plugins_off(json!({"disableAllHooks": true}), disabled_plugins)
 }
 
-pub const APPEND_PROMPT_HEADER: &str = "These rules win over any other sub-agent rules where they conflict.";
-
-/// The text for `--append-system-prompt`, read afresh at each worker start so an edit applies to the next worker.
-pub fn append_prompt(cfg: &AdapterConfig) -> EngineResult<Option<String>> {
-    let Some(path) = &cfg.append_prompt_file else { return Ok(None) };
-    let body = std::fs::read_to_string(path).map_err(|e| EngineError::Failed(format!("NIER_WORKER_APPEND_PROMPT_FILE {}: {e}", path.display())))?;
-    Ok(Some(format!("{APPEND_PROMPT_HEADER}\n\n{}", body.trim())))
-}
-
-pub fn claude_command(cfg: &AdapterConfig, spec: &WorkerSpec, settings: &Path, mcp: &Path, session_id: Option<&str>, append: Option<&str>) -> Vec<String> {
+pub fn claude_command(cfg: &AdapterConfig, spec: &WorkerSpec, settings: &Path, mcp: &Path, session_id: Option<&str>, rules: Option<&Path>) -> Vec<String> {
     let mut command = vec![cfg.claude_bin.clone(), "--settings".into(), settings.to_string_lossy().into_owned()];
     if spec.ephemeral {
         command.extend(["--strict-mcp-config", "--tools", "", "--disable-slash-commands"].map(String::from));
@@ -193,8 +182,8 @@ pub fn claude_command(cfg: &AdapterConfig, spec: &WorkerSpec, settings: &Path, m
         command.push("--effort".into());
         command.push(e.clone());
     }
-    if let Some(text) = append {
-        command.extend(["--append-system-prompt".to_string(), text.to_string()]);
+    if let Some(file) = rules {
+        command.extend(["--append-system-prompt-file".to_string(), file.to_string_lossy().into_owned()]);
     }
     for dir in &spec.extra_dirs {
         command.push("--add-dir".into());
@@ -302,8 +291,8 @@ impl ClaudeCodeEngine {
                 (id.clone(), dir.join(format!("{id}.jsonl")), 0, Some(id))
             }
         };
-        let append = if spec.ephemeral { None } else { append_prompt(&self.cfg)? };
-        let command = claude_command(&self.cfg, spec, settings, mcp, fork.as_deref(), append.as_deref());
+        let rules = spec.write_rules()?;
+        let command = claude_command(&self.cfg, spec, settings, mcp, fork.as_deref(), rules.as_deref());
         let created = self.tmux(tmux::new_session(&spec.name, &spec.cwd.to_string_lossy(), &self.worker_env(spec), &command), None).await?;
         if !created.success {
             return Err(EngineError::Failed("tmux new-session failed".into()));
@@ -389,14 +378,15 @@ impl Engine for ClaudeCodeEngine {
             std::fs::write(&settings, ephemeral_settings_json(&self.cfg.disabled_plugins)).map_err(|e| EngineError::Failed(e.to_string()))?;
             return self.start_resumed(&spec, spec.resume.as_ref(), &dir, &settings, &mcp).await;
         }
-        std::fs::write(&settings, settings_json(&self.cfg.nier_exe, &spec.cwd, &[spec.allow_rules.as_slice(), self.cfg.plugin_allow.as_slice()].concat(), &self.cfg.deny_rules, &self.cfg.disabled_plugins, &self.cfg.plugin_dirs, self.cfg.judge)).map_err(|e| EngineError::Failed(e.to_string()))?;
+        let held = super::confine::apply(settings_json(&self.cfg.nier_exe, &spec.cwd, &[spec.allow_rules.as_slice(), self.cfg.plugin_allow.as_slice()].concat(), &self.cfg.deny_rules, &self.cfg.disabled_plugins, &self.cfg.plugin_dirs, self.cfg.judge), spec.confine.as_deref()).map_err(|e| EngineError::Failed(e.to_string()))?;
+        std::fs::write(&settings, held).map_err(|e| EngineError::Failed(e.to_string()))?;
         std::fs::write(&mcp, mcp_json(&self.cfg.nier_exe)).map_err(|e| EngineError::Failed(e.to_string()))?;
         if let Some(resume) = &spec.resume {
             return self.start_resumed(&spec, Some(resume), &dir, &settings, &mcp).await;
         }
         let session = new_session_uuid();
-        let append = append_prompt(&self.cfg)?;
-        let command = claude_command(&self.cfg, &spec, &settings, &mcp, Some(&session), append.as_deref());
+        let rules = spec.write_rules()?;
+        let command = claude_command(&self.cfg, &spec, &settings, &mcp, Some(&session), rules.as_deref());
         let created = self.tmux(tmux::new_session(&spec.name, &spec.cwd.to_string_lossy(), &self.worker_env(&spec), &command), None).await?;
         if !created.success {
             return Err(EngineError::Failed("tmux new-session failed".into()));
@@ -631,7 +621,7 @@ mod tests {
     }
 
     fn spec(extra: Vec<PathBuf>) -> WorkerSpec {
-        WorkerSpec { effort: None, name: "nier-1".into(), cwd: "/t/topic".into(), model: "m".into(), perm_mode: "auto".into(), env: vec![], settings_dir: "/t/w".into(), bootstrap: None, extra_dirs: extra, allow_rules: vec![], resume: None, ephemeral: false }
+        WorkerSpec { effort: None, name: "nier-1".into(), cwd: "/t/topic".into(), model: "m".into(), perm_mode: "auto".into(), env: vec![], settings_dir: "/t/w".into(), extra_dirs: extra, ..Default::default() }
     }
 
     fn cfg() -> AdapterConfig {
@@ -651,28 +641,6 @@ mod tests {
         assert_eq!(super::no_line_continuation("its blurry\\  "), "its blurry\\ ");
         assert_eq!(super::no_line_continuation("a\\b"), "a\\b");
         assert_eq!(super::no_line_continuation("plain"), "plain");
-    }
-
-    #[test]
-    fn append_prompt_flag_is_present_only_when_the_file_is_set_and_is_read_at_each_start() {
-        let dir = std::env::temp_dir().join(format!("nier-append-{}", std::process::id()));
-        std::fs::create_dir_all(&dir).unwrap();
-        let file = dir.join("rules.md");
-        std::fs::write(&file, "rule one\n").unwrap();
-        let mut c = cfg();
-        let (s, m) = (Path::new("/t/w/s.json"), Path::new("/t/w/m.json"));
-        let unset = claude_command(&c, &spec(vec![]), s, m, None, append_prompt(&c).unwrap().as_deref());
-        assert!(!unset.iter().any(|a| a == "--append-system-prompt"));
-        c.append_prompt_file = Some(file.clone());
-        let first = append_prompt(&c).unwrap().unwrap();
-        let cmd = claude_command(&c, &spec(vec![]), s, m, None, Some(&first));
-        let at = cmd.iter().position(|a| a == "--append-system-prompt").unwrap();
-        assert_eq!(cmd[at + 1], format!("{APPEND_PROMPT_HEADER}\n\nrule one"));
-        std::fs::write(&file, "rule two\n").unwrap();
-        assert!(append_prompt(&c).unwrap().unwrap().ends_with("rule two"));
-        c.append_prompt_file = Some(dir.join("missing.md"));
-        assert!(append_prompt(&c).is_err());
-        std::fs::remove_dir_all(&dir).unwrap();
     }
 
     #[test]

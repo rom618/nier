@@ -5,12 +5,10 @@ use crate::engine::{EngineEvent, EngineEventKind};
 use crate::services::bugs::{self, BugContext, BugKind};
 use crate::services::conversation::{self, Append};
 use crate::services::stream::StreamMsg;
-use crate::util::text::clip_bytes_cut;
+use crate::util::text::{MAX_TOOL_RESULT_BYTES, clip_bytes_cut};
 use serde_json::json;
 use std::sync::Arc;
 use super::*;
-
-pub(super) const MAX_TOOL_RESULT_BYTES: usize = 20_000;
 
 pub(super) fn spawn_pump(state: AppState, running: Arc<Running>, mut rx: tokio::sync::mpsc::Receiver<EngineEvent>) {
     tokio::spawn(async move {
@@ -131,7 +129,9 @@ async fn to_append(state: &AppState, running: &Running, event: &EngineEvent, int
             None
         }
         EngineEventKind::Skills { .. } | EngineEventKind::TurnEnd | EngineEventKind::ContextWindow { .. } | EngineEventKind::ContextPercent { .. } | EngineEventKind::ContextUsed { .. } | EngineEventKind::CatchUp { .. } | EngineEventKind::Followed { .. } | EngineEventKind::CaughtUp => None,
-        EngineEventKind::Notice { text } => Some(Append { thread_id, kind: "notice", role: "system", body: json!({"text": text}), internal: false, source_uuid: uuid, ts: event.ts }),
+        // A `Failed` without uuid repeats an answer already stored: Claude Code writes its errors as assistant lines.
+        EngineEventKind::Failed { .. } if uuid.is_none() => None,
+        EngineEventKind::Notice { text } | EngineEventKind::Failed { text, .. } => Some(Append { thread_id, kind: "notice", role: "system", body: json!({"text": text}), internal: false, source_uuid: uuid, ts: event.ts }),
         EngineEventKind::Cut { text } => Some(Append { thread_id, kind: "notice", role: "system", body: json!({"text": text, "cut": true}), internal: false, source_uuid: uuid, ts: event.ts }),
         EngineEventKind::Compacted => Some(Append { thread_id, kind: "marker", role: "system", body: json!({"kind": "compact", "text": "Conversation compacted"}), internal: false, source_uuid: uuid, ts: event.ts }),
         EngineEventKind::HarnessText { text } => Some(harness_append(state, thread_id, text, uuid.clone(), event.ts, internal).await),

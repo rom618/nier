@@ -179,11 +179,9 @@ async fn context(State(state): State<AppState>, headers: HeaderMap, body: Result
 async fn topic_list(State(state): State<AppState>, headers: HeaderMap) -> ServiceResult<Json<Value>> {
     worker_of(&state, &headers).await?;
     let slots: std::collections::HashMap<i64, i64> = crate::db::slots::all(&state.pool).await?.into_iter().filter_map(|(slot, topic, _)| topic.map(|t| (t, slot))).collect();
-    let mut list = Vec::new();
-    for t in crate::services::topics::chat_topic_list(&state, 200).await? {
-        let (threads, stands) = crate::services::topics::glance(&state, &t).await?;
-        list.push(json!({"id": t.id, "name": t.name, "kind": t.kind, "goal": t.goal, "last_active": t.updated, "slot": slots.get(&t.id), "threads": threads, "state": stands}));
-    }
+    let listed = crate::services::topics::chat_topic_list(&state, 200).await?;
+    let added = crate::services::topics::glances(&state, &listed).await?;
+    let list: Vec<Value> = listed.into_iter().zip(added).map(|(t, (threads, stands))| json!({"id": t.id, "name": t.name, "kind": t.kind, "goal": t.goal, "last_active": t.updated, "slot": slots.get(&t.id), "threads": threads, "state": stands})).collect();
     Ok(Json(json!({"topics": list})))
 }
 

@@ -136,7 +136,8 @@ Actor: the user through the client or the agent route, unless noted. The import 
   woken yet that have a date or a predecessor which is gone or ended in another conversation (a chain
   inside one conversation wakes nobody). Main: one message per topic with all of them (why each is due,
   that the user did not write it and it grants no permission) goes to the thread of the oldest one, or
-  the topic's last active open thread; each item is woken once, and a changed wait can wake it again.
+  the topic's last active open thread that is not paused; each item is woken once, and a changed wait
+  can wake it again.
   At most 3 messages in 24 h over all topics. Held back (the items stay due): the topic is not active,
   the thread is paused, a turn runs, a dialog, question or permission is open, a held message waits,
   the thread was active in the last 10 minutes, the machine is offline, every account is full or the

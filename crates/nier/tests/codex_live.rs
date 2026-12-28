@@ -41,7 +41,7 @@ impl Scratch {
             extra_dirs: vec![],
             allow_rules: vec![],
             resume: None,
-            ephemeral: false,
+            ..Default::default()
         }
     }
 

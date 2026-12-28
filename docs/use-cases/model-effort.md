@@ -22,7 +22,8 @@ Nier, so that I never type /model into a hidden dialog.
   the usage gauge follows the family of the model's provider.
 - UC-model-5 (unit) Model and effort belong to a conversation (`POST /api/threads/{id}/model`): two
   conversations of one topic keep their own, and each engine offers its own lists (`GET /api/engines`:
-  Claude Code a fixed list, pi and Codex the list of the models command (`NIER_MODELS_COMMAND`), cached until `?refresh=true`).
+  with `NIER_MODELS_COMMAND` set, Claude Code a fixed list and pi and Codex the list of that command; without it, Claude Code
+  and Codex the list each program gives and pi none; cached until `?refresh=true`).
 - UC-model-5 (e2e) A conversation that is not on Claude Code shows an engine badge (title: engine, model, effort) in the
   header, the thread list and the topic switcher; the Engine menu lists the engines of `GET /api/engines`
   with an Auto warning for pi and Codex; the model menu is titled with the engine and lists its models and efforts;

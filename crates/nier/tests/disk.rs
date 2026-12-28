@@ -295,11 +295,11 @@ async fn a_message_whose_echo_was_lost_to_the_outage_is_not_reported_forever() {
         .execute(&env.state.pool)
         .await
         .unwrap();
-    assert_eq!(nier::db::events::missing_echo(&env.state.pool, t, i64::MAX).await.unwrap().len(), 2);
+    assert_eq!(nier::db::echoes::missing_echo(&env.state.pool, t, i64::MAX).await.unwrap().len(), 2);
     env.disk.set_free(0);
     check_once(&env.state).await;
     recover(&env).await;
-    assert_eq!(nier::db::events::missing_echo(&env.state.pool, t, i64::MAX).await.unwrap().len(), 1);
+    assert_eq!(nier::db::echoes::missing_echo(&env.state.pool, t, i64::MAX).await.unwrap().len(), 1);
 }
 
 #[tokio::test]

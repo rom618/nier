@@ -1,6 +1,8 @@
 use crate::AppState;
+use crate::config::Config;
 use crate::db::topics as q;
 use crate::engine::profile_of;
+use crate::error::{ServiceError, ServiceResult};
 
 pub fn claude_mode(mode: &str) -> &str {
     match mode {
@@ -51,6 +53,14 @@ pub fn effective_effort(state: &AppState, thread: &q::ThreadRow) -> Option<Strin
 
 pub fn engine_label(name: &str) -> &'static str {
     profile_of(name).map_or("unknown engine", |p| p.label)
+}
+
+/// The rules text given to every engine's worker, read at each start; `None` when no file is set or it is blank.
+pub fn worker_rules(config: &Config) -> ServiceResult<Option<String>> {
+    let Some(path) = &config.worker_append_prompt_file else { return Ok(None) };
+    let body = std::fs::read_to_string(path).map_err(|e| ServiceError::Internal(format!("worker did not start: NIER_WORKER_APPEND_PROMPT_FILE {}: {e}", path.display())))?;
+    let body = body.trim();
+    Ok((!body.is_empty()).then(|| body.to_string()))
 }
 
 #[cfg(test)]

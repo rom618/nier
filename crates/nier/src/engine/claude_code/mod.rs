@@ -1,5 +1,6 @@
 pub mod adapter;
 pub mod ask;
+pub mod confine;
 mod dialog_text;
 pub mod landing;
 pub mod pane;

@@ -90,7 +90,7 @@ mod claude {
                     "--session-id" => options.session = Some(value()?),
                     "--resume" => options.resume = Some(value()?),
                     "--effort" => options.effort = value()?,
-                    "--model" | "--permission-mode" | "--append-system-prompt" | "--add-dir" | "--tools" => drop(value()?),
+                    "--model" | "--permission-mode" | "--append-system-prompt-file" | "--add-dir" | "--tools" => drop(value()?),
                     "--fork-session" => options.fork = true,
                     "--strict-mcp-config" | "--disable-slash-commands" => {}
                     other => return Err(format!("error: unknown option '{other}'")),

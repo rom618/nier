@@ -1,10 +1,12 @@
 pub mod agent;
+pub mod agent_runs;
 pub mod app_logs;
 pub mod auto_item_checks;
 pub mod bugs;
 pub mod bundle;
 pub mod ccflare;
 pub mod client_ids;
+pub mod echoes;
 pub mod events;
 pub mod held;
 pub mod item_links;
@@ -254,6 +256,8 @@ fn mirror_scrub() -> Vec<String> {
         format!("DELETE FROM message_client_ids WHERE thread_id IN ({t})"),
         format!("DELETE FROM warmups WHERE thread_id IN ({t}) OR topic_id IN ({p})"),
         format!("DELETE FROM workers WHERE thread_id IN ({t})"),
+        format!("DELETE FROM agent_run_events WHERE run_id IN (SELECT id FROM agent_runs WHERE thread_id IN ({t}))"),
+        format!("DELETE FROM agent_runs WHERE thread_id IN ({t})"),
         format!("DELETE FROM item_wakes WHERE topic_id IN ({p}) OR thread_id IN ({t})"),
         format!("DELETE FROM item_links WHERE item_id IN (SELECT id FROM items WHERE topic_id IN ({p}) OR thread_id IN ({t}) OR target_topic_id IN ({p})) OR after_id IN (SELECT id FROM items WHERE topic_id IN ({p}) OR thread_id IN ({t}) OR target_topic_id IN ({p}))"),
         format!("DELETE FROM thread_task_items WHERE thread_id IN ({t})"),
@@ -288,6 +292,8 @@ pub async fn scrub_for_mirror(snapshot: &Path, mark: &str) -> Result<(), sqlx::E
         }
         sqlx::query("UPDATE events SET body_json = json_set(body_json, '$.input', ?) WHERE kind = 'tool_call'").bind(mark).execute(&mut *tx).await?;
         sqlx::query("UPDATE events SET body_json = json_set(body_json, '$.content', ?) WHERE kind = 'tool_result'").bind(mark).execute(&mut *tx).await?;
+        sqlx::query("UPDATE agent_run_events SET kind_json = json_set(kind_json, '$.ToolCall.input', ?) WHERE json_type(kind_json, '$.ToolCall') IS NOT NULL").bind(mark).execute(&mut *tx).await?;
+        sqlx::query("UPDATE agent_run_events SET kind_json = json_set(kind_json, '$.ToolResult.content', ?) WHERE json_type(kind_json, '$.ToolResult') IS NOT NULL").bind(mark).execute(&mut *tx).await?;
         sqlx::query("UPDATE pending SET payload_json = json_set(payload_json, '$.tool_input', ?, '$.permission_suggestions', ?) WHERE json_type(payload_json, '$.tool_input') IS NOT NULL").bind(mark).bind(mark).execute(&mut *tx).await?;
         sqlx::query("UPDATE pending SET answer_json = json_set(answer_json, '$.updated_input', ?) WHERE json_type(answer_json, '$.updated_input') IS NOT NULL").bind(mark).execute(&mut *tx).await?;
         sqlx::query("UPDATE items SET text = ?, short = ?, cmd = CASE WHEN cmd IS NULL THEN NULL ELSE ? END WHERE kind = 'permission' AND pending_id IS NOT NULL").bind(mark).bind(mark).bind(mark).execute(&mut *tx).await?;

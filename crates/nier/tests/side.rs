@@ -75,7 +75,7 @@ async fn btw_errors_are_409_without_a_session_and_without_fork_504_on_timeout() 
 #[tokio::test]
 async fn the_sweep_leaves_a_side_question_in_flight_alone() {
     let env = common::env().await;
-    let spec = nier::engine::WorkerSpec { effort: None, name: "nier-btw-1-1".into(), cwd: env.dir.path().into(), model: "m".into(), perm_mode: "auto".into(), env: vec![], settings_dir: env.dir.path().join("w"), bootstrap: None, extra_dirs: vec![], allow_rules: vec![], resume: None, ephemeral: true };
+    let spec = nier::engine::WorkerSpec { effort: None, name: "nier-btw-1-1".into(), cwd: env.dir.path().into(), model: "m".into(), perm_mode: "auto".into(), env: vec![], settings_dir: env.dir.path().join("w"), ephemeral: true, ..Default::default() };
     env.engine.start(spec).await.unwrap();
     env.state.workers.hold_side("nier-btw-1-1");
     assert_eq!(nier::services::workers::sweep_once(&env.state, nier::db::now_ms()).await.orphans, 0);

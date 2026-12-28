@@ -15,7 +15,7 @@ The look, text size, notifications and shortcuts are in the app, under Settings.
 | `NIER_SORT_MODEL` | model that proposes how to tidy topics | `opus` |
 | `NIER_CODEX_MODEL`, `NIER_PI_MODEL` | default model for Codex and pi | the agent's own |
 | `NIER_AGY_MODEL` | default model for Antigravity | `gemini-4-neon` |
-| `NIER_MODELS_COMMAND` | command that lists the models of Codex and pi, run as `<command> --tool <engine> --json` | none: no list |
+| `NIER_MODELS_COMMAND` | command that lists the models of Codex and pi, run as `<command> --tool <engine> --json` | none: Claude Code and Codex are asked for their models, pi has no list |
 | `NIER_CLAUDE_BIN` | the `claude` program | `claude`; on Windows `%USERPROFILE%\.local\bin\claude.exe` |
 | `NIER_CODEX_BIN`, `NIER_AGY_BIN` | the Codex and Antigravity programs | `codex`, `agy` |
 | `NIER_PI_BIN` | the pi program | `~/.pi/agent/bin/pi` |
@@ -27,9 +27,11 @@ The look, text size, notifications and shortcuts are in the app, under Settings.
 
 | Variable | Meaning | Default |
 | --- | --- | --- |
-| `NIER_WORKER_APPEND_PROMPT_FILE` | file added to the system prompt of Claude Code and Antigravity, read at each start | none |
+| `NIER_WORKER_APPEND_PROMPT_FILE` | rules file given as written to the workers of all four engines, read at each start; a resumed Claude Code or Antigravity conversation can keep the text it began with; in Codex it takes the place of `developer_instructions` from `config.toml` | none |
 | `NIER_WORKER_PLUGIN_DIRS` | list of Claude Code plug-in folders loaded in each agent; replaces the bundled ones, empty loads none | the bundled `mods/` |
 | `NIER_WORKER_DISABLED_PLUGINS` | Claude Code plug-ins turned off in Nier, `<plugin>@<marketplace>` separated by commas | none |
+| `NIER_CHAT_DENIED_TOOLS` | tool names also refused to Chat's Claude Code worker, separated by commas, for plug-in tools that start agents | none |
+| `NIER_AGENT_RULES_FILE` | JSON file of model roles and `subagents.*` settings for agents started by Nier; checked at start, and a bad file stops it; its values are not used yet | none |
 | `NIER_AGY_CONTEXT_COMMAND` | command run in the topic folder at each Antigravity start (20 s at most); its output joins the system prompt | none |
 | `NIER_AGY_GUARD` | command of a hook that checks Antigravity's actions. When set, Antigravity starts only if its hooks file runs exactly this command on every tool | none: nothing checks it |
 | `NIER_AGY_HOOKS` | Antigravity's hooks file | `~/.gemini/config/hooks.json` |

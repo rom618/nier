@@ -1,6 +1,6 @@
 use crate::util::sync::lock;
 use crate::engine::parse::LineParser;
-use crate::engine::{EngineEvent, EngineEventKind};
+use crate::engine::{EngineEvent, EngineEventKind, FailKind};
 use serde_json::{Value, json};
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
@@ -78,6 +78,19 @@ fn notice(uuid: String, text: String) -> EngineEvent {
     ev(Some(uuid), None, EngineEventKind::Notice { text })
 }
 
+fn failed(uuid: String, kind: FailKind, text: String) -> EngineEvent {
+    ev(Some(uuid), None, EngineEventKind::Failed { kind, text })
+}
+
+fn fail_kind(error: &Value) -> FailKind {
+    match text(error, "codexErrorInfo") {
+        "usageLimitExceeded" => FailKind::Quota,
+        "unauthorized" => FailKind::SignedOut,
+        "sandboxError" => FailKind::NoSandbox,
+        _ => FailKind::Other,
+    }
+}
+
 fn change_kind(change: &Value) -> &str {
     change.get("kind").map(|k| text(k, "type")).unwrap_or("")
 }
@@ -95,11 +108,12 @@ impl Parser {
     fn response(&mut self, id: &Value, v: &Value) -> Vec<EngineEvent> {
         let method = id.as_i64().and_then(|i| lock(&self.link.methods).remove(&i));
         if let Some(error) = v.get("error") {
-            let mut out = vec![notice(format!("codex:{}:rpc:{id}", self.scope), format!("Codex refused {}: {}", method.unwrap_or("a request"), text(error, "message")))];
-            if method == Some("turn/start") {
-                out.push(ev(None, None, EngineEventKind::TurnEnd));
-            }
-            return out;
+            let uuid = format!("codex:{}:rpc:{id}", self.scope);
+            let message = format!("Codex refused {}: {}", method.unwrap_or("a request"), text(error, "message"));
+            return match method {
+                Some("turn/start") => vec![failed(uuid, FailKind::Other, message), ev(None, None, EngineEventKind::TurnEnd)],
+                _ => vec![notice(uuid, message)],
+            };
         }
         let result = v.get("result").unwrap_or(&Value::Null);
         if result.get("thread").map(|t| text(t, "id")) == Some(self.session.as_str())
@@ -134,7 +148,7 @@ impl Parser {
             "thread/tokenUsage/updated" => self.usage(turn_id, &params["tokenUsage"]),
             "error" if params.get("willRetry").and_then(Value::as_bool) == Some(false) => {
                 self.errors += 1;
-                vec![notice(format!("codex:{}:{turn_id}:error:{}", self.session, self.errors), format!("Codex error: {}", text(&params["error"], "message")))]
+                vec![failed(format!("codex:{}:{turn_id}:error:{}", self.session, self.errors), fail_kind(&params["error"]), format!("Codex error: {}", text(&params["error"], "message")))]
             }
             _ => Vec::new(),
         }
@@ -155,7 +169,7 @@ impl Parser {
             "completed" => vec![ev(None, ts, EngineEventKind::TurnEnd)],
             "failed" => {
                 let message = turn.get("error").map(|e| text(e, "message")).filter(|m| !m.is_empty()).unwrap_or("the turn failed");
-                vec![notice(format!("{base}:failed"), format!("Codex: {message}")), ev(None, ts, EngineEventKind::TurnEnd)]
+                vec![failed(format!("{base}:failed"), fail_kind(&turn["error"]), format!("Codex: {message}")), ev(None, ts, EngineEventKind::TurnEnd)]
             }
             "interrupted" => vec![ev(Some(format!("{base}:interrupted")), ts, EngineEventKind::UserText { text: INTERRUPTED.into() })],
             _ => Vec::new(),
@@ -455,9 +469,29 @@ mod tests {
         let (mut p, link) = parser();
         feed(&mut p, json!({"method": "turn/started", "params": {"threadId": S, "turn": {"id": "t2", "items": [], "status": "inProgress"}}}));
         let e = feed(&mut p, json!({"method": "turn/completed", "params": {"threadId": S, "turn": {"id": "t2", "items": [], "status": "failed", "error": {"message": "usage limit", "codexErrorInfo": "usageLimitExceeded"}}}}));
-        assert_eq!(kinds(&e), vec![&EngineEventKind::Notice { text: "Codex: usage limit".into() }, &EngineEventKind::TurnEnd]);
+        assert_eq!(kinds(&e), vec![&EngineEventKind::Failed { kind: FailKind::Quota, text: "Codex: usage limit".into() }, &EngineEventKind::TurnEnd]);
         assert_eq!(e[0].uuid.as_deref(), Some("codex:thr-1:t2:failed"));
         assert_eq!(*link.turn.lock().unwrap(), None);
+    }
+
+    #[test]
+    fn a_failed_turn_says_why_and_ends_once() {
+        let cases = [
+            (json!("usageLimitExceeded"), FailKind::Quota),
+            (json!("unauthorized"), FailKind::SignedOut),
+            (json!("sandboxError"), FailKind::NoSandbox),
+            (json!("aCodeOfTomorrow"), FailKind::Other),
+            (json!({"httpConnectionFailed": {"httpStatusCode": 500}}), FailKind::Other),
+            (Value::Null, FailKind::Other),
+        ];
+        for (info, kind) in cases {
+            let (mut p, _) = parser();
+            let turn = json!({"id": "t4", "items": [], "status": "failed", "error": {"message": "boom", "codexErrorInfo": info}});
+            let e = feed(&mut p, json!({"method": "turn/completed", "params": {"threadId": S, "turn": turn}}));
+            assert_eq!(kinds(&e), vec![&EngineEventKind::Failed { kind, text: "Codex: boom".into() }, &EngineEventKind::TurnEnd], "{info}");
+            let fatal = feed(&mut p, json!({"method": "error", "params": {"threadId": S, "turnId": "t4", "willRetry": false, "error": {"message": "boom", "codexErrorInfo": info}}}));
+            assert_eq!(kinds(&fatal), vec![&EngineEventKind::Failed { kind, text: "Codex error: boom".into() }], "{info}");
+        }
     }
 
     #[test]
@@ -474,7 +508,7 @@ mod tests {
         let retry = feed(&mut p, json!({"method": "error", "params": {"threadId": S, "turnId": "t1", "willRetry": true, "error": {"message": "flaky"}}}));
         assert!(retry.is_empty());
         let fatal = feed(&mut p, json!({"method": "error", "params": {"threadId": S, "turnId": "t1", "willRetry": false, "error": {"message": "stream closed"}}}));
-        assert_eq!(kinds(&fatal), vec![&EngineEventKind::Notice { text: "Codex error: stream closed".into() }]);
+        assert_eq!(kinds(&fatal), vec![&EngineEventKind::Failed { kind: FailKind::Other, text: "Codex error: stream closed".into() }]);
     }
 
     #[test]
@@ -483,7 +517,7 @@ mod tests {
         link.methods.lock().unwrap().insert(5, "turn/start");
         link.methods.lock().unwrap().insert(6, "turn/steer");
         let e = feed(&mut p, json!({"id": 5, "error": {"code": -32600, "message": "bad model"}}));
-        assert_eq!(kinds(&e), vec![&EngineEventKind::Notice { text: "Codex refused turn/start: bad model".into() }, &EngineEventKind::TurnEnd]);
+        assert_eq!(kinds(&e), vec![&EngineEventKind::Failed { kind: FailKind::Other, text: "Codex refused turn/start: bad model".into() }, &EngineEventKind::TurnEnd]);
         let steer = feed(&mut p, json!({"id": 6, "error": {"code": -32600, "message": "no active turn"}}));
         assert_eq!(kinds(&steer), vec![&EngineEventKind::Notice { text: "Codex refused turn/steer: no active turn".into() }]);
         assert!(link.methods.lock().unwrap().is_empty());

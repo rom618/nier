@@ -19,6 +19,8 @@ pub fn clip_chars_within(s: &str, max: usize) -> String {
     format!("{cut}...")
 }
 
+pub const MAX_TOOL_RESULT_BYTES: usize = 20_000;
+
 pub fn clip_bytes_cut(text: &str, max: usize) -> String {
     if text.len() <= max {
         return text.to_string();

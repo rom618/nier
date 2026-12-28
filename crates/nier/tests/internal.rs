@@ -367,6 +367,24 @@ async fn message_topic_reaches_the_other_topics_agent_by_name_or_slot_and_refuse
 }
 
 #[tokio::test]
+async fn message_topic_skips_a_paused_thread_and_says_so_when_all_are_paused() {
+    let rig = rig().await;
+    let (_, area) = rig.env.call("POST", "/api/topics", Some(json!({"name": "garden", "kind": "area"}))).await;
+    let first = area["threads"][0]["id"].as_i64().unwrap();
+    let (s, grown) = rig.env.call("POST", "/api/topics", Some(json!({"name": "beds", "kind": "task", "parent_topic": area["id"]}))).await;
+    assert_eq!(s, 200, "{grown}");
+    let second = grown["threads"].as_array().unwrap().iter().filter_map(|t| t["id"].as_i64()).find(|id| *id != first).unwrap();
+    let pause = |thread: i64| sqlx::query("UPDATE threads SET state = 'paused' WHERE id = ?").bind(thread).execute(&rig.env.state.pool);
+    let c = caller(&rig, "tok-alpha");
+    pause(second).await.unwrap();
+    let (s, v) = c.call("POST", "/internal/message", Some(json!({"topic": "garden", "text": "hello"}))).await.unwrap();
+    assert_eq!((s, v["thread_id"].as_i64()), (200, Some(first)), "{v}");
+    pause(first).await.unwrap();
+    let (s, v) = c.call("POST", "/internal/message", Some(json!({"topic": "garden", "text": "again"}))).await.unwrap();
+    assert_eq!((s, v["error"].as_str()), (409, Some("thread is paused")), "{v}");
+}
+
+#[tokio::test]
 async fn message_topic_from_chat_is_refused_and_points_to_propose_route() {
     let rig = rig().await;
     let beta = rig.env.new_thread("beta").await;

@@ -1,3 +1,6 @@
+#[path = "probe.rs"]
+pub mod probe;
+
 use super::EngineKind;
 use super::parse::LineParser;
 use crate::config::Config;
@@ -44,6 +47,15 @@ pub const AGY_DEFAULT_EFFORT: &str = "medium";
 pub fn agy_base_model(id: &str) -> &str {
     AGY_EFFORTS.iter().find_map(|e| id.strip_suffix(e).and_then(|b| b.strip_suffix('-'))).unwrap_or(id)
 }
+const FAMILIES: &[(&str, &str)] = &[("claude", "claude"), ("opus", "claude"), ("sonnet", "claude"), ("haiku", "claude"), ("fable", "claude"), ("opusplan", "claude"), ("gpt", "gpt"), ("gemini", "gemini")];
+
+/// Who makes the model, read from the start of its name; an unknown name is its own family.
+pub fn family_of(model: &str) -> &str {
+    let name = model.rsplit('/').next().unwrap_or(model).to_ascii_lowercase();
+    let starts = |start: &str| name.strip_prefix(start).is_some_and(|rest| !rest.starts_with(|c: char| c.is_ascii_alphabetic()));
+    FAMILIES.iter().find(|(start, _)| starts(start)).map_or(model, |(_, family)| family)
+}
+
 pub const FALLBACK_PREFIX: &str = "nier-";
 pub const FALLBACK_WINDOW: i64 = 200_000;
 const ONE_MILLION: i64 = 1_000_000;
@@ -282,6 +294,13 @@ mod tests {
     fn labels_and_prefixes_pin_old_outputs() {
         let got: Vec<(&str, &str)> = profiles().iter().map(|p| (p.label, p.name_prefix)).collect();
         assert_eq!(got, [("Claude Code", "nier-"), ("pi", "nier-pi-"), ("Codex", "nier-codex-"), ("Antigravity", "nier-agy-")]);
+    }
+
+    #[test]
+    fn a_family_is_read_from_the_start_of_the_name() {
+        for (model, family) in [("opus", "claude"), ("sonnet[1m]", "claude"), ("claude-fable-example", "claude"), ("Haiku", "claude"), ("gpt-example", "gpt"), ("acme/gpt-example", "gpt"), ("gemini-example", "gemini"), ("gptoss", "gptoss"), ("acme/zeta", "acme/zeta"), ("", "")] {
+            assert_eq!(family_of(model), family, "{model}");
+        }
     }
 
     #[test]

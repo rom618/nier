@@ -39,7 +39,7 @@ pub fn pick_thread(threads: &[topics_q::ThreadRow], activity: &[(i64, i64)], wan
         return threads.iter().find(|t| t.id == id).map(|t| t.id).ok_or_else(|| ServiceError::BadRequest(format!("thread {id} is not in that topic")));
     }
     open.iter()
-        .max_by_key(|t| (activity.iter().find(|(id, _)| *id == t.id).map(|(_, ts)| *ts).unwrap_or(0), t.created))
+        .max_by_key(|t| (t.state != "paused", activity.iter().find(|(id, _)| *id == t.id).map(|(_, ts)| *ts).unwrap_or(0), t.created))
         .map(|t| t.id)
         .ok_or_else(|| ServiceError::Conflict("that topic has no open thread".into()))
 }
@@ -113,6 +113,15 @@ mod tests {
         assert_eq!(pick_thread(&threads, &[], Some(3)).unwrap(), 3);
         assert!(pick_thread(&threads, &[], Some(8)).is_err());
         assert!(pick_thread(&[thread(4, 4, false, "done")], &[], None).is_err());
+    }
+
+    #[test]
+    fn a_paused_thread_is_picked_only_when_no_other_is_open() {
+        let threads = vec![thread(1, 1, false, "active"), thread(2, 2, false, "paused"), thread(3, 3, false, "done")];
+        assert_eq!(pick_thread(&threads, &[(1, 50), (2, 90)], None).unwrap(), 1);
+        assert_eq!(pick_thread(&threads, &[], None).unwrap(), 1);
+        assert_eq!(pick_thread(&threads[1..], &[], None).unwrap(), 2);
+        assert_eq!(pick_thread(&threads, &[], Some(2)).unwrap(), 2);
     }
 
     #[test]

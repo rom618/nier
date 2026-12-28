@@ -218,43 +218,32 @@ pub async fn chat_topic_list(state: &AppState, limit: usize) -> ServiceResult<Ve
     Ok(out)
 }
 
-/// What a topic line adds: recent thread titles when there is no goal, and where the topic stands; nothing for a private topic.
-pub async fn glance(state: &AppState, topic: &q::TopicRow) -> ServiceResult<(Vec<String>, Option<&'static str>)> {
-    if topic.private {
-        return Ok((Vec::new(), None));
-    }
-    let activity = q::thread_activity(&state.pool, topic.id).await?;
-    let mut threads = q::threads_of_topic(&state.pool, topic.id).await?;
-    threads.retain(|t| !t.archived);
-    threads.sort_by_key(|t| std::cmp::Reverse((activity.iter().find(|(id, _)| *id == t.id).map_or(0, |(_, ts)| *ts), t.created)));
-    let stands = standing(state, topic.id, &threads).await?;
-    let untold = topic.goal.as_deref().is_none_or(|g| g.trim().is_empty());
-    let titles = threads.into_iter().map(|t| t.title).filter(|t| untold && *t != topic.name).take(LINE_TITLES).collect();
-    Ok((titles, Some(stands)))
+/// What each topic line adds, in the order given: recent thread titles when there is no goal, and where the topic stands; nothing for a private topic.
+pub async fn glances(state: &AppState, topics: &[q::TopicRow]) -> ServiceResult<Vec<(Vec<String>, Option<&'static str>)>> {
+    let ids: Vec<i64> = topics.iter().filter(|t| !t.private).map(|t| t.id).collect();
+    let rows = q::glance_rows(&state.pool, &ids).await?;
+    Ok(topics.iter().map(|t| if t.private { (Vec::new(), None) } else { glance(state, t, &rows) }).collect())
 }
 
-async fn standing(state: &AppState, topic_id: i64, threads: &[q::ThreadRow]) -> ServiceResult<&'static str> {
-    if q::item_counts(&state.pool, topic_id, 0, None).await?.blocking > 0 {
-        return Ok("waiting for you");
-    }
-    let mut stands = "quiet";
-    for thread in threads {
-        match crate::services::live::thread_live(state, thread).await? {
-            "blocked_on_you" => return Ok("waiting for you"),
-            "working" => stands = "working",
-            _ => {}
-        }
-    }
-    Ok(stands)
+fn glance(state: &AppState, topic: &q::TopicRow, rows: &[q::GlanceRow]) -> (Vec<String>, Option<&'static str>) {
+    let mine: Vec<&q::GlanceRow> = rows.iter().filter(|r| r.topic_id == topic.id).collect();
+    let active = || mine.iter().filter(|r| r.state.as_deref() == Some("active"));
+    let stands = if mine.iter().any(|r| r.topic_blocked) || active().any(|r| r.blocked) {
+        "waiting for you"
+    } else if active().any(|r| r.thread_id.and_then(|id| state.workers.get(id)).is_some_and(|w| w.read(|s| s.working))) {
+        "working"
+    } else {
+        "quiet"
+    };
+    let untold = topic.goal.as_deref().is_none_or(|g| g.trim().is_empty());
+    let titles = mine.iter().filter_map(|r| r.title.as_ref()).filter(|t| untold && **t != topic.name).take(LINE_TITLES).cloned().collect();
+    (titles, Some(stands))
 }
 
 async fn chat_lines(state: &AppState) -> ServiceResult<Vec<crate::services::bootstrap::ChatTopic>> {
-    let mut out = Vec::new();
-    for t in chat_topic_list(state, crate::services::bootstrap::MAX_CHAT_TOPICS).await? {
-        let (threads, stands) = glance(state, &t).await?;
-        out.push(crate::services::bootstrap::ChatTopic { id: t.id, name: t.name, goal: t.goal, threads, state: stands });
-    }
-    Ok(out)
+    let listed = chat_topic_list(state, crate::services::bootstrap::MAX_CHAT_TOPICS).await?;
+    let added = glances(state, &listed).await?;
+    Ok(listed.into_iter().zip(added).map(|(t, (threads, stands))| crate::services::bootstrap::ChatTopic { id: t.id, name: t.name, goal: t.goal, threads, state: stands }).collect())
 }
 
 pub async fn list(state: &AppState) -> ServiceResult<Vec<TopicView>> {

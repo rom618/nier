@@ -1,6 +1,6 @@
 #![cfg(unix)]
 mod common;
-use nier::db::events::missing_echo;
+use nier::db::echoes::missing_echo;
 use nier::engine::agy::{AgyConfig, AgyEngine};
 use nier::engine::claude_code::tmux::FakeTmux;
 use nier::engine::{Engine, EngineEvent, EngineEventKind};
