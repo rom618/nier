@@ -2,11 +2,13 @@ mod common;
 use nier::config::UsageConfig;
 use nier::engine::{EngineEventKind, STOP_CUT};
 use nier::services::cut_answer::{self, CUT_PREFIX, NETWORK_PREFIX, NO_NETWORK_NOTICE};
-use nier::services::network::{FakeNetwork, Watch};
+use async_trait::async_trait;
+use nier::services::network::{Address, FakeNetwork, Network, Watch};
 use nier::services::ports::WorkerControl;
 use serde_json::{Value, json};
 use std::sync::Arc;
 use std::time::Duration;
+use tokio::sync::Semaphore;
 
 const OUT_OF_REACH: &str = "API Error: Can't reach the API server \u{2014} check your internet or DNS (EAI_AGAIN)";
 
@@ -359,15 +361,38 @@ async fn a_stopped_sub_agent_the_agent_already_answered_about_is_not_named_again
     assert!(wake_text(&env, thread).await.ends_with("never start a duplicate:\n- a2: Read the docs"), "{}", wake_text(&env, thread).await);
 }
 
+/// The fake wait passes at once, faster than the turn closes: the real one is 15 s.
+struct Held {
+    net: Arc<FakeNetwork>,
+    go: Semaphore,
+}
+
+#[async_trait]
+impl Network for Held {
+    async fn reach(&self, address: &Address) -> bool {
+        self.net.reach(address).await
+    }
+
+    async fn sleep(&self, time: Duration) {
+        self.go.acquire().await.unwrap().forget();
+        self.net.sleep(time).await
+    }
+}
+
 #[tokio::test]
 async fn a_cut_the_engine_reports_beside_its_answer_gets_a_try() {
-    let (env, net) = offline().await;
+    let mut env = common::env().await;
+    let net = Arc::new(Held { net: Arc::default(), go: Semaphore::new(0) });
+    env.state.network = Arc::new(Watch::new(net.clone()));
     let (thread, name) = warm_thread(&env).await;
     env.engine.push(&name, EngineEventKind::AssistantText { text: "(the model stopped: error)".into(), message_id: None, stop_reason: Some("error".into()) });
     env.engine.push(&name, EngineEventKind::Cut { text: "pi: Connection error.: getaddrinfo EAI_AGAIN api.invalid".into() });
+    tokio::time::sleep(Duration::from_millis(100)).await;
     env.engine.push(&name, EngineEventKind::TurnEnd);
+    common::wait_for("the cut stored and its turn closed", async || env.events(thread).await.iter().any(|e| e["body"]["cut"] == true) && !env.state.turn_active(thread)).await;
+    net.go.add_permits(1);
     common::wait_for("a try", async || told(&env, thread).await == 1).await;
-    assert!(net.asked().is_empty() && net.now() >= Duration::from_secs(15), "no address, so no probe");
+    assert!(net.net.asked().is_empty() && net.net.now() >= Duration::from_secs(15), "no address, so no probe");
     assert!(env.events(thread).await.iter().any(|e| e["kind"] == "notice" && e["body"]["cut"] == true));
 }
 

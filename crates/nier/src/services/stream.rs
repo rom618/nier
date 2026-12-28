@@ -20,6 +20,7 @@ pub enum StreamMsg {
     Tasks { thread_id: i64, tasks: Vec<crate::services::model::task::TaskLine> },
     Snapshot { as_of: i64 },
     Topics,
+    Phone { name: String },
     Disk { full: bool, low: bool, free_bytes: u64, path: String },
     Hello { build: String, api: u32, disk: crate::services::model::disk::DiskView },
 }
@@ -41,6 +42,7 @@ impl StreamMsg {
             StreamMsg::WorkerMeta { .. } => "worker_meta",
             StreamMsg::Snapshot { .. } => "snapshot",
             StreamMsg::Topics => "topics",
+            StreamMsg::Phone { .. } => "phone",
             StreamMsg::Disk { .. } => "disk",
             StreamMsg::Hello { .. } => "hello",
         }

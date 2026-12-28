@@ -73,3 +73,8 @@ pub async fn local_label(pool: &Pool, ms: i64) -> Result<String, DbError> {
 pub async fn local_midnights(pool: &Pool, now_ms: i64, days: i64) -> Result<Vec<i64>, DbError> {
     sqlx::query_scalar("WITH RECURSIVE d(n) AS (SELECT ? UNION ALL SELECT n - 1 FROM d WHERE n > 0) SELECT CAST(strftime('%s', ?, 'unixepoch', 'localtime', 'start of day', '-' || n || ' days', 'utc') AS INTEGER) * 1000 FROM d").bind(days - 1).bind(now_ms / 1000).fetch_all(pool).await
 }
+
+/// Local time as a file name takes it: month, day, hour, minute, second.
+pub async fn file_stamp(pool: &Pool) -> Result<String, DbError> {
+    sqlx::query_scalar("SELECT strftime('%m%d-%H%M%S', 'now', 'localtime')").fetch_one(pool).await
+}

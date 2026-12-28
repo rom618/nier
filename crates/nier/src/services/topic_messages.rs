@@ -80,6 +80,7 @@ pub async fn send(state: &AppState, from_thread_id: i64, target: Target<'_>, tex
     }
     let slots: Vec<(i64, Option<i64>)> = crate::db::slots::all(&state.pool).await?.into_iter().map(|(slot, topic, _)| (slot, topic)).collect();
     let topic = resolve_topic(state, &target, &slots).await?;
+    crate::services::topic_roles::ensure_not_update(state, topic.id).await?;
     let threads = topics_q::threads_of_topic(&state.pool, topic.id).await?;
     let activity = topics_q::thread_activity(&state.pool, topic.id).await?;
     let thread_id = pick_thread(&threads, &activity, target.thread)?;

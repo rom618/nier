@@ -1,13 +1,15 @@
 use crate::AppState;
 use crate::error::ServiceResult;
+use crate::services::auth::Person;
+use crate::services::phone_rights;
 use crate::services::previews;
 use crate::services::topic_files::{self, FileEntry, Saved};
 use crate::services::topics::{self, InfoPatch, TopicView};
-use axum::Json;
 use axum::body::Bytes;
 use axum::extract::{Path, Query, State};
 use axum::http::header;
 use axum::response::{IntoResponse, Response};
+use axum::{Extension, Json};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use utoipa::{IntoParams, ToSchema};
@@ -39,7 +41,8 @@ pub async fn list(State(state): State<AppState>, Path(id): Path<i64>, Query(q): 
 }
 
 #[utoipa::path(get, path = "/api/topics/{id}/folder/raw", params(("id" = i64, Path), RawQuery), responses((status = 200, description = "file bytes, content type by extension, inline, sandboxed", content_type = "application/octet-stream"), (status = 400, description = "path outside the topic or hidden"), (status = 404), (status = 413, description = "over raw_max_bytes")))]
-pub async fn raw(State(state): State<AppState>, Path(id): Path<i64>, Query(q): Query<RawQuery>) -> ServiceResult<Response> {
+pub async fn raw(State(state): State<AppState>, Extension(person): Extension<Person>, Path(id): Path<i64>, Query(q): Query<RawQuery>) -> ServiceResult<Response> {
+    phone_rights::file(&person, &q.path)?;
     let file = topic_files::read_raw(&state, id, &q.path).await?;
     Ok((
         [
@@ -64,7 +67,8 @@ pub struct PreviewOut {
 }
 
 #[utoipa::path(post, path = "/api/topics/{id}/folder/preview", params(("id" = i64, Path)), request_body = PreviewIn, responses((status = 200, body = PreviewOut, description = "url is /preview/<token>: valid 60 s and for one load; allowed to a read-only person (it reads)"), (status = 400, description = "path outside the topic or hidden"), (status = 404), (status = 413, description = "over raw_max_bytes")))]
-pub async fn preview(State(state): State<AppState>, Path(id): Path<i64>, Json(body): Json<PreviewIn>) -> ServiceResult<Json<PreviewOut>> {
+pub async fn preview(State(state): State<AppState>, Extension(person): Extension<Person>, Path(id): Path<i64>, Json(body): Json<PreviewIn>) -> ServiceResult<Json<PreviewOut>> {
+    phone_rights::file(&person, &body.path)?;
     Ok(Json(PreviewOut { url: previews::mint(&state, id, &body.path).await? }))
 }
 
@@ -86,7 +90,8 @@ pub async fn preview_page(State(state): State<AppState>, Path(token): Path<Strin
 }
 
 #[utoipa::path(put, path = "/api/topics/{id}/folder/in/{name}", params(("id" = i64, Path), ("name" = String, Path), UploadQuery), request_body(content = Vec<u8>, content_type = "application/octet-stream"), responses((status = 201, body = Saved), (status = 400, description = "bad name"), (status = 404), (status = 409, description = "exists"), (status = 413)))]
-pub async fn upload(State(state): State<AppState>, Path((id, name)): Path<(i64, String)>, Query(q): Query<UploadQuery>, body: Bytes) -> ServiceResult<(axum::http::StatusCode, Json<Saved>)> {
+pub async fn upload(State(state): State<AppState>, Extension(person): Extension<Person>, Path((id, name)): Path<(i64, String)>, Query(q): Query<UploadQuery>, body: Bytes) -> ServiceResult<(axum::http::StatusCode, Json<Saved>)> {
+    phone_rights::upload(&person, &name, q.replace)?;
     Ok((axum::http::StatusCode::CREATED, Json(topic_files::save_upload(&state, id, &name, &body, q.replace).await?)))
 }
 

@@ -121,6 +121,7 @@ impl PiEngine {
     }
 
     async fn paste(&self, name: &str, text: &str) -> EngineResult<()> {
+        let text = tmux::without_keys(text);
         let buffer = format!("{name}-in");
         if !self.run(tmux::load_buffer(&buffer), Some(text.as_bytes().to_vec())).await?.success {
             return Err(EngineError::Failed("tmux load-buffer failed".into()));

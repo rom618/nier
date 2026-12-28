@@ -13,16 +13,14 @@ pub struct SocketCaller {
     pub token: String,
 }
 
+pub use crate::util::net::encode_query;
+
 impl SocketCaller {
     pub fn from_env() -> std::io::Result<Self> {
         let socket = std::env::var_os("NIER_SOCKET").map(PathBuf::from).ok_or_else(|| std::io::Error::other("NIER_SOCKET is not set"))?;
         let token = std::env::var("NIER_WORKER_TOKEN").map_err(|_| std::io::Error::other("NIER_WORKER_TOKEN is not set"))?;
         Ok(Self { socket, token })
     }
-}
-
-pub fn encode_query(s: &str) -> String {
-    s.bytes().map(|b| if b.is_ascii_alphanumeric() || b"-_.~".contains(&b) { (b as char).to_string() } else { format!("%{b:02X}") }).collect()
 }
 
 fn dechunk(mut data: &[u8]) -> Vec<u8> {

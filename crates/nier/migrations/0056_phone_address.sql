@@ -1,0 +1,3 @@
+ALTER TABLE phones ADD COLUMN addresses TEXT NOT NULL DEFAULT '';
+ALTER TABLE phones ADD COLUMN refused_at INTEGER;
+ALTER TABLE phones ADD COLUMN refused_from TEXT;

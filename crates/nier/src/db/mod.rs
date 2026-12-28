@@ -17,13 +17,16 @@ pub mod migrate;
 pub mod options;
 pub mod pending;
 pub mod perm_rules;
+pub mod phones;
 pub mod search_all;
 pub mod slots;
 pub mod sort;
 pub mod sessions;
 pub mod tasks;
+pub mod topic_roles;
 pub mod topics;
 pub mod transcripts;
+pub mod update_prompts;
 pub mod warmups;
 pub mod workers;
 
@@ -279,6 +282,7 @@ fn mirror_scrub() -> Vec<String> {
         format!("DELETE FROM threads WHERE id IN ({t})"),
         "DELETE FROM topics WHERE private = 1".to_string(),
         "DELETE FROM bugs".to_string(),
+        "DELETE FROM phones".to_string(),
     ]
 }
 

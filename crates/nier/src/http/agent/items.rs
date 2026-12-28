@@ -2,6 +2,7 @@ use super::{AgentJson, WriteKey, actor, done, write};
 use crate::AppState;
 use crate::error::AgentError;
 use crate::services::agent::{self, AgentItem, ItemOut, Owner};
+use crate::services::agent_lists::{self, ItemFilter};
 use crate::services::item_wait::WaitIn;
 use axum::Json;
 use axum::extract::{Path, Query, State};
@@ -15,6 +16,11 @@ pub struct ItemsQuery {
     pub topic: Option<String>,
     pub state: Option<String>,
     pub kind: Option<String>,
+    #[param(value_type = Option<String>)]
+    pub owner: Option<Owner>,
+    pub created_before: Option<i64>,
+    pub imported: Option<bool>,
+    pub private: Option<bool>,
     pub limit: Option<usize>,
 }
 
@@ -80,7 +86,8 @@ pub struct OwnerIn {
 
 #[utoipa::path(get, path = "/api/agent/items", tag = "agent", operation_id = "agent_items_list", params(ItemsQuery), responses((status = 200, body = Vec<AgentItem>), (status = 400), (status = 409, description = "ambiguous topic name")))]
 pub async fn list(State(state): State<AppState>, Query(q): Query<ItemsQuery>) -> Result<Json<Vec<AgentItem>>, AgentError> {
-    Ok(Json(agent::item_list(&state, q.topic.as_deref(), q.state.as_deref(), q.kind.as_deref(), q.limit).await?))
+    let filter = ItemFilter { topic: q.topic, state: q.state, kind: q.kind, owner: q.owner, created_before: q.created_before, imported: q.imported, private: q.private, limit: q.limit };
+    Ok(Json(agent_lists::item_list(&state, &filter).await?))
 }
 
 #[utoipa::path(post, path = "/api/agent/items", tag = "agent", operation_id = "agent_items_create", request_body = CreateItemIn, responses((status = 200, body = ItemOut), (status = 400), (status = 403, description = "Chat giving an agent to-do to another topic"), (status = 404), (status = 409)))]

@@ -66,7 +66,8 @@ describe("wire adapters", () => {
     expect(t.threads[0]).toMatchObject({ base: "paused", state: "paused", last_line: "hi", parent_thread_id: null, engine: "pi" });
   });
   it("copies the topic default engine", () => {
-    const t = adaptTopic({ id: 1, name: "n", kind: "area", state: "active", folder: "/f", scratch: "/s", home: "/h", perm_mode: "plan", created: 0, updated: 0, default_engine: "agy", threads: [] });
+    const t = adaptTopic({ id: 1, name: "n", kind: "area", state: "active", folder: "/f", scratch: "/s", home: "/h", perm_mode: "plan", created: 0, updated: 0, default_engine: "agy", role: "update", threads: [] });
+    expect(t.role).toBe("update");
     expect(t.default_engine).toBe("agy");
   });
   it("orders a topic's threads by last activity, a thread without messages by its creation", () => {

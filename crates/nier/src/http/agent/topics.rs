@@ -2,6 +2,7 @@ use super::{AgentJson, WriteKey, actor, done, write, yes};
 use crate::AppState;
 use crate::error::{AgentError, ServiceError};
 use crate::services::agent::{self, AgentTopic, TopicOut};
+use crate::services::agent_lists::{self, TopicFilter};
 use crate::services::conversation::{AllHit, EventView};
 use crate::services::topic_files::{FileEntry};
 use crate::services::topics::InfoPatch;
@@ -20,6 +21,8 @@ pub struct TopicsQuery {
     pub q: Option<String>,
     pub state: Option<String>,
     pub needs_you: Option<bool>,
+    pub has_goal: Option<bool>,
+    pub private: Option<bool>,
     pub limit: Option<usize>,
 }
 
@@ -69,7 +72,8 @@ pub struct MoveIn {
 
 #[utoipa::path(get, path = "/api/agent/topics", tag = "agent", operation_id = "agent_topics_list", params(TopicsQuery), responses((status = 200, body = Vec<AgentTopic>), (status = 401), (status = 403)))]
 pub async fn list(State(state): State<AppState>, Query(q): Query<TopicsQuery>) -> Result<Json<Vec<AgentTopic>>, AgentError> {
-    Ok(Json(agent::topic_list(&state, q.q.as_deref(), q.state.as_deref(), q.needs_you, q.limit).await?))
+    let filter = TopicFilter { q: q.q, state: q.state, needs_you: q.needs_you, has_goal: q.has_goal, private: q.private, limit: q.limit };
+    Ok(Json(agent_lists::topic_list(&state, &filter).await?))
 }
 
 #[utoipa::path(get, path = "/api/agent/topics/{reference}", tag = "agent", operation_id = "agent_topics_get", params(("reference" = String, Path, description = "topic id or exact name")), responses((status = 200, body = AgentTopic), (status = 404), (status = 409, description = "ambiguous name, candidates listed")))]

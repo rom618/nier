@@ -10,6 +10,17 @@ fn main() {
     println!("cargo:rerun-if-env-changed=NIER_BUILD_TIME");
     let time = std::env::var("NIER_BUILD_TIME").ok().filter(|v| !v.is_empty() && v.bytes().all(|c| c.is_ascii_digit())).or_else(git_time).unwrap_or_else(|| "0".to_string());
     println!("cargo:rustc-env=NIER_BUILD_TIME={time}");
+    embed_update_prompts();
+}
+
+fn embed_update_prompts() {
+    println!("cargo:rerun-if-changed=prompts/updates");
+    let manifest = std::path::PathBuf::from(std::env::var_os("CARGO_MANIFEST_DIR").expect("CARGO_MANIFEST_DIR"));
+    let mut files: Vec<_> = std::fs::read_dir(manifest.join("prompts/updates")).expect("read prompts/updates").map(|e| e.expect("entry of prompts/updates").path()).filter(|p| p.extension().is_some_and(|e| e == "md")).collect();
+    files.sort();
+    let entries: String = files.iter().map(|p| format!("({:?}, include_str!({:?})), ", p.file_name().unwrap_or_default().to_string_lossy(), p.to_string_lossy())).collect();
+    let out = std::path::PathBuf::from(std::env::var_os("OUT_DIR").expect("OUT_DIR")).join("update_prompts.rs");
+    std::fs::write(out, format!("pub const FILES: &[(&str, &str)] = &[{entries}];\n")).expect("write update_prompts.rs");
 }
 
 fn git_time() -> Option<String> {

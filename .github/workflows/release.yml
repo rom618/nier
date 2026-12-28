@@ -80,3 +80,82 @@ jobs:
             gh release delete latest --cleanup-tag --yes || true
             gh release create latest --prerelease --target "$GITHUB_SHA" --title "latest" --notes-file notes.txt $files
           fi
+
+  arm64:
+    runs-on: ubuntu-24.04-arm
+    env:
+      CARGO_TERM_COLOR: never
+    steps:
+      - uses: actions/checkout@v7.0.1
+      - name: Build id
+        run: |
+          echo "NIER_BUILD_ID=${GITHUB_SHA::12}" >> "$GITHUB_ENV"
+          echo "NIER_BUILD_TIME=$(git log -1 --format=%ct)" >> "$GITHUB_ENV"
+      - name: Rust toolchain
+        run: rustup toolchain install stable --profile minimal && rustup default stable
+      - uses: Swatinem/rust-cache@v2.9.3
+        with:
+          workspaces: |
+            . -> target
+            client/src-tauri -> target
+      - uses: actions/setup-node@v7.1.0
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: client/package-lock.json
+      - name: System packages
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libwebkit2gtk-4.1-dev libayatana-appindicator3-dev librsvg2-dev patchelf build-essential
+      - name: Build backend
+        run: cargo build --release -p nier
+      - name: Build web client
+        working-directory: client
+        run: npm ci && npm run build
+      - name: Build desktop client
+        working-directory: client
+        run: npm run tauri build -- --no-bundle
+      - name: Package
+        run: |
+          set -euo pipefail
+          subject="$(git log -1 --format=%s)"
+          bin/package --build "$NIER_BUILD_ID" --commit "$GITHUB_SHA" --subject "$subject" --date "$NIER_BUILD_TIME" --out dist-release
+      - uses: actions/upload-artifact@v7.0.2
+        with:
+          name: arm64-release
+          path: |
+            dist-release/nier-linux-aarch64.tar.gz
+            dist-release/nier-linux-aarch64.tar.gz.sha256
+            dist-release/latest-aarch64.json
+          if-no-files-found: error
+
+  # Apart from `release`, so that a failed or late arm64 build never holds back the x86_64 files.
+  publish-arm64:
+    needs: [release, arm64]
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/download-artifact@v8.0.2
+        with:
+          name: arm64-release
+          path: dist
+      - name: Publish
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+          cd dist
+          sha256sum -c nier-linux-aarch64.tar.gz.sha256
+          name=latest
+          if [ "$GITHUB_REF_TYPE" = tag ]; then
+            name="$GITHUB_REF_NAME"
+          else
+            released=$(gh api "repos/$GH_REPO/git/ref/tags/latest" --jq .object.sha)
+            if [ "$released" != "$GITHUB_SHA" ]; then
+              echo "::notice::latest is now at $released: its run publishes arm64, not this one"
+              exit 0
+            fi
+          fi
+          gh release upload "$name" nier-linux-aarch64.tar.gz nier-linux-aarch64.tar.gz.sha256 --clobber
+          # The manifest is last: it never names an archive that is not there yet.
+          gh release upload "$name" latest-aarch64.json --clobber

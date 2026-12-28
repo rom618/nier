@@ -18,6 +18,8 @@ pub enum ServiceError {
     Unauthorized,
     #[error("{0}")]
     Forbidden(String),
+    #[error("computer-only")]
+    ComputerOnly,
     #[error("{0}")]
     Ambiguous(String, Vec<String>),
     #[error("database error: {0}")]
@@ -51,7 +53,7 @@ impl ServiceError {
             ServiceError::TooLarge(_) => StatusCode::PAYLOAD_TOO_LARGE,
             ServiceError::Timeout(_) => StatusCode::GATEWAY_TIMEOUT,
             ServiceError::Unauthorized => StatusCode::UNAUTHORIZED,
-            ServiceError::Forbidden(_) => StatusCode::FORBIDDEN,
+            ServiceError::Forbidden(_) | ServiceError::ComputerOnly => StatusCode::FORBIDDEN,
             ServiceError::DiskSlow => StatusCode::SERVICE_UNAVAILABLE,
             ServiceError::DiskFull(_) => StatusCode::INSUFFICIENT_STORAGE,
             ServiceError::Db(_) | ServiceError::Internal(_) => StatusCode::INTERNAL_SERVER_ERROR,
@@ -67,6 +69,7 @@ impl ServiceError {
             ServiceError::Unauthorized => "send Authorization: Bearer <key>; the key is in ~/.config/nier/agent-key",
             ServiceError::TooLarge(_) => "the input is over the size limit; send less",
             ServiceError::Forbidden(_) => "refused on purpose: needs the user's consent (read-only key, or an item kind that is the user's); do not work around it",
+            ServiceError::ComputerOnly => "Do this at the computer",
             ServiceError::Ambiguous(..) => "repeat the call with the id of one candidate",
             ServiceError::DiskSlow => "disk stalled; retry later, not in a loop",
             ServiceError::DiskFull(_) => "the disk is full: free space, do not retry in a loop",
@@ -91,6 +94,9 @@ impl IntoResponse for ServiceError {
         let mut body = serde_json::json!({"error": self.to_string()});
         if let Some(c) = self.candidates() {
             body["candidates"] = serde_json::json!(c);
+        }
+        if matches!(self, ServiceError::ComputerOnly) {
+            body["hint"] = serde_json::json!(self.hint());
         }
         (status, Json(body)).into_response()
     }

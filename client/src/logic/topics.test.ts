@@ -124,5 +124,6 @@ describe("noTopicYet", () => {
     expect(noTopicYet([chat], false)).toBe(false);
     expect(noTopicYet([chat, t(2, 2)], true)).toBe(false);
     expect(noTopicYet([{ ...t(2, 2), state: "archived" }], true)).toBe(false);
+    expect(noTopicYet([chat, { ...t(2, 2), role: "update" }], true)).toBe(true);
   });
 });

@@ -309,6 +309,21 @@ function setSubagents(thread: number, agents: SubAgent[]) {
   }));
 }
 
+function applyWorker(data: Extract<StreamMessage, { type: "worker" }>["data"]) {
+  const t = data.thread_id;
+  const ended = getState().workers[t] === "working" && data.state !== "working";
+  set((s) => ({
+    workers: { ...s.workers, [t]: data.state },
+    bg: data.state === "cold" || data.state === "dead" ? { ...s.bg, [t]: 0 } : s.bg,
+    turn: workerTurnUpdate(s.workers[t], data.state, s.turn, t),
+  }));
+  if (ended) {
+    if (t === getState().current && document.hasFocus() && !getState().readOnly) void api.markRead(t).catch(() => undefined);
+    else void refreshTurn(t);
+  }
+  if (data.state === "warm" && data.thread_id === getState().current) loadCommands(data.thread_id);
+}
+
 export function handleStream(m: StreamMessage) {
   rt.refreshBuf?.push(m);
   switch (m.type) {
@@ -368,25 +383,16 @@ export function handleStream(m: StreamMessage) {
     case "lagged":
       void refresh();
       break;
+    case "phone":
+      toast(`A phone was connected: ${m.data.name}`);
+      break;
     case "topics":
       scheduleRoadmap();
       void loadTopics();
       break;
-    case "worker": {
-      const t = m.data.thread_id;
-      const ended = getState().workers[t] === "working" && m.data.state !== "working";
-      set((s) => ({
-        workers: { ...s.workers, [t]: m.data.state },
-        bg: m.data.state === "cold" || m.data.state === "dead" ? { ...s.bg, [t]: 0 } : s.bg,
-        turn: workerTurnUpdate(s.workers[t], m.data.state, s.turn, t),
-      }));
-      if (ended) {
-        if (t === getState().current && document.hasFocus() && !getState().readOnly) void api.markRead(t).catch(() => undefined);
-        else void refreshTurn(t);
-      }
-      if (m.data.state === "warm" && m.data.thread_id === getState().current) loadCommands(m.data.thread_id);
+    case "worker":
+      applyWorker(m.data);
       break;
-    }
   }
 }
 

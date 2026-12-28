@@ -31,6 +31,16 @@ pub mod term_wire;
 mod unix;
 #[cfg(unix)]
 pub use unix::*;
+#[cfg(target_os = "linux")]
+mod linux;
+#[cfg(target_os = "linux")]
+pub use linux::*;
+#[cfg(target_os = "macos")]
+mod macos;
+#[cfg(target_os = "macos")]
+pub use macos::*;
+#[cfg(not(any(target_os = "linux", target_os = "macos", windows)))]
+compile_error!("no platform layer for this system");
 #[cfg(windows)]
 mod windows;
 #[cfg(windows)]

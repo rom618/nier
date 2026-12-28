@@ -36,6 +36,7 @@ dunce.workspace = true
 futures-util.workspace = true
 getrandom.workspace = true
 hex.workspace = true
+qrcode.workspace = true
 reqwest.workspace = true
 rustls.workspace = true
 sentry.workspace = true
@@ -55,6 +56,9 @@ yaml_serde.workspace = true
 
 [target.'cfg(unix)'.dependencies]
 rustix.workspace = true
+
+[target.'cfg(target_os = "macos")'.dependencies]
+rustix = { workspace = true, features = ["system"] }
 
 [target.'cfg(windows)'.dependencies]
 junction.workspace = true

@@ -1,3 +1,4 @@
+use super::mcp_capture;
 use super::uclient::{InternalCaller, encode_query};
 use crate::services::network::Address;
 use serde_json::{Value, json};
@@ -239,11 +240,11 @@ pub async fn handle(msg: &Value, caller: &dyn InternalCaller) -> Option<Value> {
             "capabilities": {"tools": {}},
             "serverInfo": {"name": "nier", "version": env!("CARGO_PKG_VERSION")}
         })),
-        "tools/list" => reply(json!({"tools": tools()})),
+        "tools/list" => reply(json!({"tools": mcp_capture::added_to(tools(), caller).await})),
         "tools/call" => {
             let name = msg.pointer("/params/name").and_then(Value::as_str).unwrap_or("");
             let args = msg.pointer("/params/arguments").cloned().unwrap_or(Value::Null);
-            reply(call_tool(name, &args, caller).await)
+            reply(if name == mcp_capture::NAME { mcp_capture::call(&args, caller).await } else { call_tool(name, &args, caller).await })
         }
         _ => id.map(|id| json!({"jsonrpc": "2.0", "id": id, "error": {"code": -32601, "message": "unknown method"}})),
     }

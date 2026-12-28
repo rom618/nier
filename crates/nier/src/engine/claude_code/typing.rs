@@ -14,7 +14,7 @@ fn clear_presses(text: &str) -> u16 {
 
 impl ClaudeCodeEngine {
     pub(super) async fn enter_text(&self, name: &str, text: &str) -> EngineResult<()> {
-        self.type_text(name, text).await?;
+        self.type_text(name, &tmux::without_keys(text)).await?;
         tokio::time::sleep(self.cfg.paste_delay).await;
         self.uncovered(name).await?;
         self.tmux(tmux::press(name, "Enter"), None).await?;
@@ -23,6 +23,7 @@ impl ClaudeCodeEngine {
 
     /// Enter goes only once the box shows the whole text: a dialog that closes meanwhile drops its first lines, and an Enter read late in the same burst is taken as text.
     pub(super) async fn enter_checked(&self, name: &str, text: &str) -> EngineResult<()> {
+        let text = &*tmux::without_keys(text);
         let before = self.watch_box(name, text, |l| *l != Landed::Unseen).await?;
         let mut landed = before.clone();
         for attempt in 0..TYPE_TRIES {

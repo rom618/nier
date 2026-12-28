@@ -71,6 +71,27 @@ paths:
         required: false
         schema:
           type: string
+      - name: owner
+        in: query
+        required: false
+        schema:
+          type: string
+      - name: created_before
+        in: query
+        required: false
+        schema:
+          type: integer
+          format: int64
+      - name: imported
+        in: query
+        required: false
+        schema:
+          type: boolean
+      - name: private
+        in: query
+        required: false
+        schema:
+          type: boolean
       - name: limit
         in: query
         required: false
@@ -734,6 +755,16 @@ paths:
         schema:
           type: string
       - name: needs_you
+        in: query
+        required: false
+        schema:
+          type: boolean
+      - name: has_goal
+        in: query
+        required: false
+        schema:
+          type: boolean
+      - name: private
         in: query
         required: false
         schema:
@@ -1405,6 +1436,7 @@ paths:
     get:
       tags:
       - http::me
+      summary: 'A phone''s cookie is set again here, same key: an iPhone''s Home Screen page keeps its own copy, so a new key would sign Safari or it out.'
       operationId: get
       responses:
         '200':
@@ -1496,6 +1528,54 @@ paths:
         '404': {}
         '409':
           description: already answered
+  /api/phones:
+    get:
+      tags:
+      - http::phones
+      operationId: list
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: '#/components/schemas/PhoneRow'
+        '403':
+          description: not the computer's own key
+  /api/phones/pair:
+    post:
+      tags:
+      - http::phones
+      operationId: pair
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PairView'
+        '403':
+          description: not the computer's own key
+        '404':
+          description: phone access is off
+  /api/phones/{id}:
+    delete:
+      tags:
+      - http::phones
+      operationId: remove
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: integer
+          format: int64
+      responses:
+        '204':
+          description: removed, its open stream is closed
+        '403':
+          description: not the computer's own key
+        '404': {}
   /api/reader/repos:
     get:
       tags:
@@ -3369,6 +3449,26 @@ paths:
                 propertyNames:
                   type: integer
                   format: int64
+  /auth/phone:
+    post:
+      tags:
+      - http::phones
+      operationId: connect
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ConnectIn'
+        required: true
+      responses:
+        '204':
+          description: sets the phone cookie
+        '401':
+          description: bad, used or expired code
+        '403':
+          description: the caller cannot be a phone
+        '404':
+          description: phone access is off
   /auth/sso:
     get:
       tags:
@@ -3705,6 +3805,7 @@ components:
       - needs_you
       - started
       - default_engine
+      - private
       - threads
       properties:
         blocking_items:
@@ -3749,6 +3850,8 @@ components:
         open_items:
           type: integer
           format: int64
+        private:
+          type: boolean
         started:
           type: boolean
         state:
@@ -4300,6 +4403,16 @@ components:
         hash:
           type: string
         subject:
+          type: string
+    ConnectIn:
+      type: object
+      required:
+      - code
+      - name
+      properties:
+        code:
+          type: string
+        name:
           type: string
     CreateIn:
       type: object
@@ -5298,6 +5411,7 @@ components:
       required:
       - read_only
       - mirror
+      - phone
       properties:
         as_of:
           type:
@@ -5309,6 +5423,8 @@ components:
           - string
           - 'null'
         mirror:
+          type: boolean
+        phone:
           type: boolean
         read_only:
           type: boolean
@@ -5604,6 +5720,20 @@ components:
           type: string
         title:
           type: string
+    PairView:
+      type: object
+      required:
+      - url
+      - svg
+      - expires
+      properties:
+        expires:
+          type: integer
+          format: int64
+        svg:
+          type: string
+        url:
+          type: string
     PendingView:
       type: object
       required:
@@ -5658,6 +5788,34 @@ components:
       - done
       - failed
       - rolled_back
+    PhoneRow:
+      type: object
+      required:
+      - id
+      - name
+      - created
+      - last_seen
+      properties:
+        created:
+          type: integer
+          format: int64
+        id:
+          type: integer
+          format: int64
+        last_seen:
+          type: integer
+          format: int64
+        name:
+          type: string
+        refused_at:
+          type:
+          - integer
+          - 'null'
+          format: int64
+        refused_from:
+          type:
+          - string
+          - 'null'
     PinIn:
       type: object
       required:
@@ -7132,6 +7290,17 @@ components:
             - topics
       - type: object
         required:
+        - name
+        - type
+        properties:
+          name:
+            type: string
+          type:
+            type: string
+            enum:
+            - phone
+      - type: object
+        required:
         - full
         - low
         - free_bytes
@@ -7724,6 +7893,10 @@ components:
           open_items:
             type: integer
             format: int64
+          role:
+            type:
+            - string
+            - 'null'
           scratch:
             type: string
           started:

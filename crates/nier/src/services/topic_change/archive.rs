@@ -19,6 +19,9 @@ pub async fn archive(state: &AppState, topic_id: i64) -> ServiceResult<TopicView
 
 pub async fn change_archived(state: &AppState, topic_id: i64, archived: bool) -> ServiceResult<Vec<FileMove>> {
     let topic = q::get_topic(&state.pool, topic_id).await?.ok_or(ServiceError::NotFound)?;
+    if archived {
+        crate::services::topic_roles::ensure_free(state, &[topic_id]).await?;
+    }
     let target = if archived { "archived" } else { "active" };
     if topic.state == target {
         return Ok(Vec::new());

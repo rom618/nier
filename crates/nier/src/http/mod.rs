@@ -20,6 +20,7 @@ pub mod dev;
 pub mod items;
 pub mod pending;
 pub mod perm_rules;
+pub mod phones;
 pub mod reader;
 pub mod roadmap;
 pub mod slots;

@@ -4,7 +4,7 @@ Installing, updating, backing up and removing Nier. For the settings, see [Confi
 
 ## Linux
 
-Needed: x86_64, glibc 2.39 or newer, a systemd user session, `/usr/bin/tmux`, `/usr/bin/curl`, and `claude` installed
+Needed: x86_64 or arm64, glibc 2.39 or newer, a systemd user session, `/usr/bin/tmux`, `/usr/bin/curl`, and `claude` installed
 and signed in once. The desktop app also needs WebKitGTK 4.1 and the Ayatana app indicator (on Ubuntu:
 `libwebkit2gtk-4.1-0 libayatana-appindicator3-1`). The bundled skills need Python 3.
 

@@ -1,4 +1,4 @@
-pub mod archive; pub mod move_events; pub mod sort; pub mod sort_sessions; pub mod split; pub mod thread_ops; pub mod transcript_change; mod worktree_moves;
+pub mod archive; pub mod move_events; pub mod sort; pub mod sort_sessions; pub mod split; pub mod thread_ops; pub mod transcript_change; mod worktree_moves; mod fixed;
 use crate::AppState;
 use crate::db::agent::{self as aq, AppliedRow};
 use crate::db::now_ms;
@@ -245,7 +245,7 @@ fn base_before(topic: &TopicRow) -> Before {
 }
 
 pub async fn apply(state: &AppState, topic_id: i64, change: Change, actor: &str, proposal_id: Option<i64>, dry_run: bool) -> ServiceResult<ChangeOut> {
-    let topic = tq::get_topic(&state.pool, topic_id).await?.ok_or(ServiceError::NotFound)?;
+    let topic = fixed::topic_for(state, topic_id, &change).await?;
     let out = match change.clone() {
         Change::Rename(name) => rename(state, &topic, &change, &name, actor, proposal_id, dry_run).await,
         Change::Kind(kind) => set_kind(state, &topic, &change, &kind, actor, proposal_id, dry_run).await,

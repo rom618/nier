@@ -301,7 +301,7 @@ async fn uc_move_events_7_undo_waits_for_both_workers_to_stop() {
     let on_second = talk(&env, second).await;
     assert!(!on_second.is_empty() && moved > 0);
     say(&env, first, "five").await;
-    env.state.workers.get(first).unwrap().status_for_tests().bg_shells.push(nier::services::workers::BgShell { id: "b1".into(), command: "sleep 9".into(), started: 1, ended: None });
+    env.state.workers.get(first).unwrap().status_for_tests().bg_shells.push(nier::services::workers::BgShell { id: "b1".into(), command: "sleep 9".into(), started: 1, ended: None, failed: false });
     let (s, v) = undo(&env, id, false).await;
     assert_eq!(s, 409, "{v}");
     assert!(v.to_string().contains("could not be stopped"), "{v}");

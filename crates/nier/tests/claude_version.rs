@@ -6,7 +6,7 @@ use nier::services::claude_version;
 
 async fn serve_latest(build: &'static str) -> String {
     let app = Router::new().route(
-        if cfg!(windows) { "/latest-windows.json" } else { "/latest.json" },
+        if cfg!(windows) { "/latest-windows.json" } else if cfg!(target_os = "macos") { "/latest-macos.json" } else if cfg!(target_arch = "aarch64") { "/latest-aarch64.json" } else { "/latest.json" },
         get(move || async move {
             ([(header::CONTENT_TYPE, "application/json")], serde_json::json!({"build": build, "commit": "c", "subject": "s", "sha256": "h", "committed_at": nier::build_time() + 1000, "claude_version": "2.1.400 (Claude Code)"}).to_string())
         }),

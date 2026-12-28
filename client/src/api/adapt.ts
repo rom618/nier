@@ -58,6 +58,7 @@ export function adaptTopic(v: TopicView): Topic {
     last_activity: v.last_activity ?? v.updated ?? 0,
     threads: byActivity(v.threads.map((t) => adaptThread(t, v.last_line ?? ""))),
     moved_to: v.moved_to ?? null,
+    role: v.role ?? null,
     default_engine: v.default_engine ?? "claude-code",
   };
 }

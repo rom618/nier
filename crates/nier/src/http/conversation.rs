@@ -1,9 +1,11 @@
 use crate::AppState;
 use crate::error::ServiceResult;
 use crate::services::commands::{self, CommandOut, CommandView};
+use crate::services::auth::Person;
 use crate::services::conversation::{self, AllHit, EventView, RewindOut, SearchHit};
-use axum::Json;
+use crate::services::phone_rights;
 use axum::extract::{Path, Query, State};
+use axum::{Extension, Json};
 use serde::Deserialize;
 use utoipa::{IntoParams, ToSchema};
 
@@ -56,7 +58,8 @@ pub struct BtwOut {
 }
 
 #[utoipa::path(post, path = "/api/threads/{id}/btw", params(("id" = i64, Path)), request_body = BtwIn, responses((status = 200, body = BtwOut, description = "a throwaway interactive fork of the session answers; nothing is stored in the conversation and the worker is not touched"), (status = 400), (status = 404), (status = 409, description = "no session yet, or the engine cannot fork a session"), (status = 504, description = "no answer within 120 seconds")))]
-pub async fn btw(State(state): State<AppState>, Path(id): Path<i64>, Json(body): Json<BtwIn>) -> ServiceResult<Json<BtwOut>> {
+pub async fn btw(State(state): State<AppState>, Extension(person): Extension<Person>, Path(id): Path<i64>, Json(body): Json<BtwIn>) -> ServiceResult<Json<BtwOut>> {
+    phone_rights::words(&person, [body.question.as_str()])?;
     Ok(Json(BtwOut { answer: crate::services::side::ask(&state, id, &body.question).await? }))
 }
 
@@ -71,7 +74,8 @@ pub struct MessageOut {
 }
 
 #[utoipa::path(post, path = "/api/threads/{id}/messages", params(("id" = i64, Path)), request_body = MessageIn, responses((status = 200, body = MessageOut, description = "with client_id, a second call with the same id for this thread returns the event already stored instead of sending twice"), (status = 400, description = "empty, over 100000 bytes, or a Nier or blocked slash command"), (status = 404), (status = 409, description = "thread done or paused")))]
-pub async fn post_message(State(state): State<AppState>, Path(id): Path<i64>, Json(body): Json<MessageIn>) -> ServiceResult<Json<MessageOut>> {
+pub async fn post_message(State(state): State<AppState>, Extension(person): Extension<Person>, Path(id): Path<i64>, Json(body): Json<MessageIn>) -> ServiceResult<Json<MessageOut>> {
+    phone_rights::words(&person, [body.text.as_str()])?;
     Ok(Json(match crate::services::workers::post_message(&state, id, &body.text, body.now.unwrap_or(false), body.client_id.as_deref(), &body.unseen).await? {
         crate::services::workers::Posted::Sent(e, overtaken) => MessageOut { event_id: Some(e.id), held_id: None, overtaken },
         crate::services::workers::Posted::Held(h) => MessageOut { event_id: None, held_id: Some(h), overtaken: Vec::new() },
@@ -79,7 +83,8 @@ pub async fn post_message(State(state): State<AppState>, Path(id): Path<i64>, Js
 }
 
 #[utoipa::path(post, path = "/api/threads/{id}/messages/{event_id}/retry", params(("id" = i64, Path), ("event_id" = i64, Path)), responses((status = 200, description = "{queued}"), (status = 404), (status = 409, description = "only a message that failed can be retried")))]
-pub async fn retry_message(State(state): State<AppState>, Path((id, event_id)): Path<(i64, i64)>) -> ServiceResult<Json<serde_json::Value>> {
+pub async fn retry_message(State(state): State<AppState>, Extension(person): Extension<Person>, Path((id, event_id)): Path<(i64, i64)>) -> ServiceResult<Json<serde_json::Value>> {
+    phone_rights::retry(&state, &person, id, event_id).await?;
     crate::services::delivery::retry(&state, id, event_id).await?;
     Ok(Json(serde_json::json!({"queued": true})))
 }

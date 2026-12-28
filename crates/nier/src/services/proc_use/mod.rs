@@ -1,17 +1,23 @@
 use std::collections::HashMap;
 use std::path::PathBuf;
 
-#[cfg(unix)]
+#[cfg(target_os = "linux")]
 mod procfs;
-#[cfg(unix)]
+#[cfg(target_os = "linux")]
 pub use procfs::holders;
+#[cfg(target_os = "macos")]
+mod macos;
+#[cfg(target_os = "macos")]
+pub use macos::holders;
 #[cfg(windows)]
 mod windows;
 #[cfg(windows)]
 pub use windows::holders;
 
+#[cfg(not(target_os = "macos"))]
 const CARGO_COMMS: [&str; 4] = ["rustc", "rustdoc", "clippy-driver", "rust-analyzer"];
 
+#[cfg(not(target_os = "macos"))]
 fn is_cargo_family(comm: &str) -> bool {
     comm == "cargo" || comm.starts_with("cargo-") || CARGO_COMMS.contains(&comm)
 }

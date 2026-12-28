@@ -17,7 +17,7 @@ export function listedTopics(list: Topic[]): Topic[] {
 }
 
 export function noTopicYet(list: Topic[], loaded: boolean): boolean {
-  return loaded && !listedTopics(list).length;
+  return loaded && !listedTopics(list).some((t) => t.role !== "update");
 }
 
 export function isRunTopic(topic: Topic): boolean {

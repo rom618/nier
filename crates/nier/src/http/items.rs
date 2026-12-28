@@ -3,6 +3,7 @@ use crate::error::ServiceResult;
 use crate::services::auth::Person;
 use crate::services::items::{self, ItemAnswer, ItemView};
 use crate::services::item_actions;
+use crate::services::phone_rights;
 use crate::services::scratch_sweep;
 use axum::extract::{Path, Query, State};
 use axum::{Extension, Json};
@@ -37,6 +38,7 @@ pub async fn closed(State(state): State<AppState>, Query(q): Query<ClosedQuery>)
 
 #[utoipa::path(post, path = "/api/items/{id}/answer", params(("id" = i64, Path)), request_body = ItemAnswer, responses((status = 200, body = ItemView), (status = 400), (status = 404), (status = 409)))]
 pub async fn answer(State(state): State<AppState>, Extension(person): Extension<Person>, Path(id): Path<i64>, Json(body): Json<ItemAnswer>) -> ServiceResult<Json<ItemView>> {
+    phone_rights::item_answer(&state, &person, id, &body).await?;
     if let Some(view) = scratch_sweep::answer_if_worktree(&state, id, &body).await? {
         return Ok(Json(view));
     }

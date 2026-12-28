@@ -60,6 +60,7 @@ export interface Topic {
   last_activity: Ms;
   threads: Thread[];
   moved_to?: MovedTo | null;
+  role?: string | null;
   default_engine: string;
   pending?: boolean;
 }
@@ -200,6 +201,7 @@ export type StreamMessage =
   | { type: "lagged"; data: number }
   | { type: "slots"; data: SlotsView }
   | { type: "topics"; data: Record<string, never> }
+  | { type: "phone"; data: { name: string } }
   | { type: "held"; data: { thread_id: number; items: Held[] } }
   | { type: "delivery"; data: { thread_id: number; event_id: number; state: Delivery | "read"; error?: string | null } };
 

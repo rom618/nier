@@ -119,7 +119,9 @@ recordings and pushes them to `main`**, so it is for maintainers. Rules: [forms]
 Each push to `main` publishes the rolling releases `latest` (Linux) and `latest-windows`. A tag `vX.Y.Z` publishes a permanent
 version; it must match the version in `Cargo.toml`, `client/src-tauri/Cargo.toml`, `client/src-tauri/tauri.conf.json` and
 `client/package.json`. The Linux workflow builds and does not run the tests: run them before merging. A Linux release holds
-`nier-linux-x86_64.tar.gz`, its `.sha256`, `latest.json` and `install.sh`.
+`nier-linux-x86_64.tar.gz`, its `.sha256`, `latest.json` and `install.sh`. Linux arm64 is built on `ubuntu-24.04-arm` and added
+to the same release by a later job, as `nier-linux-aarch64.tar.gz`, its `.sha256` and `latest-aarch64.json`: the x86_64 files
+never wait for it.
 
 ## Before a pull request
 

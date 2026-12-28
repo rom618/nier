@@ -1,3 +1,4 @@
+mod capture;
 mod tasks;
 
 use crate::AppState;
@@ -32,6 +33,7 @@ pub fn router(state: AppState) -> Router {
         .route("/internal/topics", get(topic_list))
         .route("/internal/message", post(message_topic))
         .merge(tasks::routes())
+        .merge(capture::routes())
         .with_state(state)
 }
 

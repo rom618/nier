@@ -38,6 +38,15 @@ The look, text size, notifications and shortcuts are in the app, under Settings.
 
 A plug-in that a managed Claude Code policy turns on cannot be turned off from here.
 
+### Captures
+
+`NIER_CAPTURE=on` (default `off`) gives agents the `capture` tool: pictures of a page of this computer or of an HTML file of
+the topic, taken by a browser in a container made for the call. It needs Linux with Docker: on another system the tool
+answers that and nothing is downloaded. At start Nier downloads the image
+(about 1 GB, 2.6 GB on disk) if it is missing and 4 GB are free; back to `off`, it removes it only if it downloaded it. The
+browser runs under Playwright's seccomp profile, `mods/capture/seccomp.json` (Apache 2.0, licence beside it). What it does:
+[captures](use-cases/captures.md).
+
 ## Permissions
 
 `NIER_PERMISSION_JUDGE` says who answers the permission requests of Claude Code:
@@ -82,7 +91,8 @@ What the pages show: [stats](use-cases/stats.md), [accounts](use-cases/accounts.
 | Variable | Meaning | Default |
 | --- | --- | --- |
 | `NIER_HTTP` | address of the server, also read by the desktop app | `127.0.0.1:7340` |
-| `NIER_HTTP_EXTRA` | second address, for a proxy: the app without the agent API and sign-in | none |
+| `NIER_HTTP_EXTRA` | more addresses (`host:port`, several separated by commas), for a proxy or `tailscale serve`: the app without the agent API and sign-in | none |
+| `NIER_PHONE_URL` | the `https://` address a phone reaches Nier at, written in the pairing QR code (`https://desk.example.ts.net`); turns phone access on | phone access is off: no phone pairs or connects and no phone key is read; the computer can still list and remove phones |
 | `NIER_SOCKET` | socket the agents use | `nier/nier.sock` in the runtime folder |
 | `NIER_DB` | database | `~/.local/share/nier/nier.db` |
 | `NIER_TOPICS` | topic folders | `~/.local/share/nier/topics` |

@@ -13,8 +13,9 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
-const MANIFEST: &str = if cfg!(windows) { "/latest-windows.json" } else { "/latest.json" };
-const ARCHIVE: &str = if cfg!(windows) { "nier-windows-x86_64.tar.gz" } else { "nier-linux-x86_64.tar.gz" };
+const LINUX_ARM64: bool = cfg!(all(target_os = "linux", target_arch = "aarch64"));
+const MANIFEST: &str = if cfg!(windows) { "/latest-windows.json" } else if LINUX_ARM64 { "/latest-aarch64.json" } else { "/latest.json" };
+const ARCHIVE: &str = if cfg!(windows) { "nier-windows-x86_64.tar.gz" } else if LINUX_ARM64 { "nier-linux-aarch64.tar.gz" } else { "nier-linux-x86_64.tar.gz" };
 const NIER: &str = if cfg!(windows) { "nier.exe" } else { "nier" };
 const CLIENT: &str = if cfg!(windows) { "nier-client.exe" } else { "nier-client" };
 

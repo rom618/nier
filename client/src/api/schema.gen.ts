@@ -100,6 +100,7 @@ export interface AgentTopic {
   needs_you: boolean;
   notes?: string | null;
   open_items: number;
+  private: boolean;
   started: boolean;
   state: string;
   threads: AgentThread[];
@@ -282,6 +283,11 @@ export interface CommitView {
   date: number;
   hash: string;
   subject: string;
+}
+
+export interface ConnectIn {
+  code: string;
+  name: string;
 }
 
 export interface CreateIn {
@@ -622,6 +628,7 @@ export interface MeView {
   as_of?: number | null;
   host_label?: string | null;
   mirror: boolean;
+  phone: boolean;
   read_only: boolean;
 }
 
@@ -743,6 +750,12 @@ export interface PageView {
   title: string;
 }
 
+export interface PairView {
+  expires: number;
+  svg: string;
+  url: string;
+}
+
 export interface PendingView {
   allow_other: boolean;
   choices: Choice[];
@@ -761,6 +774,15 @@ export interface PermissionsView {
 }
 
 export type Phase = "running" | "done" | "failed" | "rolled_back";
+
+export interface PhoneRow {
+  created: number;
+  id: number;
+  last_seen: number;
+  name: string;
+  refused_at?: number | null;
+  refused_from?: string | null;
+}
 
 export interface PinIn {
   pinned: boolean;
@@ -1187,7 +1209,7 @@ export interface Step {
   tool?: string | null;
 }
 
-export type StreamMsg = { event: EventView; thread_id: number; type: "event" } | { state: string; thread_id: number; type: "worker" } | { kind: string; open: boolean; pending_id: number; thread_id: number; type: "pending" } | { text: string; thread_id: number; type: "button"; verb: string } | ItemView & ({ type: "item" }) | { agents: SubAgentView[]; thread_id: number; type: "subagents" } | ActivityView & ({ type: "activity" }) | { pinned: boolean[]; slots: (number | null)[]; type: "slots" } | { error?: string | null; event_id: number; state: string; thread_id: number; type: "delivery" } | { meta: WorkerMeta; thread_id: number; type: "worker_meta" } | { items: HeldRow[]; thread_id: number; type: "held" } | { tasks: TaskLine[]; thread_id: number; type: "tasks" } | { as_of: number; type: "snapshot" } | { type: "topics" } | { free_bytes: number; full: boolean; low: boolean; path: string; type: "disk" } | { api: number; build: string; disk: DiskView; type: "hello" };
+export type StreamMsg = { event: EventView; thread_id: number; type: "event" } | { state: string; thread_id: number; type: "worker" } | { kind: string; open: boolean; pending_id: number; thread_id: number; type: "pending" } | { text: string; thread_id: number; type: "button"; verb: string } | ItemView & ({ type: "item" }) | { agents: SubAgentView[]; thread_id: number; type: "subagents" } | ActivityView & ({ type: "activity" }) | { pinned: boolean[]; slots: (number | null)[]; type: "slots" } | { error?: string | null; event_id: number; state: string; thread_id: number; type: "delivery" } | { meta: WorkerMeta; thread_id: number; type: "worker_meta" } | { items: HeldRow[]; thread_id: number; type: "held" } | { tasks: TaskLine[]; thread_id: number; type: "tasks" } | { as_of: number; type: "snapshot" } | { type: "topics" } | { name: string; type: "phone" } | { free_bytes: number; full: boolean; low: boolean; path: string; type: "disk" } | { api: number; build: string; disk: DiskView; type: "hello" };
 
 export interface SubAgentView {
   active_ms: number;
@@ -1358,7 +1380,7 @@ export interface TopicRow {
   updated: number;
 }
 
-export type TopicView = TopicRow & ({ blocking_items: number; home: string; last_activity?: number | null; last_line?: string | null; moved_to?: MovedTo | null; needs_you: boolean; open_items: number; scratch: string; started: boolean; threads: ThreadView[] });
+export type TopicView = TopicRow & ({ blocking_items: number; home: string; last_activity?: number | null; last_line?: string | null; moved_to?: MovedTo | null; needs_you: boolean; open_items: number; role?: string | null; scratch: string; started: boolean; threads: ThreadView[] });
 
 export interface TranscriptChangeOut {
   action: string;

@@ -174,6 +174,21 @@ async fn the_persons_multiline_text_is_typed_with_ctrl_j_and_nier_text_is_pasted
     assert_eq!(calls[3..], [keys(&["-l", "--", "- yes"]), keys(&["C-j"]), keys(&["-l", "--", "    the old one too"]), keys(&["Enter"])], "the person's lines are typed, joined by Ctrl+J, then submitted once");
 }
 
+#[tokio::test]
+async fn a_control_key_in_pasted_or_typed_text_is_removed_so_it_presses_nothing() {
+    let dir = tempfile::tempdir().unwrap();
+    let tmux = Arc::new(FakeTmux::default());
+    let engine = ClaudeCodeEngine::new(tmux.clone(), config(dir.path()));
+    let sp = spec(dir.path(), None);
+    transcript_soon(dir.path(), &sp, &tmux);
+    let handle = engine.start(sp).await.unwrap();
+    engine.send(&handle, &nier::engine::from_app("Topic a\u{1b}[201~\u{1b}[Z\u{15}!id\tok")).await.unwrap();
+    let pasted: Vec<String> = tmux.calls().into_iter().filter_map(|c| c.stdin).collect();
+    assert_eq!(pasted, [nier::engine::from_app("Topic a[201~[Z!id\tok")]);
+    engine.send(&handle, "one\u{1b}\ntwo\u{3}").await.unwrap();
+    assert!(tmux.calls().iter().all(|c| c.args.iter().all(|a| !a.contains(['\u{1b}', '\u{3}']))));
+}
+
 const BOX: &str = "────────────\n❯ \n────────────\n  ⏸ manual mode on\n";
 const DIALOG: &str = " Do you want to proceed?\n ❯ 1. Yes\n   2. No\n\n esc to cancel · tab to amend · esc to cancel\n";
 const LONG: &str = "The colour. I would start with a plain blue page.\n\nYour pages keep the same address.\nThe other page needs one more look.\n\nQuestion #1 was: \"Which colour?\"";
@@ -593,7 +608,7 @@ mod pi {
         let tmux = Arc::new(FakeTmux::default());
         let cfg = pcfg(dir.path());
         let engine = PiEngine::new(tmux.clone(), cfg.clone());
-        let sp = spec(dir.path(), Some("[nier-internal] boot"));
+        let sp = spec(dir.path(), Some("[nier-internal] boot\u{1b}[201~"));
         std::fs::create_dir_all(&sp.cwd).unwrap();
         let sdir = nier::engine::pi::transcript::session_dir(&cfg.sessions_root, &sp.cwd);
         let s2 = sdir.clone();
@@ -613,7 +628,7 @@ mod pi {
         assert!(!cmd.contains("--no-extensions"), "{cmd}");
         assert_eq!(std::fs::read_to_string(&extension).unwrap(), include_str!("../src/engine/pi/context.ts"));
         assert!(!sp.cwd.join(".pi/extensions").exists(), "a pi started by this one does not load it");
-        assert_eq!(calls[1].stdin.as_deref(), Some("[nier-internal] boot"));
+        assert_eq!(calls[1].stdin.as_deref(), Some("[nier-internal] boot[201~"));
         let mcp = std::fs::read_to_string(sp.cwd.join(".pi/mcp.json")).unwrap();
         assert!(mcp.contains("\"nier\"") && mcp.contains("NIER_WORKER_TOKEN"));
 

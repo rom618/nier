@@ -171,6 +171,9 @@ async fn serve(feed: Option<nier::services::applog::Feed>) -> anyhow::Result<()>
         tokio::spawn(async move { nier::services::migrate::trust::at_start(&st, &nier::services::migrate::preflight::ProcFs, std::time::Duration::from_secs(5)).await });
         nier::services::pending_kept::spawn_restart_expiry(state.clone());
         nier::services::topics::ensure_chat(&state).await?;
+        if let Err(e) = nier::services::update_prompts::at_start(&state, nier::services::update_prompts::file::all()).await {
+            tracing::warn!(error = %e, "update prompts were not examined");
+        }
         nier::services::workers::spawn_sweeper(state.clone());
         nier::services::auto_items_checks::resume(&state, cut_off);
         nier::services::cut_answer::resume(&state).await?;
@@ -187,6 +190,8 @@ async fn serve(feed: Option<nier::services::applog::Feed>) -> anyhow::Result<()>
         nier::services::transcripts::spawn_scanner(state.clone());
         nier::services::upkeep::spawn_daily(state.clone());
         nier::services::auth::spawn_reconciler(state.clone());
+        let captures = state.clone();
+        tokio::spawn(async move { nier::services::capture::image::at_start(&captures).await });
         let internal = state.clone();
         tokio::spawn(async move {
             if let Err(e) = nier::internal::serve(internal).await {

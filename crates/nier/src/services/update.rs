@@ -19,8 +19,9 @@ use tokio::io::AsyncWriteExt;
 
 pub const KEEP_RELEASES: usize = 3;
 pub const STATE_FILE: &str = "update-state.json";
-pub const TARBALL: &str = if cfg!(windows) { "nier-windows-x86_64.tar.gz" } else { "nier-linux-x86_64.tar.gz" };
-pub const MANIFEST: &str = if cfg!(windows) { "latest-windows.json" } else { "latest.json" };
+const LINUX_ARM64: bool = cfg!(all(target_os = "linux", target_arch = "aarch64"));
+pub const TARBALL: &str = if cfg!(windows) { "nier-windows-x86_64.tar.gz" } else if cfg!(target_os = "macos") { "nier-macos-aarch64.tar.gz" } else if LINUX_ARM64 { "nier-linux-aarch64.tar.gz" } else { "nier-linux-x86_64.tar.gz" };
+pub const MANIFEST: &str = if cfg!(windows) { "latest-windows.json" } else if cfg!(target_os = "macos") { "latest-macos.json" } else if LINUX_ARM64 { "latest-aarch64.json" } else { "latest.json" };
 pub const STALE_RETRIES: u32 = 3;
 pub const STALE_RETRY_SECS: u64 = 20;
 pub const STALL_SECS: u64 = 600;

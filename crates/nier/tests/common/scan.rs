@@ -243,3 +243,19 @@ pub fn print_table(label: &str, current: &BTreeMap<String, usize>) {
         println!("    (\"{k}\", {v}),");
     }
 }
+
+pub fn router_routes(source: &str) -> std::collections::BTreeSet<(String, String)> {
+    let mut out = std::collections::BTreeSet::new();
+    for line in source.lines().filter(|l| l.contains(".route(\"")) {
+        let path = line.split(".route(\"").nth(1).and_then(|r| r.split('"').next()).unwrap().to_string();
+        let rest = line.split(".route(\"").nth(1).and_then(|r| r.split_once('"')).map(|(_, r)| r).unwrap();
+        for method in ["get", "post", "put", "patch", "delete"] {
+            let token = format!("{method}(");
+            let found = rest.match_indices(&token).any(|(i, _)| !rest[..i].chars().next_back().is_some_and(|c| c.is_alphanumeric() || c == '_'));
+            if found {
+                out.insert((method.to_string(), path.clone()));
+            }
+        }
+    }
+    out
+}

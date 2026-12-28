@@ -2,7 +2,6 @@
 set -euo pipefail
 
 REPO=rom618/nier
-ARCHIVE=nier-linux-x86_64.tar.gz
 DIR=${NIER_UPDATE_DIR:-$HOME/.local/lib/nier}
 BIN=$HOME/.local/bin
 UNIT_DIR=$HOME/.config/systemd/user
@@ -569,7 +568,11 @@ main() {
         die "stdin is not a terminal: run it as bash <(curl -fsSL https://github.com/$REPO/releases/download/latest/install.sh) to answer the questions, or add --yes"
     fi
 
-    [ "$(uname -s)" = Linux ] && [ "$(uname -m)" = x86_64 ] || die "releases are built for x86_64 Linux only (found $(uname -s) $(uname -m)); build from source (docs/development.md)"
+    ARCH=$(uname -m)
+    case "$(uname -s) $ARCH" in
+        "Linux x86_64"|"Linux aarch64") ARCHIVE=nier-linux-$ARCH.tar.gz ;;
+        *) die "releases are built for x86_64 and aarch64 Linux only (found $(uname -s) $ARCH); build from source (docs/development.md)" ;;
+    esac
     GLIBC=$(getconf GNU_LIBC_VERSION 2>/dev/null | awk '{print $2}' || true)
     if [ -z "$GLIBC" ] || [ "$(printf '%s\n2.39\n' "$GLIBC" | sort -V | head -n 1)" != 2.39 ]; then
         die "releases need glibc 2.39 or newer (built on ubuntu-24.04), found ${GLIBC:-none}; build from source (docs/development.md)"
@@ -592,7 +595,7 @@ main() {
 
     OS_ID=$(. /etc/os-release 2>/dev/null && printf '%s' "${ID:-linux}" || echo linux)
     LINGER=$(loginctl show-user "${USER:-$(id -un)}" -p Linger 2>/dev/null | sed 's/^Linger=//' || true)
-    say "system: $OS_ID x86_64, glibc $GLIBC, systemd user session ok, linger ${LINGER:-unknown}"
+    say "system: $OS_ID $ARCH, glibc $GLIBC, systemd user session ok, linger ${LINGER:-unknown}"
     if [ "$LINGER" = no ]; then
         note "Nier stops when you log out; loginctl enable-linger keeps it running"
     fi

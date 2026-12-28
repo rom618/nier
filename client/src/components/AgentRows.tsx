@@ -32,14 +32,13 @@ export function AgentMeta({ a, now }: { a: SubAgent; now: number }) {
 }
 
 function ShellRow({ a, now }: { a: SubAgent; now: number }) {
-  const running = a.state === "running";
   return (
     <div className="agr shell" data-shell={a.id}>
-      <Ind mark={running ? "working" : "ok"} />
+      <Ind mark={markOf(a)} />
       <span className="agt">
         <span className="agn">{a.desc}</span>
         <span className="agm">
-          {running ? "running" : "done"}, {fmtS(elapsedOf(a, now))}
+          {a.state}, {fmtS(elapsedOf(a, now))}
         </span>
       </span>
     </div>

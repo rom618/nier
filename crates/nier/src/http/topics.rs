@@ -1,10 +1,12 @@
 use crate::AppState;
 use crate::services::change_log::PERSON_ACTOR;
 use crate::error::ServiceResult;
+use crate::services::auth::Person;
+use crate::services::phone_rights;
 use crate::services::topic_change::{self, Change, ChangeOut};
 use crate::services::topics::{self, ThreadRow, TopicKind, TopicView};
-use axum::Json;
 use axum::extract::{Path, State};
+use axum::{Extension, Json};
 use serde::Deserialize;
 use utoipa::ToSchema;
 
@@ -34,7 +36,8 @@ pub async fn list(State(state): State<AppState>) -> ServiceResult<Json<Vec<Topic
 }
 
 #[utoipa::path(post, path = "/api/topics", request_body = CreateTopic, responses((status = 200, body = TopicView), (status = 400, description = "unknown engine"), (status = 409, description = "exists")))]
-pub async fn create(State(state): State<AppState>, Json(body): Json<CreateTopic>) -> ServiceResult<Json<TopicView>> {
+pub async fn create(State(state): State<AppState>, Extension(person): Extension<Person>, Json(body): Json<CreateTopic>) -> ServiceResult<Json<TopicView>> {
+    phone_rights::new_topic(&person, body.engine.as_deref())?;
     Ok(Json(topics::create_with_engine(&state, &body.name, body.kind, body.parent_topic, body.engine.as_deref()).await?))
 }
 

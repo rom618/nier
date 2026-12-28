@@ -34,6 +34,7 @@ pub struct BgShell {
     pub command: String,
     pub started: i64,
     pub ended: Option<i64>,
+    pub failed: bool,
 }
 
 /// A re-attached worker reading what its transcript gained while Nier was away: the first `restore_until` bytes only rebuild the state, the rest is stored normally up to `until`.
@@ -465,7 +466,7 @@ fn tool_result(s: &mut Status, tool_use_id: &String, content: &String, is_error:
     if let Some(id) = crate::services::activity::background_id(content)
         && !s.bg_shells.iter().any(|b| b.id == id)
     {
-        s.bg_shells.push(BgShell { id, command: command.unwrap_or_default(), started: now, ended: None });
+        s.bg_shells.push(BgShell { id, command: command.unwrap_or_default(), started: now, ended: None, failed: false });
         if s.bg_shells.len() > MAX_BG_SHELLS {
             s.bg_shells.remove(0);
         }
@@ -474,7 +475,7 @@ fn tool_result(s: &mut Status, tool_use_id: &String, content: &String, is_error:
     if let Some(stopped) = crate::services::activity::stopped_id(content)
         && let Some(shell) = s.bg_shells.iter_mut().find(|b| b.id == stopped && b.ended.is_none())
     {
-        shell.ended = Some(now);
+        (shell.ended, shell.failed) = (Some(now), true);
         shells_changed = true;
     }
     s.turn.tool_result(tool_use_id, content);
@@ -550,10 +551,10 @@ fn engine_event(s: &mut Status, kind: &EngineEventKind, ts: Option<i64>, now: i6
             if crate::services::activity::notification_drift(text) {
                 drift = Some(("task-notification", format!("a task notification has no task id or status: {}", clip_bytes_cut(text, 300))));
             }
-            if let Some(done) = crate::services::activity::notification_done(text)
+            if let Some((done, failed)) = crate::services::activity::notification_done(text)
                 && let Some(shell) = s.bg_shells.iter_mut().find(|b| b.id == done && b.ended.is_none())
             {
-                shell.ended = Some(now);
+                (shell.ended, shell.failed) = (Some(now), failed);
                 shells_changed = true;
             }
         }
@@ -681,7 +682,7 @@ mod tests {
         s.open_tools.insert("t".into());
         assert_eq!(step(&mut s, WorkerEvent::SwapBegin, 200).refused, Some("the agent is working; try again when it is idle"));
         s.open_tools.clear();
-        s.bg_shells.push(BgShell { id: "a".into(), command: "x".into(), started: 1, ended: None });
+        s.bg_shells.push(BgShell { id: "a".into(), command: "x".into(), started: 1, ended: None, failed: false });
         assert_eq!(step(&mut s, WorkerEvent::SwapBegin, 200).refused, Some("a background command is still running; try again when it ends"));
         s.bg_shells[0].ended = Some(5);
         assert!(!s.stopping);

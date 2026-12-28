@@ -199,6 +199,12 @@ pub fn new_session(name: &str, cwd: &str, env: &[(String, String)], command: &[S
     args
 }
 
+/// A name may hold a control character saved before it was refused: typed into a terminal it would press a key.
+pub fn without_keys(text: &str) -> std::borrow::Cow<'_, str> {
+    let kept = |c: char| !c.is_control() || matches!(c, '\n' | '\r' | '\t');
+    if text.chars().all(kept) { text.into() } else { text.chars().filter(|c| kept(*c)).collect::<String>().into() }
+}
+
 pub fn load_buffer(buffer: &str) -> Vec<String> {
     ["load-buffer", "-b", buffer, "-"].iter().map(|s| s.to_string()).collect()
 }

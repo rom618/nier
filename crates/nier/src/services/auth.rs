@@ -1,5 +1,5 @@
 use crate::AppState;
-use crate::db::{now_ms, sessions as q};
+use crate::db::{now_ms, phones, sessions as q};
 use crate::error::{ServiceError, ServiceResult};
 use crate::platform::files;
 use async_trait::async_trait;
@@ -9,13 +9,19 @@ use std::path::Path;
 
 pub const SESSION_COOKIE: &str = "nier_session";
 pub const APP_NAME: &str = "nier";
+pub const PHONE_COOKIE: &str = "nier_phone";
+pub const PHONE_UNUSED_MS: i64 = 90 * 24 * 60 * 60 * 1000;
 
 #[derive(Clone, Debug)]
 pub struct Person {
     pub session: String,
     pub read_only: bool,
+    pub phone: Option<i64>,
+    /// A phone without full rights: it gets only what `phone_rights` lists.
+    pub limited: bool,
 }
 
+pub const CLIENT_SESSION: &str = "client";
 pub const GATE_SESSION: &str = "gate";
 
 #[derive(Clone, Debug, Deserialize)]
@@ -105,29 +111,42 @@ pub fn ensure_client_token(path: &Path) -> std::io::Result<String> {
     Ok(token)
 }
 
-pub async fn person_from_headers(state: &AppState, client_header: Option<&str>, gate_header: Option<&str>, cookie: Option<&str>) -> ServiceResult<Option<Person>> {
+pub async fn person_from_headers(state: &AppState, client_header: Option<&str>, gate_header: Option<&str>, phone_key: Option<&str>, cookie: Option<&str>) -> ServiceResult<Option<Person>> {
     let mirror = state.config.mirror;
     if let Some(t) = client_header
         && constant_time_eq(t, &state.client_token)
     {
-        return Ok(Some(Person { session: "client".into(), read_only: mirror }));
+        return Ok(Some(Person { session: CLIENT_SESSION.into(), read_only: mirror, phone: None, limited: false }));
     }
     if let (Some(secret), Some(g)) = (state.config.gate_secret.as_deref(), gate_header)
         && constant_time_eq(g, secret)
     {
-        return Ok(Some(Person { session: GATE_SESSION.into(), read_only: true }));
+        return Ok(Some(Person { session: GATE_SESSION.into(), read_only: true, phone: None, limited: false }));
     }
     if mirror {
         return Ok(None);
+    }
+    if let Some(key) = phone_key
+        && let Some(person) = phone_person(state, key).await?
+    {
+        return Ok(Some(person));
     }
     if let Some(c) = cookie {
         let id_hash = hash(c);
         if q::get(&state.pool, &id_hash).await?.is_some() {
             q::touch(&state.pool, &id_hash, now_ms()).await?;
-            return Ok(Some(Person { session: id_hash, read_only: false }));
+            return Ok(Some(Person { session: id_hash, read_only: false, phone: None, limited: false }));
         }
     }
     Ok(None)
+}
+
+async fn phone_person(state: &AppState, key: &str) -> ServiceResult<Option<Person>> {
+    if state.config.phone_address().is_none() {
+        return Ok(None);
+    }
+    let Some(row) = phones::by_key(&state.pool, &hash(key), now_ms() - PHONE_UNUSED_MS).await? else { return Ok(None) };
+    Ok(Some(Person { session: format!("phone:{}", row.id), read_only: false, phone: Some(row.id), limited: row.rights != "full" }))
 }
 
 pub async fn sign_in(state: &AppState, code: &str) -> ServiceResult<String> {

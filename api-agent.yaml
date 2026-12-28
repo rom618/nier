@@ -84,11 +84,15 @@ routes:
 - id: items.list
   method: GET
   path: /api/agent/items
-  does: list items (open by default); global when no topic is given; without limit every open one comes back, ended ones stop at 100
+  does: list items (open by default); global when no topic is given; filter by owner, created_before, imported or private; without limit every open one comes back, ended ones stop at 100
   when: to see what is open for the user or for a topic
   params:
+    created_before: only items created before this time, in milliseconds since 1970
+    imported: 'true: only lines imported from TODO files; false: leaves them out'
     kind: 'item kind: later or check'
     limit: most rows to answer
+    owner: 'person: the user must do or check it (their Later list); agent: a to-do for the topic''s sessions, never in the user''s list'
+    private: 'true: only what is in private topics; false: leaves it out'
     state: item state to filter by (open by default, or closed)
     topic: topic id or exact name
   body: null
@@ -982,11 +986,13 @@ routes:
 - id: topics.list
   method: GET
   path: /api/agent/topics
-  does: list topics with kind, state, threads and open item counts
-  when: to find a topic or see what exists; filter by q (name part) or state
+  does: list topics with kind, state, threads, open item counts and whether private
+  when: to find a topic or see what exists; filter by q (name part), state, has_goal or private
   params:
+    has_goal: 'true: only topics with a goal; false: only topics that lack one and need it (not Chat, General or nier-update)'
     limit: most rows to answer
     needs_you: true to list only topics that wait for the user
+    private: 'true: only what is in private topics; false: leaves it out'
     q: part of the topic name
     state: topic state to filter by (active, dormant, archived)
   body: null

@@ -31,6 +31,7 @@ pub struct Config {
     pub logs_url: Option<String>,
     pub log_days: i64,
     pub signin_user: Option<String>,
+    pub phone_url: Option<String>,
     pub claude_bin: String,
     /// Set on Windows: no other engine can run there.
     pub claude_code_only: bool,
@@ -94,6 +95,11 @@ pub struct Config {
     pub update_url: Option<String>,
     pub update_dir: PathBuf,
     pub systemctl_bin: String,
+    /// `NIER_CAPTURE=on`: agents get the `capture` tool.
+    pub capture: bool,
+    /// Captures work on Linux only; a field so that a test can be another system.
+    pub capture_here: bool,
+    pub docker_bin: String,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -368,7 +374,7 @@ impl Config {
             workers_dir: env_path("NIER_WORKERS_DIR", || db_path.parent().map(|p| p.join("workers")).unwrap_or_else(|| data.join("workers"))),
             dsn_path: env_path("NIER_ERRORS_DSN", || home.join(".config/nier/errors-dsn")),
             sso_url: env_opt("NIER_SSO_URL"), logs_url: logs_url(env_opt("NIER_LOGS_URL")), log_days: log_days_from(env_opt("NIER_LOG_DAYS")),
-            signin_user: env_opt("NIER_SIGNIN_USER"),
+            signin_user: env_opt("NIER_SIGNIN_USER"), phone_url: env_opt("NIER_PHONE_URL"),
             claude_bin: claude_program(cfg!(windows), std::env::var("NIER_CLAUDE_BIN").ok(), std::env::var_os("PATH"), &home), claude_code_only: cfg!(windows),
             codex_bin: std::env::var("NIER_CODEX_BIN").unwrap_or_else(|_| "codex".into()), pi_bin: std::env::var("NIER_PI_BIN").unwrap_or_else(|_| home.join(".pi/agent/bin/pi").to_string_lossy().into_owned()),
             agy_bin: std::env::var("NIER_AGY_BIN").unwrap_or_else(|_| "agy".into()),
@@ -414,7 +420,7 @@ impl Config {
             mirror_host_label: env_opt("NIER_MIRROR_HOST_LABEL"), agent_rules_file: env_opt("NIER_AGENT_RULES_FILE").map(PathBuf::from),
             permission_judge: parse_permission_judge(std::env::var("NIER_PERMISSION_JUDGE").ok().as_deref()).unwrap_or_else(|e| bad_setting("NIER_PERMISSION_JUDGE", &e)),
             update_url: env_opt("NIER_UPDATE_URL").map(|v| v.trim_end_matches('/').to_string()),
-            systemctl_bin: service::default_bin(),
+            systemctl_bin: service::default_bin(), capture: std::env::var("NIER_CAPTURE").is_ok_and(|v| v == "on"), capture_here: cfg!(target_os = "linux"), docker_bin: "docker".into(),
             update_dir: env_path("NIER_UPDATE_DIR", || home.join(".local/lib/nier")),
             web_dir: resolve_web_dir(std::env::var_os("NIER_WEB_DIR").map(PathBuf::from), std::env::current_exe().ok().and_then(|p| dirs::canonical(&p).ok()).as_deref(), &PathBuf::from(concat!(env!("CARGO_MANIFEST_DIR"), "/../../client/dist"))),
             mirror: std::env::args().nth(1).as_deref() == Some("serve") && std::env::args().any(|a| a == "--mirror"),
@@ -422,6 +428,15 @@ impl Config {
             sort_model: std::env::var("NIER_SORT_MODEL").unwrap_or_else(|_| "opus".into()),
             todo_owner: std::env::var("NIER_TODO_OWNER").ok().filter(|v| !v.is_empty()).or_else(|| std::env::var("USER").ok().filter(|v| !v.is_empty())).unwrap_or_default(),
         }
+    }
+
+    /// The address a phone uses, or none when phone access is off. Plain http is taken only for this machine.
+    pub fn phone_address(&self) -> Option<&str> {
+        let url = self.phone_url.as_deref()?.trim_end_matches('/');
+        let (scheme, host) = url.split_once("://")?;
+        let bare = !host.is_empty() && !host.contains(['/', '?', '#', '@']);
+        let local = matches!(host.split(':').next(), Some("127.0.0.1" | "localhost"));
+        (!self.mirror && bare && (scheme == "https" || scheme == "http" && local)).then_some(url)
     }
 
     pub fn for_dir(dir: &std::path::Path) -> Self {
@@ -470,6 +485,8 @@ impl Config {
         c.web_dir = None;
         c.update_url = None;
         c.systemctl_bin = "false".into();
+        c.capture = false;
+        c.docker_bin = "false".into();
         c.update_dir = dir.join("update");
         c.mirror_config_path = dir.join("mirror.json");
         c.mirror_state_path = dir.join("mirror-state");
@@ -482,6 +499,7 @@ impl Config {
         c.logs_url = None;
         c.spare_ms = 0;
         c.signin_user = Some("person".into());
+        c.phone_url = None;
         c
     }
 }

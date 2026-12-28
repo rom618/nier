@@ -3,21 +3,27 @@ use std::time::Duration;
 
 pub const RETRY: Duration = Duration::from_secs(60);
 
-pub fn spawn(addr: String, router: Router) -> tokio::task::JoinHandle<()> {
+/// `addrs` is one address or several separated by commas, each bound and retried on its own.
+pub fn spawn(addrs: String, router: Router) -> tokio::task::JoinHandle<()> {
+    let all: Vec<_> = addrs.split(',').map(str::trim).filter(|a| !a.is_empty()).map(|a| serve(a.to_string(), router.clone())).collect();
     tokio::spawn(async move {
-        loop {
-            match tokio::net::TcpListener::bind(&addr).await {
-                Ok(listener) => {
-                    tracing::info!(addr = %addr, "nier listening on the extra address");
-                    if let Err(e) = axum::serve(listener, router.clone().into_make_service_with_connect_info::<crate::services::peer::Peer>()).await {
-                        tracing::warn!(addr = %addr, error = %e, "extra listener stopped");
-                    }
-                }
-                Err(e) => tracing::warn!(addr = %addr, error = %e, "extra listener could not bind, retrying"),
-            }
-            tokio::time::sleep(RETRY).await;
-        }
+        futures_util::future::join_all(all).await;
     })
+}
+
+async fn serve(addr: String, router: Router) {
+    loop {
+        match tokio::net::TcpListener::bind(&addr).await {
+            Ok(listener) => {
+                tracing::info!(addr = %addr, "nier listening on the extra address");
+                if let Err(e) = axum::serve(listener, router.clone().into_make_service_with_connect_info::<crate::services::peer::Peer>()).await {
+                    tracing::warn!(addr = %addr, error = %e, "extra listener stopped");
+                }
+            }
+            Err(e) => tracing::warn!(addr = %addr, error = %e, "extra listener could not bind, retrying"),
+        }
+        tokio::time::sleep(RETRY).await;
+    }
 }
 
 #[cfg(test)]

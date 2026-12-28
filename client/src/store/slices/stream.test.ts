@@ -27,6 +27,13 @@ beforeEach(() => {
   store.set({ topics: [topic], events: { 99: [bubble] } } as never);
 });
 
+describe("a new phone", () => {
+  it("is announced in the window", () => {
+    handleStream({ type: "phone", data: { name: "Phone" } });
+    expect(store.getState().toast?.text).toBe("A phone was connected: Phone");
+  });
+});
+
 describe("a message put back after an interrupted start", () => {
   it("fills the draft once even when a second tab sees the same message", () => {
     editFailed(99, 5, { auto: true });

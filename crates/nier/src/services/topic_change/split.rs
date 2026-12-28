@@ -82,7 +82,7 @@ async fn ensure_free(state: &AppState, thread_id: i64) -> ServiceResult<()> {
 }
 
 pub async fn apply(state: &AppState, source_id: i64, parts: Vec<SplitPart>, actor: &str, proposal_id: Option<i64>, dry_run: bool) -> ServiceResult<SplitOut> {
-    let source = tq::get_topic(&state.pool, source_id).await?.ok_or(ServiceError::NotFound)?;
+    let source = super::fixed::free_topic(state, source_id).await?;
     if source.state == "archived" {
         return Err(ServiceError::Conflict(format!("{} is archived", source.name)));
     }

@@ -6,6 +6,7 @@ use std::os::unix::fs::MetadataExt;
 const MAX_HOPS: usize = 128;
 
 pub trait PeerProcs: Send + Sync {
+    fn uid(&self) -> Option<u32>;
     fn tcp_table(&self, v6: bool) -> String;
     fn socket_owner(&self, inode: u64) -> Option<u32>;
     fn parent(&self, pid: u32) -> Option<u32>;
@@ -26,6 +27,10 @@ fn same_uid(pid: u32) -> bool {
 }
 
 impl PeerProcs for ProcPeer {
+    fn uid(&self) -> Option<u32> {
+        Some(std::fs::metadata("/proc/self").ok()?.uid())
+    }
+
     fn tcp_table(&self, v6: bool) -> String {
         std::fs::read_to_string(if v6 { "/proc/net/tcp6" } else { "/proc/net/tcp" }).unwrap_or_default()
     }
@@ -81,6 +86,7 @@ impl PeerProcs for ProcPeer {
 struct Row {
     local: SocketAddr,
     remote: SocketAddr,
+    uid: u32,
     inode: u64,
 }
 
@@ -116,7 +122,7 @@ fn rows(table: &str) -> Vec<Row> {
         .skip(1)
         .filter_map(|l| {
             let f: Vec<&str> = l.split_whitespace().collect();
-            Some(Row { local: parse_addr(f.get(1)?)?, remote: parse_addr(f.get(2)?)?, inode: f.get(9)?.parse().ok()? })
+            Some(Row { local: parse_addr(f.get(1)?)?, remote: parse_addr(f.get(2)?)?, uid: f.get(7)?.parse().ok()?, inode: f.get(9)?.parse().ok()? })
         })
         .collect()
 }
@@ -132,7 +138,11 @@ pub fn judge(procs: &dyn PeerProcs, remote: SocketAddr, local: SocketAddr) -> Ve
         let ours = remote.ip().is_loopback() || table.iter().any(|r| r.local.ip() == remote.ip());
         return if ours { Verdict::Unknown(format!("no socket of {remote} found in the kernel tables")) } else { Verdict::Remote };
     };
-    let Some(peer) = procs.socket_owner(row.inode) else { return Verdict::Unknown(format!("no process of this user holds socket {}", row.inode)) };
+    let Some(peer) = procs.socket_owner(row.inode) else {
+        // A socket its process has closed has no inode, and older kernels then show root as its user.
+        let root = row.uid == 0 && row.inode != 0 && procs.uid().is_some_and(|me| me != 0);
+        return if root { Verdict::Root } else { Verdict::Unknown(format!("no process of this user holds socket {}", row.inode)) };
+    };
     let mut below = peer;
     let mut at = procs.parent(peer);
     for _ in 0..MAX_HOPS {
@@ -155,6 +165,7 @@ mod tests {
     struct Fake {
         v4: String,
         v6: String,
+        uid: u32,
         owner: Option<u32>,
         parent: HashMap<u32, u32>,
         exe: HashMap<u32, String>,
@@ -163,6 +174,9 @@ mod tests {
     }
 
     impl PeerProcs for Fake {
+        fn uid(&self) -> Option<u32> {
+            Some(self.uid)
+        }
         fn tcp_table(&self, v6: bool) -> String {
             if v6 { self.v6.clone() } else { self.v4.clone() }
         }
@@ -250,6 +264,19 @@ mod tests {
         assert!(matches!(judge(&f, p, l), Verdict::Unknown(_)));
         let far: SocketAddr = "192.0.2.9:40000".parse().unwrap();
         assert_eq!(judge(&f, far, "192.0.2.1:7340".parse().unwrap()), Verdict::Remote);
+    }
+
+    #[test]
+    fn only_a_live_socket_of_root_seen_by_another_user_is_roots() {
+        let (p, l) = addrs();
+        let seen = |uid: u32, inode: u64, me: u32| {
+            let row = line("0100007F:C350", "0100007F:1CAC", inode).replace("  1000        0 ", &format!("  {uid}        0 "));
+            judge(&Fake { v4: format!("{HEADER}{row}"), uid: me, ..Fake::default() }, p, l)
+        };
+        assert_eq!(seen(0, 4242, 1000), Verdict::Root);
+        for (uid, inode, me, why) in [(0, 0, 1000, "closed by its process"), (1000, 4242, 1000, "of this user, gone"), (100_999, 4242, 1000, "of a container without root"), (0, 4242, 0, "Nier runs as root")] {
+            assert!(matches!(seen(uid, inode, me), Verdict::Unknown(_)), "{why}");
+        }
     }
 
     #[test]

@@ -1,4 +1,7 @@
 #![allow(dead_code)]
+#[cfg(unix)]
+pub mod capture;
+pub mod phone;
 pub mod programs;
 pub mod scan;
 use axum::Router;
@@ -9,10 +12,11 @@ use http_body_util::BodyExt;
 use nier::engine::fake::FakeEngine;
 use nier::services::bugs::MemorySink;
 use nier::services::disk::{FakeDiskProbe, Watch};
-use nier::services::peer::{Peer, Verdict};
+use nier::services::peer::{Device, Peer, Tailnet, Verdict};
 use nier::{AppState, config::Config, db};
 #[allow(unused_imports)]
 pub use programs::{fake_program, make_executable, sh_path};
+use std::net::IpAddr;
 use std::sync::Arc;
 use tower::ServiceExt;
 
@@ -21,6 +25,29 @@ pub const CLIENT_TOKEN: &str = "test-client-token-0123456789abcdef0123456789abcd
 /// A link to a folder: a symbolic link on Linux, a junction on Windows.
 pub fn symlink_dir(target: &std::path::Path, link: &std::path::Path) {
     nier::platform::files::replace_dir_link(target, link).unwrap();
+}
+
+/// Device N of the private network has an IPv4 and an IPv6 address, both ending in N. This computer is user 1, as is every device but 66 (another user) and 67 (tagged).
+struct FakeTailnet;
+
+#[async_trait::async_trait]
+impl Tailnet for FakeTailnet {
+    async fn own_user(&self) -> Result<Option<i64>, String> {
+        Ok(Some(1))
+    }
+
+    async fn device(&self, ip: IpAddr) -> Result<Device, String> {
+        let n = match ip {
+            IpAddr::V4(v4) => u16::from(v4.octets()[3]),
+            IpAddr::V6(v6) => v6.segments()[7],
+        };
+        let user = match n {
+            66 => Some(2),
+            67 => None,
+            _ => Some(1),
+        };
+        Ok(Device { addresses: vec![IpAddr::from([100, 64, 0, n as u8]), IpAddr::from([0xfd7a, 0x115c, 0xa1e0, 0, 0, 0, 0, n])], user })
+    }
 }
 
 pub struct Env {
@@ -47,6 +74,7 @@ pub async fn env_with(tune: impl FnOnce(&mut Config)) -> Env {
     let sink = Arc::new(MemorySink::default());
     let mut state = AppState::new(pool, config, engine.clone(), sink.clone());
     state.client_token = Arc::new(CLIENT_TOKEN.to_string());
+    state.tailnet = Arc::new(FakeTailnet);
     let disk = Arc::new(FakeDiskProbe::new(10 << 30));
     state.disk = Arc::new(Watch::new(disk.clone()));
     Env { state, dir, engine, sink, disk }

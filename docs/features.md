@@ -35,6 +35,7 @@ other agents do not have it. The keys are also in the app: press `?` in an empty
 - **Tasks with a date.** When the day comes, Nier wakes the agent. [To-dos](use-cases/todo.md)
 - **Background work in view**: sub-agents and commands, running and finished. *Claude Code* [Background](use-cases/background.md)
 - **Send a long command to the background** with `Ctrl+B`, and the agent goes on. *Claude Code* [Background](use-cases/background.md)
+- **Pictures of a screen it changed**, taken by a browser in a container. Off until you set `NIER_CAPTURE`. *Linux with Docker* [Captures](use-cases/captures.md)
 
 ## Carry on, today or next week
 

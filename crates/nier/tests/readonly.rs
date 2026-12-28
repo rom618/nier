@@ -66,7 +66,11 @@ async fn uc_phone_1_a_gate_request_reads() {
 
 #[tokio::test]
 async fn uc_phone_2_every_write_route_is_refused_for_a_gate_request() {
-    let env = gated().await;
+    let env = common::env_with(|c| {
+        c.gate_secret = Some(GATE.into());
+        c.phone_url = Some(common::phone::URL.into());
+    })
+    .await;
     let writes = spec_routes(true);
     assert!(writes.len() > 40, "spec yielded {} write routes", writes.len());
     for (method, path) in writes {
@@ -136,9 +140,9 @@ async fn uc_phone_4_the_desktop_token_still_writes() {
 async fn uc_phone_4_me_tells_each_person_what_it_is() {
     let env = gated().await;
     let (s, v) = env.call("GET", "/api/me", None).await;
-    assert_eq!((s.as_u16(), v), (200, json!({"read_only": false, "mirror": false, "as_of": null, "host_label": null})));
+    assert_eq!((s.as_u16(), v), (200, json!({"read_only": false, "mirror": false, "as_of": null, "host_label": null, "phone": false})));
     let (s, v) = env.call_with("GET", "/api/me", None, &gate()).await;
-    assert_eq!((s.as_u16(), v), (200, json!({"read_only": true, "mirror": false, "as_of": null, "host_label": null})));
+    assert_eq!((s.as_u16(), v), (200, json!({"read_only": true, "mirror": false, "as_of": null, "host_label": null, "phone": false})));
     let (s, _) = env.call_with("GET", "/api/me", None, &[]).await;
     assert_eq!(s, 401);
 }
@@ -156,7 +160,7 @@ async fn a_gate_request_does_not_touch_the_database_sessions() {
 async fn mirror_mode_makes_every_person_read_only() {
     let env = common::env_with(|c| c.mirror = true).await;
     let (s, v) = env.call("GET", "/api/me", None).await;
-    assert_eq!((s.as_u16(), v), (200, json!({"read_only": true, "mirror": true, "as_of": 0, "host_label": null})));
+    assert_eq!((s.as_u16(), v), (200, json!({"read_only": true, "mirror": true, "as_of": 0, "host_label": null, "phone": false})));
     let (s, _) = env.call("POST", "/api/topics", Some(json!({"name": "job", "kind": "task"}))).await;
     assert_eq!(s, 403);
     let (s, _) = env.call_with("GET", "/api/topics", None, &[("cookie", "nier_session=abc")]).await;

@@ -87,7 +87,7 @@ version.
 
 ### Linux
 
-An x86_64 system with glibc 2.39 or newer (Ubuntu 24.04, for example), systemd, `tmux` and `curl`.
+An x86_64 or arm64 system with glibc 2.39 or newer (Ubuntu 24.04, for example), systemd, `tmux` and `curl`.
 
 ```bash
 bash <(curl -fsSL https://github.com/rom618/nier/releases/download/latest/install.sh)

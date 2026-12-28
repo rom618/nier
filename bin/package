@@ -18,6 +18,10 @@ done
 [ -n "${build+x}" ] && [ -n "${commit+x}" ] && [ -n "${subject+x}" ] && [ -n "${date+x}" ] && [ -n "${out+x}" ] || { echo "$usage" >&2; exit 2; }
 out="$(realpath -m -- "$out")"
 cd "$(dirname "${BASH_SOURCE[0]}")/.."
+arch="$(uname -m)"
+archive="nier-linux-$arch.tar.gz"
+manifest=latest.json
+[ "$arch" = x86_64 ] || manifest="latest-$arch.json"
 
 rm -rf "$out"
 mkdir -p "$out/pkg"
@@ -36,9 +40,9 @@ cp client/src-tauri/icons/128x128.png "$out/pkg/desktop/icons/128.png"
 cp "client/src-tauri/icons/128x128@2x.png" "$out/pkg/desktop/icons/256.png"
 cp client/src-tauri/icons/icon.png "$out/pkg/desktop/icons/512.png"
 printf '%s\n' "$build" > "$out/pkg/BUILD"
-tar -C "$out/pkg" -czf "$out/nier-linux-x86_64.tar.gz" .
-(cd "$out" && sha256sum nier-linux-x86_64.tar.gz > nier-linux-x86_64.tar.gz.sha256)
-sum="$(cut -d' ' -f1 "$out/nier-linux-x86_64.tar.gz.sha256")"
+tar -C "$out/pkg" -czf "$out/$archive" .
+(cd "$out" && sha256sum "$archive" > "$archive.sha256")
+sum="$(cut -d' ' -f1 "$out/$archive.sha256")"
 claude_version="$(jq -r .claude_version crates/nier/tests/fixtures/forms/keys.json)"
-jq -n --arg build "$build" --arg commit "$commit" --arg subject "$subject" --arg sha256 "$sum" --arg claude_version "$claude_version" --argjson committed_at "$date" '{build: $build, commit: $commit, subject: $subject, sha256: $sha256, claude_version: $claude_version, committed_at: $committed_at}' > "$out/latest.json"
+jq -n --arg build "$build" --arg commit "$commit" --arg subject "$subject" --arg sha256 "$sum" --arg claude_version "$claude_version" --argjson committed_at "$date" '{build: $build, commit: $commit, subject: $subject, sha256: $sha256, claude_version: $claude_version, committed_at: $committed_at}' > "$out/$manifest"
 printf '%s\n\n%s\n' "$build" "$subject" > "$out/notes.txt"

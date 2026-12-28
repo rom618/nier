@@ -496,6 +496,10 @@ fn inner_worktree(wt: &Path) -> Option<PathBuf> {
     out.into_iter().find(|f| f.kind == Kind::Worktree).map(|f| f.path)
 }
 
+pub fn is_worktree_question(item: &ItemRow) -> bool {
+    question_of(item).is_some()
+}
+
 pub async fn answer_if_worktree(state: &AppState, id: i64, a: &ItemAnswer) -> ServiceResult<Option<ItemView>> {
     let Some(item) = items_q::get(&state.pool, id).await? else { return Ok(None) };
     let Some(question) = question_of(&item) else { return Ok(None) };

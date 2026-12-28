@@ -606,6 +606,44 @@ fn uc_install_8_a_wrong_sha256_stops_before_anything_is_written() {
 }
 
 #[test]
+fn uc_install_1_each_processor_downloads_its_own_archive() {
+    for arch in ["x86_64", "aarch64"] {
+        let build = "d1d1d1d1d1d1";
+        let Some(env) = Env::new(build) else { return };
+        let tar = env.tarball(build);
+        let name = format!("nier-linux-{arch}.tar.gz");
+        let feed = env.root.path().join("feed");
+        std::fs::create_dir_all(&feed).unwrap();
+        std::fs::copy(&tar, feed.join(&name)).unwrap();
+        std::fs::copy(format!("{}.sha256", tar.display()), feed.join(format!("{name}.sha256"))).unwrap();
+        env.fake("uname", &format!("case \"$1\" in -m) echo {arch} ;; *) echo Linux ;; esac"));
+        env.fake(
+            "curl",
+            &format!(
+                r#"d="$(dirname "$HOME")"
+if [ "$2" = -o ]; then echo "${{4##*/}}" >> "$d/fetched.log"; cp "$d/feed/${{4##*/}}" "$3"; else echo '{{"ok":true,"build":"{build}"}}'; fi"#
+            ),
+        );
+        let o = env.run(&["--yes"], &SCREEN);
+        assert_eq!(o.code, Some(0), "{arch}: {}{}", o.out, o.err);
+        assert!(o.out.contains(&format!("{arch}, glibc")), "{}", o.out);
+        let fetched = std::fs::read_to_string(env.root.path().join("fetched.log")).unwrap();
+        assert_eq!(fetched, format!("{name}\n{name}.sha256\n"));
+    }
+}
+
+#[test]
+fn uc_install_1_another_processor_is_refused_before_anything_is_written() {
+    let Some(env) = Env::new("d2d2d2d2d2d2") else { return };
+    env.fake("uname", "case \"$1\" in -m) echo armv7l ;; *) echo Linux ;; esac");
+    let before = fingerprint(&env.home);
+    let o = env.run(&["--yes"], &SCREEN);
+    assert_eq!(o.code, Some(1), "{}{}", o.out, o.err);
+    assert!(o.err.contains("x86_64 and aarch64 Linux only (found Linux armv7l)"), "{}", o.err);
+    assert_eq!(fingerprint(&env.home), before);
+}
+
+#[test]
 fn uc_install_9_a_running_claude_leaves_trust_for_later_and_the_next_run_adds_it() {
     let Some(env) = Env::new("b9b9b9b9b9b9") else { return };
     let tar = env.tarball("b9b9b9b9b9b9");

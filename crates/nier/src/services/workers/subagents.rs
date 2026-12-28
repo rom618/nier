@@ -78,7 +78,12 @@ fn shell_view(thread_id: i64, b: BgShell) -> SubAgentView {
         effort: String::new(),
         parent: None,
         depth: 0,
-        state: if b.ended.is_some() { "done" } else { "running" }.into(),
+        state: match (b.ended, b.failed) {
+            (None, _) => "running",
+            (Some(_), false) => "done",
+            (Some(_), true) => "failed",
+        }
+        .into(),
         started: b.started,
         ended: b.ended,
         active_ms: 0,
@@ -145,9 +150,26 @@ pub fn spawn_watcher(state: AppState) -> tokio::task::JoinHandle<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::engine::WorkerHandle;
+    use crate::engine::claude_code::transcript::Parser;
+    use crate::services::workers::{Running, WorkerEvent};
 
     fn agent(state: &str) -> SubAgentView {
         SubAgentView { id: "1-a".into(), thread_id: 1, agent_type: "general-purpose".into(), kind: "agent".into(), desc: "Fix A".into(), prompt: String::new(), model: "sonnet".into(), effort: String::new(), parent: None, depth: 1, state: state.into(), started: 0, ended: None, active_ms: 0, active_until: None, last_active: 0, turns: 0, tokens: 0, input_tokens: 0, output_tokens: 0, cache_read_tokens: 0, cache_write_tokens: 0, background: true, now: String::new(), cut: None }
+    }
+
+    #[test]
+    fn a_shell_claude_code_reports_failed_or_stopped_is_failed() {
+        // Recorded from Claude Code 2.1.358: one command exits 7, the other is stopped with TaskStop.
+        let r = Running::new(1, 1, "claude-code", WorkerHandle { name: "nier-1".into() }, 100, false);
+        let mut parser = Parser::new();
+        for line in include_str!("../../../tests/fixtures/background-ends/session.jsonl").lines() {
+            for event in parser.parse_line(line) {
+                r.apply(WorkerEvent::Engine { kind: &event.kind, ts: event.ts }, 200);
+            }
+        }
+        let shells: Vec<_> = r.read(|s| s.bg_shells.clone()).into_iter().map(|b| shell_view(1, b)).map(|v| (v.desc, v.state)).collect();
+        assert_eq!(shells, [("sleep 2; exit 7".into(), "failed".into()), ("sleep 300".into(), "failed".into())]);
     }
 
     #[test]

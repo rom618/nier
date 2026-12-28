@@ -17,8 +17,6 @@ pub const MAX_LIST: usize = 500;
 pub const DEFAULT_LIST: usize = 100;
 pub const ITEM_TEXT_MAX: usize = 2000;
 pub const AGENT_ITEM_KINDS: &[&str] = &["later", "check"];
-const ITEM_STATES: &[&str] = &["open", "selected", "closed", "dismissed"];
-const ITEM_KINDS: &[&str] = &["question", "permission", "script", "check", "decision", "later", "proposal"];
 const CANDIDATES_MAX: usize = 10;
 const NOTES_CLIP_CHARS: usize = 1500;
 const AGENT_DIRS: [&str; 2] = [topic_files::IN, topic_files::OUT];
@@ -47,6 +45,7 @@ pub struct AgentTopic {
     pub goal: Option<String>,
     pub doc_page: Option<String>,
     pub default_engine: String,
+    pub private: bool,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub notes: Option<String>,
     pub threads: Vec<AgentThread>,
@@ -153,7 +152,7 @@ pub async fn resolve_topic(state: &AppState, reference: &str) -> ServiceResult<T
     pick_topic(&all, reference)
 }
 
-fn agent_topic(v: TopicView, with_detail: bool) -> AgentTopic {
+pub(crate) fn agent_topic(v: TopicView, with_detail: bool) -> AgentTopic {
     let t = v.topic;
     AgentTopic {
         id: t.id,
@@ -169,30 +168,12 @@ fn agent_topic(v: TopicView, with_detail: bool) -> AgentTopic {
         goal: t.goal,
         doc_page: t.doc_page,
         default_engine: t.default_engine,
+        private: t.private,
         notes: if with_detail { t.notes.map(|n| clip_chars(&n, NOTES_CLIP_CHARS)) } else { None },
         threads: v.threads.into_iter().map(|th| AgentThread { id: th.thread.id, title: th.thread.title, state: th.thread.state, archived: th.thread.archived, last_activity: th.last_activity }).collect(),
         last_line: if with_detail { v.last_line.map(|l| l.chars().take(300).collect()) } else { None },
         moved_to: v.moved_to,
     }
-}
-
-pub async fn topic_list(state: &AppState, q: Option<&str>, state_filter: Option<&str>, needs_you: Option<bool>, limit: Option<usize>) -> ServiceResult<Vec<AgentTopic>> {
-    let needle = q.map(str::to_lowercase).filter(|s| !s.is_empty());
-    let mut out = Vec::new();
-    for t in tq::list_topics(&state.pool).await? {
-        if state_filter.is_some_and(|s| s != t.state) || needle.as_ref().is_some_and(|n| !t.name.to_lowercase().contains(n)) {
-            continue;
-        }
-        let v = agent_topic(topics::view(state, t).await?, false);
-        if needs_you.is_some_and(|n| n != v.needs_you) {
-            continue;
-        }
-        out.push(v);
-        if out.len() >= clamp_limit(limit) {
-            break;
-        }
-    }
-    Ok(out)
 }
 
 pub async fn topic_get(state: &AppState, reference: &str) -> ServiceResult<AgentTopic> {
@@ -321,35 +302,6 @@ pub async fn item_view(state: &AppState, r: iq::ItemRow) -> ServiceResult<AgentI
     let before = item_wait::before_of(state, &r).await?;
     let after_item = before.iter().find(|b| !item_wait::is_over(b)).map(|b| b.id).or_else(|| r.after().first().copied());
     Ok(AgentItem { id: r.id, kind: r.kind, short: r.short, text: r.text, topic_id: r.topic_id, state: r.state, blocking: r.blocking, created: r.created, closed_line: r.closed_line, owner: r.owner, not_before: r.not_before, after_item, due })
-}
-
-pub async fn item_list(state: &AppState, topic: Option<&str>, state_filter: Option<&str>, kind: Option<&str>, limit: Option<usize>) -> ServiceResult<Vec<AgentItem>> {
-    if state_filter.is_some_and(|s| !ITEM_STATES.contains(&s)) {
-        return Err(ServiceError::BadRequest(format!("state must be one of {}", ITEM_STATES.join(", "))));
-    }
-    if kind.is_some_and(|k| !ITEM_KINDS.contains(&k)) {
-        return Err(ServiceError::BadRequest(format!("kind must be one of {}", ITEM_KINDS.join(", "))));
-    }
-    let topic_id = match topic {
-        Some(t) => Some(resolve_topic(state, t).await?.id),
-        None => None,
-    };
-    let rows = iq::list(&state.pool, topic_id, None, true).await?;
-    let open_only = state_filter.is_none_or(|s| s == "open" || s == "selected");
-    let take = if limit.is_none() && open_only { usize::MAX } else { clamp_limit(limit) };
-    let wanted = rows
-        .into_iter()
-        .filter(|r| match state_filter {
-            Some(s) => r.state == s,
-            None => matches!(r.state.as_str(), "open" | "selected"),
-        })
-        .filter(|r| kind.is_none_or(|k| r.kind == k))
-        .take(take);
-    let mut out = Vec::new();
-    for r in wanted {
-        out.push(item_view(state, r).await?);
-    }
-    Ok(out)
 }
 
 pub async fn item_create(state: &AppState, topic: &str, kind: &str, text: &str, owner: iq::Owner, thread_id: Option<i64>, wait: &WaitIn, actor: &str, dry_run: bool) -> ServiceResult<ItemOut> {

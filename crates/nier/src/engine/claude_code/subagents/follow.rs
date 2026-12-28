@@ -221,7 +221,7 @@ mod tests {
         let told = |id: &str| json!({"type": "queue-operation", "timestamp": "2026-11-30T10:00:09.000Z", "content": note(id)}).to_string() + "\n";
         append(&sub.join("agent-p.jsonl"), told("c").as_bytes());
         append(&session, told("d").as_bytes());
-        assert_eq!(states(), [("c".into(), "done".into()), ("d".into(), "done".into()), ("p".into(), "running".into())]);
+        assert_eq!(states(), [("c".into(), "failed".into()), ("d".into(), "failed".into()), ("p".into(), "running".into())]);
     }
 
     #[test]

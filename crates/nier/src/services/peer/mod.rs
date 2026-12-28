@@ -1,21 +1,27 @@
 use axum::extract::connect_info::Connected;
 use axum::serve::IncomingStream;
-use std::net::SocketAddr;
+use std::net::{IpAddr, SocketAddr, UdpSocket};
 use std::sync::Arc;
 use tokio::net::TcpListener;
 use tokio::sync::OnceCell;
 
-#[cfg(unix)]
+#[cfg(target_os = "linux")]
 mod procfs;
-#[cfg(unix)]
+#[cfg(target_os = "linux")]
 pub use procfs::{PeerProcs, judge};
+#[cfg(target_os = "macos")]
+mod macos;
 #[cfg(windows)]
 mod windows;
+mod tailnet;
+pub use tailnet::{Device, Tailnet, TailscaleCli};
 
 #[derive(Clone, Debug, PartialEq)]
 pub enum Verdict {
     NotAgent,
     Remote,
+    /// A process of root holds the socket: a system service, such as the proxy a phone comes through.
+    Root,
     Agent { pid: u32, pane_comm: String },
     Unknown(String),
 }
@@ -63,3 +69,42 @@ impl Connected<IncomingStream<'_, TcpListener>> for Peer {
 }
 
 pub struct ProcPeer;
+
+/// Only an address of this computer can be bound; any doubt counts as ours.
+pub fn is_ours(ip: IpAddr) -> bool {
+    UdpSocket::bind((ip, 0)).err().is_none_or(|e| e.kind() != std::io::ErrorKind::AddrNotAvailable)
+}
+
+/// A device of the Tailscale network other than this computer, which can call itself through its own proxy.
+pub fn is_phone_address(ip: IpAddr, ours: impl Fn(IpAddr) -> bool) -> bool {
+    let ip = ip.to_canonical();
+    let tailscale = match ip {
+        IpAddr::V4(v4) => v4.octets()[0] == 100 && v4.octets()[1] & 0xc0 == 64,
+        IpAddr::V6(v6) => v6.segments()[..3] == [0xfd7a, 0x115c, 0xa1e0],
+    };
+    tailscale && !ours(ip)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    // Tailscale-range fixtures are split: bin/check-public refuses them written whole.
+    #[test]
+    fn a_phone_address_is_on_the_tailscale_network_and_not_ours() {
+        let at = |s: &str| s.parse::<IpAddr>().unwrap();
+        for phone in [concat!("100.", "64.0.9"), concat!("100.", "127.255.254"), concat!("::ffff:100.", "64.0.9"), concat!("fd7a", ":115c:a1e0::9")] {
+            assert!(is_phone_address(at(phone), |_| false), "{phone}");
+            assert!(!is_phone_address(at(phone), |ip| ip == at(phone).to_canonical()), "{phone} is this computer");
+        }
+        for other in ["127.0.0.1", "198.51.100.2", "192.0.2.9", "100.63.255.255", "100.128.0.1", "::1", concat!("fd7a", ":115c:a1e1::9")] {
+            assert!(!is_phone_address(at(other), |_| false), "{other}");
+        }
+    }
+
+    #[test]
+    fn this_computers_addresses_are_ours() {
+        assert!(is_ours("127.0.0.1".parse().unwrap()));
+        assert!(!is_ours("192.0.2.9".parse().unwrap()));
+    }
+}

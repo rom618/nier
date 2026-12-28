@@ -7,6 +7,10 @@ pub fn offline(dir: &Path) -> bool {
     !states.is_empty() && states.iter().all(|s| matches!(s.as_str(), "down" | "dormant" | "lowerlayerdown" | "notpresent"))
 }
 
+pub fn encode_query(s: &str) -> String {
+    s.bytes().map(|b| if b.is_ascii_alphanumeric() || b"-_.~".contains(&b) { (b as char).to_string() } else { format!("%{b:02X}") }).collect()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

@@ -48,6 +48,7 @@ pub struct TopicView {
     pub started: bool,
     pub last_activity: Option<i64>,
     pub moved_to: Option<q::MovedTo>,
+    pub role: Option<String>,
     pub scratch: String,
     pub home: String,
 }
@@ -87,8 +88,8 @@ pub async fn thread_views(state: &AppState, rows: Vec<q::ThreadRow>, activity: &
 
 pub fn valid_name(name: &str) -> ServiceResult<String> {
     let name = name.trim();
-    if name.is_empty() || name.chars().count() > 100 || name.contains('/') || name.contains('\n') {
-        return Err(ServiceError::BadRequest("name must be 1 to 100 characters without slash or newline".into()));
+    if name.is_empty() || name.chars().count() > 100 || name.contains('/') || name.chars().any(char::is_control) {
+        return Err(ServiceError::BadRequest("name must be 1 to 100 characters without slash, newline or control character".into()));
     }
     Ok(name.to_string())
 }
@@ -110,7 +111,9 @@ pub async fn view(state: &AppState, topic: q::TopicRow) -> ServiceResult<TopicVi
     let last_activity = activity.iter().map(|(_, ts)| *ts).max();
     let counts = q::item_counts(&state.pool, topic.id, now_ms() - STALE_ITEM_MS, last_activity).await?;
     let moved_to = if threads.is_empty() { q::moved_to(&state.pool, topic.id).await? } else { None };
+    let role = crate::db::topic_roles::role_of(&state.pool, id).await?;
     Ok(TopicView {
+        role,
         topic,
         last_line,
         threads,
@@ -205,9 +208,10 @@ fn tool_for(state: &AppState, engine: &str, chat: bool) -> crate::services::boot
 }
 
 pub async fn chat_topic_list(state: &AppState, limit: usize) -> ServiceResult<Vec<q::TopicRow>> {
+    let update = crate::db::topic_roles::topic_of(&state.pool, crate::services::topic_roles::UPDATE).await?;
     let mut out = Vec::new();
     for t in q::list_topics(&state.pool).await? {
-        if t.state == "archived" || t.kind == TopicKind::Chat.as_str() || crate::services::run_topic::is_run_topic(state, t.id).await {
+        if t.state == "archived" || t.kind == TopicKind::Chat.as_str() || Some(t.id) == update || crate::services::run_topic::is_run_topic(state, t.id).await {
             continue;
         }
         out.push(t);
@@ -277,12 +281,30 @@ pub async fn ensure_chat(state: &AppState) -> ServiceResult<()> {
     if q::chat_topic(&state.pool).await?.is_some() {
         return Ok(());
     }
-    let mut name = CHAT_NAME.to_string();
+    let name = free_name(state, CHAT_NAME).await?;
+    create_any(state, &name, TopicKind::Chat, None, None).await?;
+    Ok(())
+}
+
+async fn free_name(state: &AppState, base: &str) -> ServiceResult<String> {
+    let mut name = base.to_string();
     while q::get_topic_by_name(&state.pool, &name).await?.is_some() {
         name.push_str("-nier");
     }
-    create_any(state, &name, TopicKind::Chat, None, None).await?;
-    Ok(())
+    Ok(name)
+}
+
+pub const UPDATE_NAME: &str = "nier-update";
+
+pub async fn ensure_update(state: &AppState) -> ServiceResult<i64> {
+    use crate::services::topic_roles::UPDATE;
+    if let Some(id) = crate::db::topic_roles::topic_of(&state.pool, UPDATE).await? {
+        return Ok(id);
+    }
+    let name = free_name(state, UPDATE_NAME).await?;
+    let id = create(state, &name, TopicKind::Area, None).await?.topic.id;
+    crate::db::topic_roles::set(&state.pool, UPDATE, id).await?;
+    Ok(id)
 }
 
 async fn create_any(state: &AppState, name: &str, kind: TopicKind, parent_topic: Option<i64>, engine: Option<&str>) -> ServiceResult<TopicView> {
@@ -440,6 +462,9 @@ mod tests {
     fn name_rules() {
         assert!(valid_name("  ").is_err());
         assert!(valid_name("a/b").is_err());
+        for keys in ["a\u{1b}[201~b", "a\tb", "a\u{9b}b", "a\u{7f}b"] {
+            assert!(valid_name(keys).is_err(), "{keys:?}");
+        }
         assert!(valid_name(&"x".repeat(101)).is_err());
         assert_eq!(valid_name(" ok ").unwrap(), "ok");
     }
