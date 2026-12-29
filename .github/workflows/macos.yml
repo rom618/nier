@@ -23,6 +23,8 @@ defaults:
 
 jobs:
   client:
+    needs: desktop
+    if: ${{ !cancelled() }}
     runs-on: macos-15
     steps:
       - uses: actions/checkout@v7.0.1
@@ -47,6 +49,8 @@ jobs:
           path: ci-logs
 
   desktop:
+    needs: server
+    if: ${{ !cancelled() }}
     runs-on: macos-15
     steps:
       - uses: actions/checkout@v7.0.1
@@ -74,6 +78,8 @@ jobs:
           path: ci-logs
 
   server:
+    needs: tests
+    if: ${{ !cancelled() }}
     runs-on: macos-15
     steps:
       - uses: actions/checkout@v7.0.1
