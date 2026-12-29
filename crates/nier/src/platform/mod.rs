@@ -48,3 +48,14 @@ compile_error!("no platform layer for this system");
 mod windows;
 #[cfg(windows)]
 pub use windows::*;
+
+/// `p` as the system and git write it: links resolved for as much of it as is there, so that a path moved away still compares.
+pub fn real_path(p: &std::path::Path) -> std::path::PathBuf {
+    // The root is never a link, and Windows would give it a drive letter.
+    for above in p.ancestors().filter(|a| a.parent().is_some()) {
+        if let Ok(found) = dirs::canonical(above) {
+            return p.strip_prefix(above).ok().filter(|rest| !rest.as_os_str().is_empty()).map_or_else(|| found.clone(), |rest| found.join(rest));
+        }
+    }
+    p.to_path_buf()
+}

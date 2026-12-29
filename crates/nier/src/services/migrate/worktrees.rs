@@ -1,4 +1,4 @@
-use crate::platform::dirs;
+pub use crate::platform::real_path as real;
 use std::path::{Component, Path, PathBuf};
 use std::io::Read;
 use std::process::{Command, Output, Stdio};
@@ -12,16 +12,6 @@ const GIT_LIMIT: Duration = Duration::from_secs(30);
 pub enum Kind {
     Worktree,
     Repo,
-}
-
-/// `p` as the system and git write it: links resolved for as much of it as is there, so that a path moved away still compares.
-pub fn real(p: &Path) -> PathBuf {
-    for above in p.ancestors() {
-        if let Ok(found) = dirs::canonical(above) {
-            return p.strip_prefix(above).ok().filter(|rest| !rest.as_os_str().is_empty()).map_or_else(|| found.clone(), |rest| found.join(rest));
-        }
-    }
-    p.to_path_buf()
 }
 
 fn gitdir_of(dir: &Path) -> Option<PathBuf> {

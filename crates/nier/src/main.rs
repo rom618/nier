@@ -29,6 +29,8 @@ async fn main() -> anyhow::Result<()> {
         "term-host" | "script-run" | "service" | "setup" => nier::cli::win::main(&command).await,
         #[cfg(target_os = "macos")]
         "service" => nier::cli::mac::service::run().await,
+        #[cfg(target_os = "macos")]
+        "setup" => nier::cli::mac::setup::run().await,
         "--help" | "-h" | "help" => {
             println!("{USAGE}{USAGE_SERVICE}");
             Ok(())
@@ -61,13 +63,7 @@ const USAGE: &str = "usage: nier serve | mcp | hook permission | agent-key | ope
   nier import <bundle.tar> [--dry-run]
       adds the bundle's topics with new ids to this machine's database; the service must be stopped";
 
-const USAGE_SERVICE: &str = if cfg!(windows) {
-    "\n  nier setup install | uninstall [--purge] | status\n  nier service start nier | stop nier | restart nier | status"
-} else if cfg!(target_os = "macos") {
-    "\n  nier service start nier | stop nier | restart nier | status"
-} else {
-    ""
-};
+const USAGE_SERVICE: &str = if cfg!(any(windows, target_os = "macos")) { "\n  nier setup install | uninstall [--purge] | status\n  nier service start nier | stop nier | restart nier | status" } else { "" };
 
 fn home_dir() -> std::path::PathBuf {
     dirs::home_opt().unwrap_or_default()

@@ -7,7 +7,7 @@ use axum::routing::get;
 use nier::platform::{files, shell};
 use nier::services::update::{self, Options, Outcome, Phase};
 use sha2::{Digest, Sha256};
-#[cfg(unix)]
+#[cfg(target_os = "linux")]
 use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
@@ -172,8 +172,11 @@ fn old_client(dir: &Path) {
     std::fs::write(dir.join(CLIENT), "client old1").unwrap();
 }
 
-fn client(dir: &Path) -> String {
-    std::fs::read_to_string(dir.join(CLIENT)).unwrap()
+/// The client of a Mac is the application in `~/Applications`, not a file of the releases folder.
+fn assert_client(dir: &Path, holds: &str) {
+    if !cfg!(target_os = "macos") {
+        assert_eq!(std::fs::read_to_string(dir.join(CLIENT)).unwrap(), holds);
+    }
 }
 
 fn releases(dir: &Path) -> Vec<String> {
@@ -199,8 +202,8 @@ async fn uc_update_1_apply_switches_current_installs_the_client_and_keeps_three_
     assert_eq!(out, Outcome::Updated { build: "newbuild0001".into() });
     assert_eq!(link(&s.dir).unwrap(), Path::new("releases/newbuild0001"));
     assert_eq!(std::fs::read_to_string(s.dir.join("current").join(NIER)).unwrap(), "binary newbuild0001");
-    assert_eq!(std::fs::read_to_string(s.dir.join(CLIENT)).unwrap(), "client newbuild0001");
-    #[cfg(unix)]
+    assert_client(&s.dir, "client newbuild0001");
+    #[cfg(target_os = "linux")]
     assert!(std::fs::metadata(s.dir.join(CLIENT)).unwrap().permissions().mode() & 0o111 != 0);
     assert_eq!(releases(&s.dir), ["newbuild0001", "old3", "old4"]);
     assert_eq!(restart_times(&s.calls).len(), 1);
@@ -241,7 +244,7 @@ async fn uc_update_3_health_that_never_reaches_the_new_build_rolls_back() {
     let st = update::read_state(&s.dir).unwrap();
     assert_eq!((st.state, st.build.as_str(), st.step.as_str()), (Phase::RolledBack, "newbuild0001", "health"));
     assert!(st.error.is_some());
-    assert_eq!(client(&s.dir), "client old1");
+    assert_client(&s.dir, "client old1");
 }
 
 #[tokio::test]
@@ -463,21 +466,21 @@ fn assert_kept(s: &Setup) {
     assert_eq!(calls[calls.len() - 3..], ["--user stop nier", "--user daemon-reload", "--user start nier"]);
     let st = update::read_state(&s.dir).unwrap();
     assert_eq!((st.state, st.step.as_str()), (Phase::Failed, "kept"));
-    assert_eq!(client(&s.dir), "client newbuild0001");
+    assert_client(&s.dir, "client newbuild0001");
 }
 
 #[tokio::test]
 async fn uc_update_3_a_crash_during_startup_with_nothing_pending_rolls_back() {
     let (s, _) = crash_during("startup", false).await;
     assert_rolled_back(&s, "health");
-    assert_eq!(client(&s.dir), "client old1");
+    assert_client(&s.dir, "client old1");
 }
 
 #[tokio::test]
 async fn uc_update_3_a_crash_during_migrate_before_the_migration_is_applied_rolls_back() {
     let (s, _) = crash_during("migrate", false).await;
     assert_rolled_back(&s, "health");
-    assert_eq!(client(&s.dir), "client old1");
+    assert_client(&s.dir, "client old1");
 }
 
 #[tokio::test]

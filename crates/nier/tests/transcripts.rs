@@ -131,6 +131,22 @@ async fn uc_history_1_links_by_start_folder_also_after_the_folder_moved() {
 }
 
 #[tokio::test]
+async fn a_session_started_in_a_topic_folder_reached_through_a_link_is_the_topics() {
+    let (fx, ids) = fixture().await;
+    let (topics, behind) = (fx.env.state.config.topics_dir.clone(), fx.root.join("topics-behind"));
+    std::fs::rename(&topics, &behind).unwrap();
+    common::symlink_dir(&behind, &topics);
+    // Claude Code writes the folder it was started in with the links resolved.
+    let cwd = nier::platform::dirs::canonical(&behind.join(ids.alpha.0.to_string())).unwrap();
+    let line = |kind: &str, content: Value| json!({"type": kind, "uuid": format!("c-linked-{kind}"), "timestamp": "2026-11-24T10:00:00.000Z", "cwd": cwd, "message": {"id": "m", "role": kind, "content": content}}).to_string();
+    let file = fx.claude_file("c-linked");
+    std::fs::write(&file, format!("{}\n{}\n", line("user", json!("x".repeat(2000))), line("assistant", json!([{"type": "text", "text": "done"}])))).unwrap();
+    set_age(&file, 3600);
+    fx.scan(false).await;
+    assert_eq!(fx.row("claude-code", "c-linked", "").await.topic_id, Some(ids.alpha.0));
+}
+
+#[tokio::test]
 async fn uc_history_2_start_cwd_decides_not_later_cds_and_subfolders_link() {
     let (fx, ids) = fixture().await;
     fx.scan(false).await;

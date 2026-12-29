@@ -17,7 +17,8 @@ fn git(dir: &Path, args: &[&str]) {
         .env("GIT_COMMITTER_DATE", &date)
         .arg("-C")
         .arg(dir)
-        .args(["-c", "user.name=t", "-c", "user.email=t@example.com", "-c", "init.defaultBranch=main", "-c", "commit.gpgsign=false"])
+        // A commit otherwise leaves `git maintenance` behind, whose lock file goes while a test ages the folder.
+        .args(["-c", "user.name=t", "-c", "user.email=t@example.com", "-c", "init.defaultBranch=main", "-c", "commit.gpgsign=false", "-c", "maintenance.auto=false"])
         .args(args)
         .output()
         .unwrap();

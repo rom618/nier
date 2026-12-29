@@ -1,3 +1,4 @@
+pub mod programs;
 mod watch;
 
 pub use watch::{Answer, Verdict, Watch};
@@ -211,18 +212,6 @@ pub fn same_bytes(a: &Path, b: &Path) -> bool {
     std::fs::read(a).is_ok_and(|bytes| std::fs::read(b).is_ok_and(|other| other == bytes))
 }
 
-/// Windows only: `nierw.exe`, which runs for as long as the session.
-fn install_supervisor(dir: &Path, release: &Path, log: &dyn Fn(&str)) -> anyhow::Result<()> {
-    let name = files::exe_name("nierw");
-    let built = release.join(&name);
-    if !cfg!(windows) || !built.is_file() || same_bytes(&built, &dir.join(&name)) {
-        return Ok(());
-    }
-    install_program(dir, release, "nierw")?;
-    log("nierw.exe replaced: the supervisor that runs stays the previous one until the next login, or `nier service quit` then `nier service start nier`");
-    Ok(())
-}
-
 async fn systemctl(bin: &str, args: &[&str]) -> anyhow::Result<()> {
     let status = tokio::process::Command::from(service::command(bin, args)).status().await?;
     if !status.success() {
@@ -413,7 +402,7 @@ async fn guarded_rollback(o: &Options, build: &str, old: &Path, step: &str, msg:
             return fail_state(o, build, "rollback", e);
         }
         // The service starts again even when the client cannot be put back.
-        let client = install_program(&o.dir, &o.dir.join(old), "nier-client");
+        let client = programs::install_client(&o.dir, &o.dir.join(old));
         if let Err(e) = restart_stopped(&o.systemctl).await {
             return fail_state(o, build, "rollback", e);
         }
@@ -464,7 +453,7 @@ pub async fn apply(o: &Options, log: &dyn Fn(&str)) -> anyhow::Result<Outcome> {
     let relative = PathBuf::from("releases").join(&build);
     let go = async {
         switch_current(&o.dir, &relative).map_err(|e| ("switch", e))?;
-        install_program(&o.dir, &release, "nier-client").map_err(|e| ("install-client", e))?;
+        programs::install_client(&o.dir, &release).map_err(|e| ("install-client", e))?;
         log("restarting");
         write_state(&o.dir, Phase::Running, &build, "restart", None);
         restart(&o.systemctl).await.map_err(|e| ("restart", e))?;
@@ -487,7 +476,7 @@ pub async fn apply(o: &Options, log: &dyn Fn(&str)) -> anyhow::Result<Outcome> {
         }
         Verdict::Rollback(r) => return Err(recover(o, &build, old_target.as_deref(), "health", format!("health: {r}"), log).await),
     }
-    install_supervisor(&o.dir, &release, log).map_err(|e| fail("install-supervisor", e))?;
+    programs::install_supervisor(&o.dir, &release, log).map_err(|e| fail("install-supervisor", e))?;
     let mut protect = vec![release];
     if let Some(old) = &old_target {
         protect.push(o.dir.join(old));

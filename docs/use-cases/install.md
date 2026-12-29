@@ -107,3 +107,50 @@ following; [setup](../setup.md#windows)).
   the desktop client's web view data (`%LOCALAPPDATA%\app.nier.client`).
   A program still running from a release stops the removal of the programs, with its folder named.
 
+
+## Mac
+
+For Apple silicon and macOS 13 or later, with `tmux` (`brew install tmux`) and Claude Code. No
+release is published for the Mac yet.
+
+    curl -fsSL https://github.com/rom618/nier/releases/download/latest-macos/install-macos.sh | bash
+
+### What macOS says
+
+Nier has no Apple signature and is not notarised, so Apple has checked nothing of it.
+
+- **With the line above**, no warning is expected: macOS examines the files that carry its
+  quarantine mark, and `curl` sets none. Apple's guides say nothing about downloads made in the
+  Terminal, and this has not been tried on a Mac.
+- **With files downloaded by a web browser**, they are marked, and macOS refuses to run the program
+  the first time, with a message like *"Apple cannot check 'nier' for malicious software"* (the
+  words change with the version of macOS). To allow it, as
+  [Apple describes](https://support.apple.com/guide/mac-help/open-a-mac-app-from-an-unknown-developer-mh40616/mac)
+  ([also](https://support.apple.com/en-us/102445)):
+  1. Click **Done**, not **Move to Trash**.
+  2. Apple menu, **System Settings**, **Privacy & Security**; scroll down to **Security**.
+  3. Click **Open Anyway**. The button stays about an hour after the refused attempt.
+  4. Type your login password, then **OK**, and run the command again.
+
+  This is asked once for each program it refuses (`nier`, then the Nier application). Apple warns
+  that overriding this protection is the most common way a Mac gets infected: do it only for files
+  taken from Nier's own releases.
+
+### Use cases
+
+- UC-install-35 New machine: `install-macos.sh` checks the Mac and the sha256 and runs
+  `nier setup install`, which installs the release under `~/.local/lib/nier`, links
+  `~/.local/bin/nier`, puts `Nier.app` in `~/Applications`, writes `NIER_UPDATE_URL`, trusts the
+  Nier folders, registers the MCP server, writes the launchd agents (server, terminals, update),
+  starts them and waits for `/api/health`.
+- UC-install-36 Second run: `nothing to change`. `--dry-run` prints `would: ...` and writes nothing.
+  A command, an application or an MCP server of the same name that is not Nier's is left as it is,
+  with a note.
+- UC-install-37 Missing `tmux` or `claude`, or `~/.local/bin` not on the `PATH`: one line says what,
+  the rest is installed, and no shell file is edited. Without `tmux` no agent can run: install it
+  and run `nier setup install` again.
+- UC-install-38 Uninstall (`nier setup uninstall`): the agents stop, the agents' terminals end, and
+  what install added is removed; the data folders stay. `--purge` removes them, with what the
+  application's web view kept.
+- UC-install-39 An update replaces `Nier.app` whole, only where it is installed; a return to the
+  previous build puts its application back.

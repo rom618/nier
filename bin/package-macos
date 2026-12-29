@@ -1,0 +1,43 @@
+#!/usr/bin/env bash
+# Builds the release archive for a Mac from what is already built. Runs on a Mac.
+set -euo pipefail
+
+usage="usage: bin/package-macos --build ID --commit SHA --subject TEXT --date UNIX_SECONDS --out DIR [--update-url URL|off]"
+unset build commit subject date out update_url
+while [ $# -gt 0 ]; do
+  case "$1" in
+    --build) build="$2" ;;
+    --commit) commit="$2" ;;
+    --subject) subject="$2" ;;
+    --date) date="$2" ;;
+    --out) out="$2" ;;
+    --update-url) update_url="$2" ;;
+    *) echo "$usage" >&2; exit 2 ;;
+  esac
+  shift 2
+done
+[ -n "${build+x}" ] && [ -n "${commit+x}" ] && [ -n "${subject+x}" ] && [ -n "${date+x}" ] && [ -n "${out+x}" ] || { echo "$usage" >&2; exit 2; }
+rm -rf "$out"
+mkdir -p "$out/pkg"
+out="$(cd "$out" && pwd)"
+cd "$(dirname "${BASH_SOURCE[0]}")/.."
+archive=nier-macos-aarch64.tar.gz
+
+cp target/release/nier "$out/pkg/nier"
+# Apple silicon runs no program without a signature; this one needs no account.
+codesign --force --sign - "$out/pkg/nier"
+cp -R client/src-tauri/target/release/bundle/macos/Nier.app "$out/pkg/Nier.app"
+cp -R client/dist "$out/pkg/web"
+cp -R deploy "$out/pkg/deploy"
+cp -R mods "$out/pkg/mods"
+cp install-macos.sh "$out/pkg/install-macos.sh"
+cp install-macos.sh "$out/install-macos.sh"
+printf '%s\n' "$build" > "$out/pkg/BUILD"
+[ -z "${update_url+x}" ] || printf '%s\n' "$update_url" > "$out/pkg/UPDATE_URL"
+# Without it `tar` adds a `._` file beside each file that has extended attributes.
+COPYFILE_DISABLE=1 tar -C "$out/pkg" -czf "$out/$archive" .
+(cd "$out" && shasum -a 256 "$archive" > "$archive.sha256")
+sum="$(cut -d' ' -f1 "$out/$archive.sha256")"
+claude_version="$(jq -r .claude_version crates/nier/tests/fixtures/forms/keys.json)"
+jq -n --arg build "$build" --arg commit "$commit" --arg subject "$subject" --arg sha256 "$sum" --arg claude_version "$claude_version" --argjson committed_at "$date" '{build: $build, commit: $commit, subject: $subject, sha256: $sha256, claude_version: $claude_version, committed_at: $committed_at}' > "$out/latest-macos.json"
+printf '%s\n\n%s\n' "$build" "$subject" > "$out/notes.txt"

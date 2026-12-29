@@ -10,6 +10,8 @@ pub mod mirror;
 pub mod migrate;
 pub mod open;
 pub mod service_words;
+pub mod setup_args;
+pub mod setup_common;
 pub mod uclient;
 pub mod update;
 #[cfg(windows)]

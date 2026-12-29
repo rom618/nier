@@ -63,6 +63,14 @@ pub struct Launchd {
 }
 
 impl Launchd {
+    /// The agents of this user's graphic session.
+    #[cfg(target_os = "macos")]
+    pub fn of_user(home: &Path) -> Self {
+        // SAFETY: asking for the user of this process has no precondition.
+        let domain = format!("gui/{}", unsafe { libc::getuid() });
+        Self { launchctl: vec!["/bin/launchctl".into()], domain, prefix: PREFIX.into(), agents: home.join("Library/LaunchAgents") }
+    }
+
     fn label(&self, agent: Agent) -> String {
         format!("{}.{}", self.prefix, agent.name())
     }
@@ -100,7 +108,7 @@ impl Launchd {
     }
 
     /// Loads an agent that launchd does not have; true when it was loaded now.
-    fn load(&self, agent: Agent) -> anyhow::Result<bool> {
+    pub fn load(&self, agent: Agent) -> anyhow::Result<bool> {
         if self.printed(agent)?.is_some() {
             return Ok(false);
         }
@@ -204,10 +212,7 @@ pub async fn run() -> anyhow::Result<()> {
         ["run", "update"] => Err(become_nier(&home, &["update", "apply"], "update")),
         _ => {
             let verb = parse(&args).map_err(|_| anyhow::anyhow!(USAGE))?;
-            // SAFETY: asking for the user of this process has no precondition.
-            let domain = format!("gui/{}", unsafe { libc::getuid() });
-            let launchd = Launchd { launchctl: vec!["/bin/launchctl".into()], domain, prefix: PREFIX.into(), agents: home.join("Library/LaunchAgents") };
-            launchd.obey(&home, verb).await
+            Launchd::of_user(&home).obey(&home, verb).await
         }
     }
 }
