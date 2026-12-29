@@ -22,6 +22,19 @@ use tower::ServiceExt;
 
 pub const CLIENT_TOKEN: &str = "test-client-token-0123456789abcdef0123456789abcdef";
 
+/// Reads a fifo without ever seeing its end. Only Linux opens one handle both ways; elsewhere the writer returned is kept open.
+#[cfg(unix)]
+pub fn fifo_reader(path: &std::path::Path) -> (tokio::net::unix::pipe::Receiver, Option<tokio::net::unix::pipe::Sender>) {
+    use tokio::net::unix::pipe::OpenOptions;
+    #[cfg(target_os = "linux")]
+    return (OpenOptions::new().read_write(true).open_receiver(path).unwrap(), None);
+    #[cfg(not(target_os = "linux"))]
+    {
+        let receiver = OpenOptions::new().open_receiver(path).unwrap();
+        (receiver, Some(OpenOptions::new().open_sender(path).unwrap()))
+    }
+}
+
 /// A link to a folder: a symbolic link on Linux, a junction on Windows.
 pub fn symlink_dir(target: &std::path::Path, link: &std::path::Path) {
     nier::platform::files::replace_dir_link(target, link).unwrap();

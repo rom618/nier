@@ -1,9 +1,7 @@
-use super::{PeerJudge, ProcPeer, Verdict};
+use super::{PeerJudge, ProcPeer, Verdict, above};
 use crate::engine::claude_code::tmux;
 use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr};
 use std::os::unix::fs::MetadataExt;
-
-const MAX_HOPS: usize = 128;
 
 pub trait PeerProcs: Send + Sync {
     fn uid(&self) -> Option<u32>;
@@ -143,17 +141,7 @@ pub fn judge(procs: &dyn PeerProcs, remote: SocketAddr, local: SocketAddr) -> Ve
         let root = row.uid == 0 && row.inode != 0 && procs.uid().is_some_and(|me| me != 0);
         return if root { Verdict::Root } else { Verdict::Unknown(format!("no process of this user holds socket {}", row.inode)) };
     };
-    let mut below = peer;
-    let mut at = procs.parent(peer);
-    for _ in 0..MAX_HOPS {
-        let Some(pid) = at.filter(|p| *p > 1) else { break };
-        if is_nier_tmux(procs, pid) {
-            return Verdict::Agent { pid: peer, pane_comm: procs.comm(below) };
-        }
-        below = pid;
-        at = procs.parent(pid);
-    }
-    Verdict::NotAgent
+    above(peer, &|pid| procs.parent(pid), &|pid| is_nier_tmux(procs, pid), &|pid| procs.comm(pid))
 }
 
 #[cfg(test)]

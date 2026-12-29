@@ -3,6 +3,8 @@ name: macos
 # By hand only until the Mac build compiles.
 on:
   workflow_dispatch:
+  push:
+    branches: ['next/mac**']
 
 concurrency:
   group: macos-${{ github.ref }}
@@ -107,6 +109,14 @@ jobs:
         run: brew install tmux
       - name: Test
         run: '& "$env:GITHUB_WORKSPACE/.github/ci/run.ps1" -Name tests -Log "$env:GITHUB_WORKSPACE/ci-logs/tests.log" -- cargo test -p nier --no-fail-fast'
+      - name: Peer check with a real tmux
+        if: ${{ !cancelled() }}
+        run: |
+          $env:TMUX_TMPDIR = (New-Item -ItemType Directory -Force "$env:RUNNER_TEMP/nier-tmux").FullName
+          & "$env:GITHUB_WORKSPACE/.github/ci/run.ps1" -Name peer-live -Log "$env:GITHUB_WORKSPACE/ci-logs/peer-live.log" -- cargo test -p nier --test peer_live '--' --ignored --nocapture
+      - name: Folder in use, with the time of each lookup
+        if: ${{ !cancelled() }}
+        run: '& "$env:GITHUB_WORKSPACE/.github/ci/run.ps1" -Name proc-use -Log "$env:GITHUB_WORKSPACE/ci-logs/proc-use.log" -- cargo test -p nier --test proc_use ''--'' --nocapture'
       - uses: actions/upload-artifact@v7.0.2
         if: ${{ !cancelled() }}
         with:

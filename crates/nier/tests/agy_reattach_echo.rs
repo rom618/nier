@@ -11,7 +11,6 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::Duration;
 use tokio::io::AsyncBufReadExt;
-use tokio::net::unix::pipe;
 
 const SESSION: &str = "00000000-0000-4000-8000-000000000003";
 const FIXTURE: &str = include_str!("fixtures/agy-reattach-echo.jsonl");
@@ -36,8 +35,9 @@ fn append(path: &Path, v: &Value) {
 }
 
 fn serve(fifo: PathBuf, out: PathBuf, turn: Vec<Value>) {
-    let receiver = pipe::OpenOptions::new().read_write(true).open_receiver(&fifo).unwrap();
+    let (receiver, writer) = common::fifo_reader(&fifo);
     tokio::spawn(async move {
+        let _writer = writer;
         let mut reader = tokio::io::BufReader::new(receiver).lines();
         if let Ok(Some(line)) = reader.next_line().await {
             let id = serde_json::from_str::<Value>(&line).unwrap()["id"].clone();

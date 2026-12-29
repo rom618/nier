@@ -792,7 +792,6 @@ mod codex {
     use std::sync::{Arc, Mutex};
     use std::time::Duration;
     use tokio::io::AsyncBufReadExt;
-    use tokio::net::unix::pipe;
 
     type Lines = Arc<Mutex<Vec<Value>>>;
 
@@ -848,8 +847,9 @@ done"#
     }
 
     fn read_input(fifo: PathBuf, out: PathBuf, answer: Option<Value>, lines: Lines) {
-        let receiver = pipe::OpenOptions::new().read_write(true).open_receiver(&fifo).unwrap();
+        let (receiver, writer) = crate::common::fifo_reader(&fifo);
         tokio::spawn(async move {
+            let _writer = writer;
             let mut reader = tokio::io::BufReader::new(receiver).lines();
             while let Ok(Some(line)) = reader.next_line().await {
                 let v: Value = serde_json::from_str(&line).unwrap();
@@ -1310,7 +1310,6 @@ mod agy {
     use std::sync::{Arc, Mutex};
     use std::time::Duration;
     use tokio::io::AsyncBufReadExt;
-    use tokio::net::unix::pipe;
 
     type Lines = Arc<Mutex<Vec<Value>>>;
 
@@ -1351,8 +1350,9 @@ mod agy {
     }
 
     fn read_input(fifo: PathBuf, out: PathBuf, start: Option<Value>, lines: Lines) {
-        let receiver = pipe::OpenOptions::new().read_write(true).open_receiver(&fifo).unwrap();
+        let (receiver, writer) = crate::common::fifo_reader(&fifo);
         tokio::spawn(async move {
+            let _writer = writer;
             let mut reader = tokio::io::BufReader::new(receiver).lines();
             while let Ok(Some(line)) = reader.next_line().await {
                 let v: Value = serde_json::from_str(&line).unwrap();

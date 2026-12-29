@@ -1,10 +1,9 @@
 pub use crate::platform::shared::ScriptRun;
+use crate::platform::unix::SCRIPT_WRAPPER;
 use std::io;
 use std::path::Path;
 use std::process::{Command, Stdio};
 use tokio::process::Child;
-
-const WRAPPER: &str = r#"end=$1; shift; "$@"; code=$?; printf %s "$code" > "$end.tmp" && mv "$end.tmp" "$end""#;
 
 pub const DISMISSED_CODE: i64 = 126;
 pub const DISMISSED_LINE: &str = "Error executing command as another user: Request dismissed";
@@ -54,7 +53,7 @@ fn is_agent_comm(comm: &str) -> bool {
 
 pub fn script(run: &ScriptRun<'_>) -> io::Result<Child> {
     let mut command = tokio::process::Command::new("bash");
-    command.arg("-c").arg(WRAPPER).arg("nier-script").arg(run.end);
+    command.arg("-c").arg(SCRIPT_WRAPPER).arg("nier-script").arg(run.end);
     if run.sudo {
         command.arg(run.pkexec);
     }

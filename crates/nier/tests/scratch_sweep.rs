@@ -288,18 +288,45 @@ fn sleep_reading(file: &Path) -> Running {
     Running(sleeper().stdin(std::fs::File::open(file).unwrap()).spawn().unwrap())
 }
 
+#[cfg(target_os = "linux")]
+fn name_of(pid: u32) -> String {
+    std::fs::read_to_string(format!("/proc/{pid}/comm")).unwrap().trim().to_string()
+}
+
+#[cfg(target_os = "macos")]
+fn name_of(pid: u32) -> String {
+    nier::platform::proc::comm(pid).unwrap_or_default()
+}
+
 #[cfg(unix)]
 fn sleep_reading(file: &Path) -> Running {
     let child = Running(Command::new("sh").args(["-c", "exec 3<\"$1\"; exec sleep 60", "_"]).arg(file).spawn().unwrap());
-    let comm = format!("/proc/{}/comm", child.0.id());
     let start = SystemTime::now();
-    while std::fs::read_to_string(&comm).unwrap().trim() != "sleep" {
+    while name_of(child.0.id()) != "sleep" {
         assert!(start.elapsed().unwrap() < Duration::from_secs(10), "sleep did not start");
         std::thread::sleep(Duration::from_millis(10));
     }
     child
 }
 
+#[cfg(target_os = "macos")]
+#[test]
+fn stand_in() {
+    if std::env::var_os("NIER_STAND_IN").is_some() {
+        std::thread::sleep(Duration::from_secs(60));
+    }
+}
+
+/// The environment of `/bin/sh`, a program of Apple, cannot be read: this test program plays cargo.
+#[cfg(target_os = "macos")]
+fn cargo_building_into(fx: &Fx, target: &Path) -> Running {
+    let bin = fx.env.dir.path().join("bin");
+    std::fs::create_dir_all(&bin).unwrap();
+    std::fs::copy(std::env::current_exe().unwrap(), bin.join("cargo")).unwrap();
+    Running(Command::new(bin.join("cargo")).args(["--exact", "stand_in"]).env("NIER_STAND_IN", "1").env("CARGO_TARGET_DIR", target).current_dir(&bin).stdout(Stdio::null()).spawn().unwrap())
+}
+
+#[cfg(not(target_os = "macos"))]
 fn cargo_building_into(fx: &Fx, target: &Path) -> Running {
     let bin = fx.env.dir.path().join("bin");
     std::fs::create_dir_all(&bin).unwrap();

@@ -1,6 +1,6 @@
 #![cfg(unix)]
 mod common;
-use nier::services::peer::{Peer, ProcPeer, judge};
+use nier::services::peer::{Peer, PeerJudge, ProcPeer, Verdict};
 use std::net::SocketAddr;
 use std::path::PathBuf;
 use std::time::{Duration, Instant};
@@ -46,7 +46,11 @@ async fn the_key_is_refused_under_nier_tmux_and_the_lookup_is_cheap() {
     assert_eq!(status(addr, common::CLIENT_TOKEN).await, 200, "run this test from a shell that is not under tmux -L nier");
 
     let out = tmux.tmp.join("status");
-    let curl = format!("curl -s -o /dev/null -w '%{{http_code}}' -H 'x-nier-client: {}' http://{addr}/api/topics > {}", common::CLIENT_TOKEN, out.display());
+    let asked = format!("curl -s -o /dev/null -w '%{{http_code}}' -H 'x-nier-client: {}' http://{addr}/api/topics", common::CLIENT_TOKEN);
+    let child = tokio::process::Command::new("sh").args(["-c", &asked]).env_remove("TMUX").output().await.unwrap();
+    assert_eq!(String::from_utf8_lossy(&child.stdout), "200", "a process of ours outside tmux");
+
+    let curl = format!("{asked} > {}", out.display());
     let started = std::process::Command::new("tmux").args(["-L", "nier", "new-session", "-d", "-s", "peer-live", &curl]).env("TMUX_TMPDIR", &tmux.tmp).status().unwrap();
     assert!(started.success());
     let mut code = String::new();
@@ -66,7 +70,20 @@ async fn the_key_is_refused_under_nier_tmux_and_the_lookup_is_cheap() {
         let (_server, _) = listener.accept().await.unwrap();
         let (remote, local) = (client.local_addr().unwrap(), client.peer_addr().unwrap());
         let t = Instant::now();
-        let verdict = tokio::task::spawn_blocking(move || judge(&ProcPeer, remote, local)).await.unwrap();
+        let verdict = lookup(remote, local).await;
         println!("run {run}: {:.2} ms, {verdict:?}", t.elapsed().as_secs_f64() * 1000.0);
+        assert_eq!(verdict, Verdict::NotAgent);
     }
+
+    let client = TcpStream::connect(addr).await.unwrap();
+    let (mut server, _) = listener.accept().await.unwrap();
+    let (remote, local) = (client.local_addr().unwrap(), client.peer_addr().unwrap());
+    drop(client);
+    assert_eq!(server.read(&mut [0; 1]).await.unwrap(), 0);
+    let verdict = lookup(remote, local).await;
+    assert!(matches!(verdict, Verdict::Unknown(_)), "a closed peer: {verdict:?}");
+}
+
+async fn lookup(remote: SocketAddr, local: SocketAddr) -> Verdict {
+    tokio::task::spawn_blocking(move || ProcPeer.judge(remote, local)).await.unwrap()
 }

@@ -39,6 +39,9 @@ pub use linux::*;
 mod macos;
 #[cfg(target_os = "macos")]
 pub use macos::*;
+#[cfg(all(test, target_os = "linux"))]
+#[path = "macos/parse.rs"]
+mod macos_parse;
 #[cfg(not(any(target_os = "linux", target_os = "macos", windows)))]
 compile_error!("no platform layer for this system");
 #[cfg(windows)]
