@@ -53,10 +53,4 @@ export const register: Register = (on) => {
     void report($)
     return result
   })
-
-  on('session.compact', async ($, e, next) => {
-    const result = await next(e)
-    if (!e.agentId) void report($)
-    return result
-  })
 }
