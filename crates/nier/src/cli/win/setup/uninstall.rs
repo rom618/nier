@@ -217,6 +217,7 @@ async fn unregister(places: &Places, shortcut_is_ours: bool) -> anyhow::Result<(
 fn remove_entry_of_apps(places: &Places) -> anyhow::Result<()> {
     if places.entry_is_ours()? && places.registry.text(registry::UNINSTALL_KEY, "InstallLocation")?.is_some() {
         remove_path_entry(places)?;
+        places.registry.delete_key(registry::APP_ID_KEY)?;
         println!("remove Nier from Settings > Apps");
         places.registry.delete_key(registry::UNINSTALL_KEY)?;
     }
@@ -244,7 +245,7 @@ pub async fn run(places: &Places, purge: bool, after: Option<u32>) -> anyhow::Re
     unregister(places, shortcut_is_ours).await?;
     remove_entry_of_apps(places)?;
     if purge {
-        for dir in places.data() {
+        for dir in places.data().into_iter().chain([places.web_view_data()]) {
             println!("remove {}", places.short(&dir));
             remove_tree(&dir)?;
         }

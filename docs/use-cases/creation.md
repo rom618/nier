@@ -30,7 +30,8 @@ thread of that topic starts on; each thread keeps its own engine afterwards.
 - UC-new-topic-4 Engine choice: arrows move, digits 1 to 4 pick, a click picks; an engine whose
   model list failed to load and is empty is disabled with the error as tooltip; Back returns to
   the name with the text kept; picking Antigravity makes the topic default and its first thread
-  Antigravity, and the topic carries the engine tag in the switcher.
+  Antigravity, and the topic carries the engine tag in the switcher. With
+  one engine only, the line under the row says nothing about choosing.
 - UC-new-topic-5 Nothing waits: with a slow server the placeholder topic opens and accepts typing
   at once; a message sent meanwhile shows "sending" and goes to the server once the topic exists;
   the local ids are swapped for the real ones (open thread, drafts, remembered thread).

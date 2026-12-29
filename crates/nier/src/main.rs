@@ -160,6 +160,10 @@ async fn serve(feed: Option<nier::services::applog::Feed>) -> anyhow::Result<()>
             nier::services::applog::spawn_shipper(state.clone());
         }
         started.startup();
+        #[cfg(windows)]
+        if let Err(e) = nier::cli::win::setup::register_after_update() {
+            tracing::warn!(error = %e, "desktop notifications were not registered");
+        }
         nier::services::delivery::fail_left_queued(&state).await?;
         nier::services::task_ingest::backfill(&state).await?;
         nier::services::options::load(&state).await;

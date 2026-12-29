@@ -51,6 +51,7 @@ pub fn parse(args: &[String]) -> Result<Command, String> {
 struct Places {
     home: PathBuf,
     appdata: PathBuf,
+    local_appdata: PathBuf,
     /// The environment the supervisor gives the server, `nier.env` included.
     env: Env,
     registry: Registry,
@@ -60,8 +61,9 @@ impl Places {
     fn new() -> anyhow::Result<Self> {
         let home = dirs::home_opt().ok_or_else(|| anyhow::anyhow!("USERPROFILE is not set"))?;
         let appdata = std::env::var_os("APPDATA").map_or_else(|| home.join("AppData").join("Roaming"), PathBuf::from);
+        let local_appdata = std::env::var_os("LOCALAPPDATA").map_or_else(|| home.join("AppData").join("Local"), PathBuf::from);
         let env = env::build(&home)?;
-        Ok(Self { home, appdata, env, registry: Registry::from_env() })
+        Ok(Self { home, appdata, local_appdata, env, registry: Registry::from_env() })
     }
 
     fn under_home(&self, parts: &[&str]) -> PathBuf {
@@ -133,6 +135,26 @@ impl Places {
         Ok(location.is_none_or(|at| same(&at, &self.lib())))
     }
 
+    fn app_id_values(&self) -> [(&'static str, String); 2] {
+        [("DisplayName", registry::NAME.into()), ("IconUri", self.current().join("icon.png").to_string_lossy().into_owned())]
+    }
+
+    fn app_id_registered(&self) -> std::io::Result<bool> {
+        for (name, value) in self.app_id_values() {
+            if self.registry.text(registry::APP_ID_KEY, name)?.as_deref() != Some(value.as_str()) {
+                return Ok(false);
+            }
+        }
+        Ok(true)
+    }
+
+    fn register_app_id(&self) -> std::io::Result<()> {
+        for (name, value) in self.app_id_values() {
+            self.registry.set_text(registry::APP_ID_KEY, name, registry::REG_SZ, &value)?;
+        }
+        Ok(())
+    }
+
     fn settings_file(&self) -> PathBuf {
         env::file(&self.home)
     }
@@ -161,6 +183,11 @@ impl Places {
     fn data(&self) -> [PathBuf; 4] {
         let folders: [&[&str]; 4] = [&[".local", "share", "nier"], &[".cache", "nier"], &[".config", "nier"], &[".local", "state", "nier"]];
         folders.map(|parts| self.under_home(parts))
+    }
+
+    /// What the desktop client's web view keeps, under its app id; only `--purge` removes it.
+    fn web_view_data(&self) -> PathBuf {
+        self.local_appdata.join("app.nier.client")
     }
 
     fn short(&self, path: &Path) -> String {
@@ -194,6 +221,16 @@ fn add_entry(list: &str, entry: &str) -> String {
 
 fn remove_entry(list: &str, entry: &str) -> String {
     list.split(';').filter(|e| *e != entry).collect::<Vec<_>>().join(";")
+}
+
+/// The server calls this at start: an update from the app runs no setup, and the release before it may not know the key.
+pub fn register_after_update() -> anyhow::Result<()> {
+    let places = Places::new()?;
+    let installed = places.registry.text(registry::UNINSTALL_KEY, "InstallLocation")?;
+    if installed.is_some_and(|at| same(&at, &places.lib())) && !places.app_id_registered()? {
+        places.register_app_id()?;
+    }
+    Ok(())
 }
 
 pub async fn run() -> anyhow::Result<()> {

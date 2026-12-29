@@ -92,6 +92,7 @@ enum Action {
     Program(&'static str),
     CommandFile,
     Entry,
+    AppId,
     Path { list: String, kind: u32 },
     Settings(String),
     Private,
@@ -112,6 +113,7 @@ impl Action {
             Self::Program(stem) => format!("copy {}", short(places.program(stem))),
             Self::CommandFile => format!("write {}", short(places.command_file())),
             Self::Entry => "add Nier to Settings > Apps".into(),
+            Self::AppId => "register Nier for desktop notifications".into(),
             Self::Path { .. } => format!("add {} to your PATH", short(places.bin())),
             Self::Settings(_) => format!("add {SETTING} to {}", short(places.settings_file())),
             Self::Private => format!("make {} private", short(places.settings_file())),
@@ -134,6 +136,7 @@ impl Action {
                 std::fs::write(places.command_file(), places.command_text())?;
             }
             Self::Entry => write_entry(places)?,
+            Self::AppId => places.register_app_id()?,
             Self::Path { list, kind } => add_path(places, list, *kind)?,
             Self::Settings(url) => add_setting(places, url)?,
             Self::Private => files::restrict(&places.settings_file())?,
@@ -287,6 +290,9 @@ fn plan_registry(places: &Places, actions: &mut Vec<Action>, notes: &mut Vec<Str
                 actions.push(Action::Entry);
                 break;
             }
+        }
+        if !places.app_id_registered()? {
+            actions.push(Action::AppId);
         }
     }
     let (kind, list) = registry.get(registry::ENVIRONMENT_KEY, registry::PATH_VALUE)?.unwrap_or((REG_EXPAND_SZ, String::new()));

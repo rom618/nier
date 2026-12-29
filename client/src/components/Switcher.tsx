@@ -208,7 +208,7 @@ export function Switcher({ naming: startNaming = false }: { naming?: boolean }) 
           <div className="newstep" id="newTopicStep">
             <div className="swg">{`New topic \u201c${step.name}\u201d: which engine?`}</div>
             <EnginePick value={step.engine} onChange={(engine) => setStep({ ...step, engine })} onSubmit={submit} autoFocus />
-            <div className="hint">Arrows or 1 to {pickable(engines).length} to choose, Enter creates, Esc cancels. You can change it per thread later.</div>
+            <div className="hint">{pickable(engines).length > 1 && `Arrows or 1 to ${pickable(engines).length} to choose, `}Enter creates, Esc cancels. You can change it per thread later.</div>
             <div className="acts">
               <Btn variant="primary" id="newTopicCreate" onClick={submit}>
                 Create

@@ -54,3 +54,5 @@ a machine that builds from source never sets it and sees no update row.
 - UC-update-6 Button: Settings shows the version, and an "Update to <build>" button when a newer
   build exists; a click posts, the button reads "Updating..." while the state is `running`; a
   `failed` or `rolled_back` state shows its error line.
+- UC-update-13 The window after an update (Windows): the desktop app starts itself again where it
+  was, at the same size, maximised or minimised if it was, and with the keyboard if it had it.

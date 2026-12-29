@@ -15,3 +15,8 @@ and answers use the empty side space.
   3. The choice is saved with the other display settings and survives a reload or relaunch.
 - Alternative: on the phone the edges are not shown; the conversation already fills the screen.
 - Result: the same width in every topic until the person clicks again.
+
+## UC-window-1: a screen smaller than the window
+
+- The desktop app opens at 1440x900, wholly within the monitor's work area (the screen less its
+  bars): moved into it when the system places it over an edge, and shrunk when the area is smaller.

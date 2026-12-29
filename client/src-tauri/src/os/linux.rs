@@ -43,7 +43,12 @@ pub fn installed_bin() -> Result<PathBuf, String> {
     Ok(home()?.join(".local/bin/nier-client"))
 }
 
-pub fn relaunch(exe: &Path) -> Result<(), String> {
+// The window's place is the compositor's to give.
+pub fn reopen(_window: &tauri::WebviewWindow) -> Result<Option<bool>, String> {
+    Ok(None)
+}
+
+pub fn relaunch(exe: &Path, _window: &tauri::WebviewWindow) -> Result<(), String> {
     use std::os::unix::process::CommandExt;
     let err = std::process::Command::new(exe).args(std::env::args_os().skip(1)).exec();
     Err(format!("cannot start {}: {err}", exe.display()))

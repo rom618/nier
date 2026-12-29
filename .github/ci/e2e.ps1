@@ -169,7 +169,7 @@ function Uninstall([switch]$Purge) {
         Until 'end of the uninstall' 120 {
             $left = @(Programs | Where-Object { $path = $_.ExecutablePath; $path -and ($path -like "$profileDir\.local\lib\nier\*" -or $path -like "$profileDir\.cache\nier\bin\*" -or $path -like "$env:TEMP\nier-uninstall-*" -or $path -eq $claude) })
             $gone = @($entryKey, $shortcut, "$profileDir\.local\bin\nier.cmd", "$profileDir\.local\lib\nier")
-            if ($Purge) { $gone += @('.local\share\nier', '.cache\nier', '.config\nier', '.local\state\nier') | ForEach-Object { "$profileDir\$_" } }
+            if ($Purge) { $gone += @('.local\share\nier', '.cache\nier', '.config\nier', '.local\state\nier') | ForEach-Object { "$profileDir\$_" }; $gone += "$env:LOCALAPPDATA\app.nier.client" }
             $there = @($gone | Where-Object { Test-Path -LiteralPath $_ })
             if (Get-ItemProperty -LiteralPath $runKey -Name Nier -ErrorAction SilentlyContinue) { $there += 'Run value' }
             if ($left.Count -or $there.Count) { throw "left: $($left | ForEach-Object ExecutablePath) $there" }

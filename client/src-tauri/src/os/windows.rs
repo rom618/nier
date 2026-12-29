@@ -2,12 +2,74 @@ use std::ffi::OsString;
 use std::os::windows::io::AsRawHandle;
 use std::path::{Path, PathBuf};
 use std::sync::OnceLock;
-use windows_sys::Win32::Foundation::CloseHandle;
+use windows_sys::Win32::Foundation::{CloseHandle, HWND};
 use windows_sys::Win32::Storage::FileSystem::{BY_HANDLE_FILE_INFORMATION, GetFileInformationByHandle};
 use windows_sys::Win32::System::Threading::{OpenProcess, PROCESS_SYNCHRONIZE, WaitForSingleObject};
+use windows_sys::Win32::UI::WindowsAndMessaging::{AllowSetForegroundWindow, GetForegroundWindow, GetWindowPlacement, SW_SHOWMINIMIZED, SW_SHOWMINNOACTIVE, SetWindowPlacement, WINDOWPLACEMENT};
 
 const AFTER: &str = "--after";
 const AFTER_WAIT_MS: u32 = 10_000;
+const AS: &str = "--as";
+
+/// How the window of the process that relaunched was shown.
+#[derive(Debug, PartialEq)]
+struct Shown {
+    focused: bool,
+    show: u32,
+    flags: u32,
+    rect: [i32; 4],
+}
+
+impl Shown {
+    fn text(&self) -> String {
+        let [left, top, right, bottom] = self.rect;
+        format!("{},{},{},{left},{top},{right},{bottom}", u8::from(self.focused), self.show, self.flags)
+    }
+
+    fn read(text: &str) -> Option<Self> {
+        let numbers: Vec<i32> = text.split(',').map(|n| n.parse().ok()).collect::<Option<_>>()?;
+        let [focused, show, flags, left, top, right, bottom] = numbers.try_into().ok()?;
+        Some(Self { focused: focused == 1, show: show.try_into().ok()?, flags: flags.try_into().ok()?, rect: [left, top, right, bottom] })
+    }
+
+    fn of(window: HWND) -> Result<Self, String> {
+        let mut placement = WINDOWPLACEMENT { length: size_of::<WINDOWPLACEMENT>() as u32, ..Default::default() };
+        // SAFETY: the handle is the one of a live window and `placement` states its own size.
+        if unsafe { GetWindowPlacement(window, &mut placement) } == 0 {
+            return Err(format!("cannot read the window's place: {}", std::io::Error::last_os_error()));
+        }
+        let rect = placement.rcNormalPosition;
+        // SAFETY: no argument.
+        let focused = unsafe { GetForegroundWindow() } == window;
+        Ok(Self { focused, show: placement.showCmd, flags: placement.flags, rect: [rect.left, rect.top, rect.right, rect.bottom] })
+    }
+
+    fn put(&self, window: HWND) -> Result<(), String> {
+        let mut placement = WINDOWPLACEMENT { length: size_of::<WINDOWPLACEMENT>() as u32, flags: self.flags, ..Default::default() };
+        // A plain minimise would take the keyboard from the program the person is in.
+        placement.showCmd = if self.show == SW_SHOWMINIMIZED as u32 { SW_SHOWMINNOACTIVE as u32 } else { self.show };
+        let [left, top, right, bottom] = self.rect;
+        (placement.rcNormalPosition.left, placement.rcNormalPosition.top, placement.rcNormalPosition.right, placement.rcNormalPosition.bottom) = (left, top, right, bottom);
+        // SAFETY: the handle is the one of a live window and `placement` states its own size.
+        if unsafe { SetWindowPlacement(window, &placement) } == 0 {
+            return Err(format!("cannot place the window: {}", std::io::Error::last_os_error()));
+        }
+        Ok(())
+    }
+}
+
+static BEFORE: OnceLock<Option<Shown>> = OnceLock::new();
+
+fn handle(window: &tauri::WebviewWindow) -> Result<HWND, String> {
+    window.hwnd().map(|h| h.0 as HWND).map_err(|e| format!("cannot find the window: {e}"))
+}
+
+/// Places the window as the one of the process that relaunched was, when one did; true when it takes the keyboard, once shown.
+pub fn reopen(window: &tauri::WebviewWindow) -> Result<Option<bool>, String> {
+    let Some(Some(before)) = BEFORE.get() else { return Ok(None) };
+    before.put(handle(window)?)?;
+    Ok(Some(before.focused))
+}
 
 pub fn home() -> Result<PathBuf, String> {
     let home = std::env::var_os("USERPROFILE").filter(|v| !v.is_empty()).ok_or("USERPROFILE is not set")?;
@@ -31,6 +93,8 @@ pub fn startup() {
         if let Some(pid) = args.next().and_then(|p| p.to_str()?.parse().ok()) {
             wait_for_exit(pid);
         }
+        let before = args.next().filter(|a| a == AS).and_then(|_| Shown::read(args.next()?.to_str()?));
+        let _ = BEFORE.set(before);
     }
     let _ = running_file_id();
 }
@@ -70,29 +134,45 @@ pub fn installed_bin() -> Result<PathBuf, String> {
     Ok(home()?.join(".local").join("lib").join("nier").join("nier-client.exe"))
 }
 
-fn relaunch_args(pid: u32, args: impl IntoIterator<Item = OsString>) -> Vec<OsString> {
+fn relaunch_args(pid: u32, shown: &str, args: impl IntoIterator<Item = OsString>) -> Vec<OsString> {
     let mut args: Vec<OsString> = args.into_iter().collect();
-    if args.first().is_some_and(|a| a == AFTER) {
-        args.drain(..args.len().min(2));
+    for flag in [AFTER, AS] {
+        if args.first().is_some_and(|a| a == flag) {
+            args.drain(..args.len().min(2));
+        }
     }
-    [AFTER.into(), pid.to_string().into()].into_iter().chain(args).collect()
+    [AFTER.into(), pid.to_string().into(), AS.into(), shown.into()].into_iter().chain(args).collect()
 }
 
-pub fn relaunch(exe: &Path) -> Result<(), String> {
-    std::process::Command::new(exe)
-        .args(relaunch_args(std::process::id(), std::env::args_os().skip(1)))
+pub fn relaunch(exe: &Path, window: &tauri::WebviewWindow) -> Result<(), String> {
+    let shown = Shown::of(handle(window)?)?;
+    let child = std::process::Command::new(exe)
+        .args(relaunch_args(std::process::id(), &shown.text(), std::env::args_os().skip(1)))
         .spawn()
         .map_err(|e| format!("cannot start {}: {e}", exe.display()))?;
+    if shown.focused {
+        // The new process may only take the keyboard when the one that has it lets it.
+        // SAFETY: takes a process id.
+        unsafe { AllowSetForegroundWindow(child.id()) };
+    }
     std::process::exit(0);
 }
 
 #[cfg(test)]
 mod tests {
-    use super::relaunch_args;
+    use super::{Shown, relaunch_args};
 
     #[test]
     fn a_relaunch_names_this_process_once() {
-        assert_eq!(relaunch_args(7, ["--x".into()]), ["--after", "7", "--x"]);
-        assert_eq!(relaunch_args(8, ["--after".into(), "7".into(), "--x".into()]), ["--after", "8", "--x"]);
+        assert_eq!(relaunch_args(7, "a", ["--x".into()]), ["--after", "7", "--as", "a", "--x"]);
+        assert_eq!(relaunch_args(8, "b", ["--after".into(), "7".into(), "--as".into(), "a".into(), "--x".into()]), ["--after", "8", "--as", "b", "--x"]);
+    }
+
+    #[test]
+    fn a_relaunch_carries_how_the_window_was_shown() {
+        let shown = Shown { focused: true, show: 3, flags: 2, rect: [-8, 0, 1272, 752] };
+        assert_eq!(Shown::read(&shown.text()), Some(shown));
+        assert_eq!(Shown::read("1,3,2,0,0,10"), None);
+        assert_eq!(Shown::read("1,x,2,0,0,10,10"), None);
     }
 }

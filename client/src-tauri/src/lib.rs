@@ -170,16 +170,59 @@ fn client_update() -> Result<bool, String> {
 }
 
 #[tauri::command]
-fn client_relaunch() -> Result<(), String> {
+fn client_relaunch(window: tauri::WebviewWindow) -> Result<(), String> {
     let exe = os::running_exe()?;
     std::fs::metadata(&exe).map_err(|e| format!("cannot find {}: {e}", exe.display()))?;
-    os::relaunch(&exe)
+    os::relaunch(&exe, &window)
+}
+
+type Size = (u32, u32);
+type Rect = (i32, i32, u32, u32);
+
+/// The inner size and outer position that bring a window of this `inner` size and `outer` place within the work area; None to
+/// leave it. A window put back where the person had it (`restored`) moves only when it is larger than the area.
+fn fitted(inner: Size, outer: Rect, area: Rect, restored: bool) -> Option<(Size, (i32, i32))> {
+    let ((left, top, wide, high), (x, y, width, height)) = (outer, area);
+    let (right, bottom) = (x + width as i32, y + height as i32);
+    let within = left >= x && top >= y && left + wide as i32 <= right && top + high as i32 <= bottom;
+    if wide <= width && high <= height && (restored || within) {
+        return None;
+    }
+    let frame = (wide.saturating_sub(inner.0), high.saturating_sub(inner.1));
+    let size = (inner.0.min(width.saturating_sub(frame.0)), inner.1.min(height.saturating_sub(frame.1)));
+    let at = (left.min(right - (size.0 + frame.0) as i32).max(x), top.min(bottom - (size.1 + frame.1) as i32).max(y));
+    Some((size, at))
+}
+
+fn fit_to_work_area(window: &tauri::WebviewWindow, restored: bool) -> tauri::Result<()> {
+    if window.is_maximized()? || window.is_minimized()? {
+        return Ok(());
+    }
+    let Some(monitor) = window.current_monitor()? else { return Ok(()) };
+    let area = monitor.work_area();
+    let (inner, outer, place) = (window.inner_size()?, window.outer_size()?, window.outer_position()?);
+    let area = (area.position.x, area.position.y, area.size.width, area.size.height);
+    let outer = (place.x, place.y, outer.width, outer.height);
+    let Some((size, at)) = fitted((inner.width, inner.height), outer, area, restored) else { return Ok(()) };
+    // A minimum larger than the screen would push the window back out of it.
+    if let Some(config) = window.app_handle().config().app.windows.first() {
+        let scale = monitor.scale_factor();
+        let least = |logical: Option<f64>, fit: u32| logical.map_or(fit, |v| ((v * scale) as u32).min(fit));
+        window.set_min_size(Some(tauri::PhysicalSize::new(least(config.min_width, size.0), least(config.min_height, size.1))))?;
+    }
+    window.set_size(tauri::PhysicalSize::new(size.0, size.1))?;
+    window.set_position(tauri::PhysicalPosition::new(at.0, at.1))
 }
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     os::startup();
     STARTED.get_or_init(SystemTime::now);
+    #[cfg_attr(not(windows), allow(unused_mut))]
+    let mut context = tauri::generate_context!();
+    // Shown by `setup` once placed: Windows paints a new window white until its web view exists.
+    #[cfg(windows)]
+    context.config_mut().app.windows.iter_mut().for_each(|w| w.visible = false);
     tauri::Builder::default()
         .plugin(tauri_plugin_single_instance::init(|app, _args, _cwd| {
             if let Some(window) = app.get_webview_window("main") {
@@ -191,14 +234,43 @@ pub fn run() {
         .plugin(tauri_plugin_http::init())
         .plugin(tauri_plugin_notification::init())
         .plugin(tauri_plugin_opener::init())
+        .setup(|app| {
+            if let Some(window) = app.get_webview_window("main") {
+                let restored = os::reopen(&window).unwrap_or_else(|e| {
+                    eprintln!("{e}");
+                    None
+                });
+                if let Err(e) = fit_to_work_area(&window, restored.is_some()) {
+                    eprintln!("cannot fit the window to the screen: {e}");
+                }
+                window.show()?;
+                if restored == Some(true) {
+                    window.set_focus()?;
+                }
+            }
+            Ok(())
+        })
         .invoke_handler(tauri::generate_handler![client_token, client_http, set_window_blur, client_update, client_relaunch, open_url_background])
-        .run(tauri::generate_context!())
+        .run(context)
         .expect("error while running the nier client");
 }
 
 #[cfg(test)]
 mod tests {
-    use super::{activate_dispatch, active_class, blur_dispatch, external_url, focus_own_dispatch, installed_newer, other_windows, read_token, resolve_http};
+    use super::{activate_dispatch, active_class, blur_dispatch, external_url, fitted, focus_own_dispatch, installed_newer, other_windows, read_token, resolve_http};
+
+    #[test]
+    fn a_window_that_leaves_the_work_area_is_brought_into_it() {
+        let area = (0, 0, 1280, 752);
+        assert_eq!(fitted((1440, 900), (26, 26, 1456, 939), area, false), Some(((1264, 713), (0, 0))));
+        assert_eq!(fitted((900, 900), (130, 26, 916, 939), area, false), Some(((900, 713), (130, 0))), "the side that fits keeps its size");
+        assert_eq!(fitted((1000, 600), (26, 26, 1016, 639), area, false), None, "a window that fits is left alone");
+        let large = (0, 0, 1920, 1032);
+        assert_eq!(fitted((1440, 900), (156, 142, 1456, 939), large, false), Some(((1440, 900), (156, 93))), "moved, not shrunk");
+        assert_eq!(fitted((1440, 900), (156, 142, 1456, 939), large, true), None, "where the person had it");
+        assert_eq!(fitted((1440, 900), (156, 142, 1456, 939), area, true), Some(((1264, 713), (0, 0))));
+        assert_eq!(fitted((1440, 900), (1950, 40, 1440, 900), (1920, 30, 1280, 770), false), Some(((1280, 770), (1920, 30))), "on the screen it is on");
+    }
 
     #[test]
     fn background_open_accepts_only_web_and_mail_links() {

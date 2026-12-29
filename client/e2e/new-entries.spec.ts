@@ -25,6 +25,20 @@ test.describe("new topic and new thread entries", () => {
     await expect(page.locator("#sw")).toHaveCount(0);
   });
 
+  test("UC-new-topic-4: with one engine only, the engine step asks for no choice", async ({ page }) => {
+    await page.route("**/api/engines", async (route) => {
+      const answer = await route.fetch();
+      await route.fulfill({ response: answer, json: (await answer.json()).slice(0, 1) });
+    });
+    await start(page);
+    await page.keyboard.press("Control+k");
+    await page.locator("#swq").fill("fresh idea");
+    await page.keyboard.press("Enter");
+    await expect(page.locator("#enginePick [data-engine]")).toHaveCount(1);
+    await expect(page.locator("#newTopicStep .hint")).toHaveText("Enter creates, Esc cancels. You can change it per thread later.");
+    await page.screenshot({ path: `${SHOTS}/switcher-one-engine-${test.info().project.name}.png` });
+  });
+
   test("UC-new-topic-2: with an exact match the entry goes last", async ({ page }) => {
     await start(page);
     await page.keyboard.press("Control+k");

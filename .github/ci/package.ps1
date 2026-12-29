@@ -26,6 +26,7 @@ Copy-Item -LiteralPath $Client (Join-Path $pkg 'nier-client.exe')
 foreach ($file in 'conpty.dll', 'OpenConsole.exe') { Copy-Item -LiteralPath (Join-Path $Conpty $file) $pkg }
 if (-not (Test-Path -LiteralPath (Join-Path $Web 'index.html'))) { throw "package: no index.html in $Web" }
 Copy-Item -LiteralPath $Web (Join-Path $pkg 'web') -Recurse
+Copy-Item -LiteralPath (Join-Path $root 'client\src-tauri\icons\128x128.png') (Join-Path $pkg 'icon.png')
 foreach ($dir in 'mods', 'deploy') { Copy-Item -LiteralPath (Join-Path $root $dir) (Join-Path $pkg $dir) -Recurse }
 [IO.File]::WriteAllText((Join-Path $pkg 'BUILD'), "$Build`n")
 if ($UpdateUrl) { [IO.File]::WriteAllText((Join-Path $pkg 'UPDATE_URL'), "$UpdateUrl`n") }

@@ -92,6 +92,9 @@ following; [setup](../setup.md#windows)).
   adds `.local\bin` to the user's `PATH`, adds the Settings > Apps entry, the Start menu shortcut
   and the start at login, writes `NIER_UPDATE_URL`, trusts the Nier folders, registers the MCP
   server, starts Nier and waits for `/api/health`.
+- UC-install-34 Desktop notifications: setup registers Nier's app id for Windows
+  (`HKCU\Software\Classes\AppUserModelId\app.nier.client`), and so does the server when it starts
+  in an installation that lacks it, after an update from the app for instance. Uninstall removes it.
 - UC-install-20 Second run: nothing changes. `--dry-run` prints `would: ...` and writes nothing.
   Something of the same name that is not Nier's (command, shortcut, login entry, MCP server) is
   left as it is, with a note.
@@ -100,6 +103,7 @@ following; [setup](../setup.md#windows)).
   same advice.
 - UC-install-22 Wrong sha256: nothing is installed.
 - UC-install-23 Uninstall (Settings > Apps or `nier setup uninstall`): Nier and its agents' terminals
-  are stopped and what install added is removed; the data folders stay. `--purge` removes them.
+  are stopped and what install added is removed; the data folders stay. `--purge` removes them, and
+  the desktop client's web view data (`%LOCALAPPDATA%\app.nier.client`).
   A program still running from a release stops the removal of the programs, with its folder named.
 

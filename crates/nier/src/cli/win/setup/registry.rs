@@ -12,6 +12,8 @@ use windows_sys::Win32::UI::WindowsAndMessaging::{HWND_BROADCAST, SMTO_ABORTIFHU
 pub const NAME: &str = "Nier";
 pub const RUN_KEY: &str = r"Software\Microsoft\Windows\CurrentVersion\Run";
 pub const UNINSTALL_KEY: &str = r"Software\Microsoft\Windows\CurrentVersion\Uninstall\Nier";
+/// Windows shows the desktop client's notifications only when its app id, `identifier` of `tauri.conf.json`, is here.
+pub const APP_ID_KEY: &str = r"Software\Classes\AppUserModelId\app.nier.client";
 pub const ENVIRONMENT_KEY: &str = "Environment";
 pub const PATH_VALUE: &str = "Path";
 /// The folder setup added to the user's `Path`, kept in the uninstall entry.

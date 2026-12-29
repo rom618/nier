@@ -1,7 +1,7 @@
 //! `nier setup` and `install.ps1`, each test in a profile folder, a registry key and a port of its own.
 #![cfg(windows)]
 
-use nier::cli::win::setup::registry::{ADDED_PATH_VALUE, ENVIRONMENT_KEY, PATH_VALUE, REG_EXPAND_SZ, REG_SZ, RUN_KEY, Registry, UNINSTALL_KEY};
+use nier::cli::win::setup::registry::{ADDED_PATH_VALUE, APP_ID_KEY, ENVIRONMENT_KEY, PATH_VALUE, REG_EXPAND_SZ, REG_SZ, RUN_KEY, Registry, UNINSTALL_KEY};
 use nier::cli::win::setup::{Command as Setup, FEED_URL, parse, processes_under};
 use nier::platform::{files, shell};
 use sha2::{Digest, Sha256};
@@ -239,7 +239,7 @@ impl Profile {
 
     fn command(&self, program: impl AsRef<Path>) -> Command {
         let mut command = Command::new(program.as_ref());
-        command.env("USERPROFILE", &self.home).env("APPDATA", self.at(r"AppData\Roaming")).env("NIER_SETUP_REGISTRY", &self.root);
+        command.env("USERPROFILE", &self.home).env("APPDATA", self.at(r"AppData\Roaming")).env("LOCALAPPDATA", self.at(r"AppData\Local")).env("NIER_SETUP_REGISTRY", &self.root);
         command
     }
 
@@ -272,6 +272,7 @@ impl Profile {
         assert!(!self.at(r".local\bin\nier.cmd").exists() && !self.shortcut().exists());
         assert_eq!(self.value(RUN_KEY, "Nier"), None);
         assert_eq!(self.value(UNINSTALL_KEY, "DisplayName"), None);
+        assert_eq!(self.value(APP_ID_KEY, "DisplayName"), None);
         assert_eq!(processes_under(&self.home), []);
         assert!(health(self.port).is_none(), "a server still answers");
     }
@@ -310,7 +311,7 @@ fn a_dry_run_says_what_it_would_do_and_writes_nothing() {
     let profile = Profile::new();
     let package = package(profile.dir.path(), nier::BUILD_ID, Path::new(NIER));
     let out = profile.installed(&package, &["--dry-run", "--no-mcp"]);
-    for line in ["would: install release", "would: point", "nierw.exe", "nier.cmd", "to your PATH", "would: add NIER_UPDATE_URL", "would: trust", "Start menu shortcut", "at login", "Settings > Apps", "would: start Nier", "dry run, nothing changed"] {
+    for line in ["would: install release", "would: point", "nierw.exe", "nier.cmd", "to your PATH", "would: add NIER_UPDATE_URL", "would: trust", "Start menu shortcut", "at login", "Settings > Apps", "for desktop notifications", "would: start Nier", "dry run, nothing changed"] {
         assert!(out.contains(line), "{line}: {out}");
     }
     assert_eq!(std::fs::read_dir(&profile.home).unwrap().count(), 0, "{out}");
@@ -352,6 +353,8 @@ fn install_twice_status_then_uninstall_keeps_only_the_data_and_purge_removes_it(
         assert_eq!(claude_json["projects"][profile.at(folder).to_str().unwrap()]["hasTrustDialogAccepted"], true, "{folder}: {claude_json}");
     }
     assert_eq!(read(&profile.at("mcp.txt")), lib.join(r"current\nier.exe").display().to_string());
+    assert_eq!(profile.value(APP_ID_KEY, "DisplayName").as_deref(), Some("Nier"));
+    assert_eq!(profile.value(APP_ID_KEY, "IconUri"), Some(lib.join(r"current\icon.png").display().to_string()));
 
     let second = profile.installed(&package, &[]);
     assert_eq!(actions(&second), ["nothing to change"], "{second}");
@@ -364,9 +367,11 @@ fn install_twice_status_then_uninstall_keeps_only_the_data_and_purge_removes_it(
     }
     assert!(!status.contains("trust %USERPROFILE%\\.cache\\nier\\repos: no"), "{status}");
 
+    let web_view = profile.at(r"AppData\Local\app.nier.client");
+    std::fs::create_dir_all(web_view.join("EBWebView")).unwrap();
     let out = profile.ok(&["setup", "uninstall"]);
     profile.assert_uninstalled();
-    assert!(!profile.at("mcp.txt").exists(), "{out}");
+    assert!(web_view.is_dir() && !profile.at("mcp.txt").exists(), "{out}");
     // Claude Code lives in the folder setup added: taking it out of PATH would lose the command `claude`.
     assert!(out.contains("stays in your PATH") && bin.join("claude.exe").is_file(), "{out}");
     for kept in [r".local\share\nier\nier.db", r".config\nier\nier.env", r".local\state\nier\client-token", r".local\share\nier\topics", ".claude.json"] {
@@ -377,6 +382,7 @@ fn install_twice_status_then_uninstall_keeps_only_the_data_and_purge_removes_it(
     for gone in [r".local\share\nier", r".cache\nier", r".config\nier", r".local\state\nier"] {
         assert!(!profile.at(gone).exists(), "{gone}: {purged}");
     }
+    assert!(!web_view.exists(), "{purged}");
     assert!(profile.at(".claude.json").is_file() && bin.join("claude.exe").is_file());
     for text in [&first, &second, &status, &out, &purged] {
         assert!(!text.contains(SECRET), "{text}");
@@ -429,6 +435,7 @@ fn what_is_not_niers_is_left_alone() {
         assert_eq!(profile.value(RUN_KEY, "Nier").as_deref(), Some(other), "{step}");
         assert_eq!(profile.value(UNINSTALL_KEY, "InstallLocation").as_deref(), Some(r"C:\elsewhere"), "{step}");
         assert_eq!(profile.value(UNINSTALL_KEY, "DisplayName"), None, "{step}");
+        assert_eq!(profile.value(APP_ID_KEY, "DisplayName"), None, "{step}");
     };
     let out = profile.installed(&package, &["--no-mcp", "--update-url", "http://other.invalid"]);
     unchanged("install");
@@ -586,6 +593,13 @@ fn an_update_that_fails_rolls_back_and_the_next_one_replaces_the_running_program
     until("the old server", 60, || healthy(profile.port, nier::BUILD_ID).then_some(()));
     assert_eq!(read(&profile.lib().join(r"current\BUILD")).trim(), nier::BUILD_ID);
     assert_eq!(std::fs::read(profile.lib().join("nierw.exe")).unwrap(), std::fs::read(NIERW).unwrap(), "a release that failed leaves the supervisor alone");
+
+    // An installation made before the key existed gets it from the server that starts.
+    profile.registry().delete_key(APP_ID_KEY).unwrap();
+    // The supervisor gives the server the user's environment, not this test's: nier.env carries the test registry.
+    std::fs::write(profile.at(r".config\nier\nier.env"), format!("{}\nNIER_SETUP_REGISTRY={}\n", profile.env_file(), profile.root)).unwrap();
+    profile.ok(&["service", "restart", "nier"]);
+    until("the server to register the app id", 60, || profile.value(APP_ID_KEY, "DisplayName"));
 
     let next = publish(&feed, &dir, "newer0000001", &compile(&dir, "next", NEXT_SERVER));
     let client_file = profile.lib().join("nier-client.exe");
