@@ -1,0 +1,1 @@
+An agent deletes only inside its own working folder, and the temporary files it created itself, named one by one. Never delete by pattern in a shared folder. If anything else seems to need deleting, ask first.

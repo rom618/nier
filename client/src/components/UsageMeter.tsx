@@ -1,34 +1,12 @@
 import { type ReactNode, useState } from "react";
-import type { PoolFamily, UsageAccount, UsageView } from "../api/types";
+import type { PoolFamily, UsageView } from "../api/types";
 import type { AccountMark } from "../logic/accounts";
-import { DEFAULT_ENGINE } from "../logic/engines";
-import { accountRows, poolFamilies } from "../logic/left";
-import { scale } from "../logic/format";
+import { currentEngine, ownEngines, poolFamilies } from "../logic/left";
 import { type TipRow, byEngine, poolFigure, poolTone, engineName, engineSentence, familyFor, isEngine, pct, poolTipRows } from "../logic/pool";
-import { IconArrowRight } from "./Icon";
+import { useStore } from "../store/store";
+import { EngineDot, EngineMeter, EngineStrip, useTapOpen } from "./EngineMeter";
 
-const cls = (p: number) => (scale(p) === "good" ? "" : ` ${scale(p)}`);
-
-export function barRows(a: UsageAccount) {
-  const top = a.rows.filter((r) => r.l === "5h" || r.l === "7d");
-  return top.length ? top : a.rows.slice(0, 2);
-}
-
-export function accountTipRows(list: UsageAccount[]): TipRow[] {
-  return list.flatMap((a) => [
-    ...a.rows.map((r) => ({
-      key: a.name + r.l,
-      b: `${list.length > 1 ? `${a.name} ` : ""}${r.l === "month" ? "billing month" : r.l}`,
-      em: `${r.p}% ${r.l === "month" ? "of plan used" : "used"}`,
-      span: r.r ? `${r.l === "month" ? "renews in" : "resets in"} ${r.r}` : "",
-    })),
-    ...(a.notes ?? []).map((note) => ({ key: a.name + note, b: a.name, em: note, span: "" })),
-  ]);
-}
-
-export function EngineDot({ family }: { family: string }) {
-  return <i className={`edot ${family}`} title={engineName(family)} aria-hidden="true" />;
-}
+export { EngineDot };
 
 const engineMark = (family: string) => (isEngine(family) ? <EngineDot family={family} /> : <span className="ul">{engineName(family)}</span>);
 
@@ -60,55 +38,6 @@ function useTip() {
     setTip({ rows, x: Math.max(8, Math.min(r.left, window.innerWidth - 428)), y: r.bottom + 6, note });
   };
   return { tip, show, hide: () => setTip(null) };
-}
-
-function AccountsMeter({ usage, active, mark, reportsCache }: { usage: UsageAccount[]; active: string | null; mark?: AccountMark; reportsCache: boolean }) {
-  const { tip, show, hide } = useTip();
-  return (
-    <div className="umeter" id="umeter">
-      {usage.map((a) => {
-        const warm = mark?.framed === a.name;
-        const nxt = mark?.next === a.name;
-        const tip = [warm ? mark.frameTip : a.name === active && mark && reportsCache ? "cache cold" : "", nxt ? mark.nextTip : ""].filter(Boolean).join(". ") || undefined;
-        return (
-          <button
-            key={a.name}
-            className={`ua${a.name === active ? " on" : ""}${warm ? " warm" : ""}${nxt ? " nxt" : ""}`}
-            aria-label={`${a.name} usage${a.name === active ? ", serving this conversation" : ""}${tip ? `, ${tip}` : ""}`}
-            aria-current={a.name === active ? "true" : undefined}
-            data-active={a.name === active ? "true" : "false"}
-            data-warm={warm ? "true" : "false"}
-            data-next={nxt ? "true" : "false"}
-            onPointerEnter={(e) => show(e.currentTarget, accountTipRows([a]), tip)}
-            onPointerLeave={hide}
-            onFocus={(e) => show(e.currentTarget, accountTipRows([a]), tip)}
-            onBlur={hide}
-          >
-            <i className="adot" aria-hidden="true" />
-            {nxt && (
-              <span className="anx" aria-hidden="true">
-                <IconArrowRight />
-              </span>
-            )}
-            {a.name}
-            {a.rows.length > 0 && (
-              <span className="ubars">
-                {barRows(a).map((r) => (
-                  <span className="ubr" key={r.l}>
-                    <span className={`ub${cls(r.p)}`}>
-                      <i style={{ width: `${r.p}%` }} />
-                    </span>
-                    <span className="up">{r.p}%</span>
-                  </span>
-                ))}
-              </span>
-            )}
-          </button>
-        );
-      })}
-      {tip && <UsageTip {...tip} />}
-    </div>
-  );
 }
 
 const note = (f: PoolFamily) => f.why ?? undefined;
@@ -153,83 +82,76 @@ function UsageGrid({ families, current, names = false }: { families: PoolFamily[
 
 const poolLabel = (families: PoolFamily[], current: string) => byEngine(families, (x) => x.name).map((x) => engineSentence(x, x.name === current)).join(" ");
 
-function PoolMeter({ family: f, families }: { family: PoolFamily | undefined; families: PoolFamily[] }) {
+function PoolMeter({ family: f, families }: { family: PoolFamily; families: PoolFamily[] }) {
   const { tip, show, hide } = useTip();
   return (
-    <div className="umeter" id="umeter">
-      {f && (
-        <button
-          className="ua upool"
-          id="upool"
-          data-family={f.name}
-          data-status={f.status}
-          aria-label={`Usage. ${poolLabel(families, f.name)}`}
-          onPointerEnter={(e) => show(e.currentTarget, poolTipRows(f, families), note(f))}
-          onPointerLeave={hide}
-          onFocus={(e) => show(e.currentTarget, poolTipRows(f, families), note(f))}
-          onBlur={hide}
-        >
-          <UsageGrid families={families} current={f.name} />
-        </button>
-      )}
+    <>
+      <button
+        className="ua upool"
+        id="upool"
+        data-family={f.name}
+        data-status={f.status}
+        aria-label={`Usage. ${poolLabel(families, f.name)}`}
+        onPointerEnter={(e) => show(e.currentTarget, poolTipRows(f, families), note(f))}
+        onPointerLeave={hide}
+        onFocus={(e) => show(e.currentTarget, poolTipRows(f, families), note(f))}
+        onBlur={hide}
+      >
+        <UsageGrid families={families} current={f.name} />
+      </button>
       {tip && <UsageTip {...tip} />}
-    </div>
+    </>
   );
 }
 
 export function UsageMeter({ usage, engine = null, provider = null, active = null, mark }: { usage: UsageView; engine?: string | null; provider?: string | null; active?: string | null; mark?: AccountMark }) {
   const families = poolFamilies(usage);
-  if (families.length) return <PoolMeter family={familyFor(families, engine, provider)} families={families} />;
-  return <AccountsMeter usage={accountRows(usage, Date.now())} active={active} mark={mark} reportsCache={(engine ?? DEFAULT_ENGINE) === DEFAULT_ENGINE} />;
+  const f = familyFor(families, engine, provider);
+  return (
+    <div className="umeter" id="umeter">
+      {f && <PoolMeter family={f} families={families} />}
+      <EngineMeter list={ownEngines(usage)} current={currentEngine(usage, engine, provider)} active={active} mark={mark} engine={engine} />
+    </div>
+  );
 }
 
-export function UsageStrip({ usage, engine = null, provider = null }: { usage: UsageView; engine?: string | null; provider?: string | null }) {
-  const [tip, setTip] = useState<{ x: number; y: number } | null>(null);
-  const families = poolFamilies(usage);
-  const f = familyFor(families, engine, provider);
-  const accounts = accountRows(usage, Date.now());
+function PoolStrip({ family: f, families }: { family: PoolFamily; families: PoolFamily[] }) {
+  const { at, strip, toggle } = useTapOpen();
   return (
     <>
       <button
-        className={`ustrip${f ? " upool" : ""}`}
+        ref={strip}
+        className="ustrip upool"
         id="ustrip"
-        aria-label={f ? `Usage limits. ${poolLabel(families, f.name)}` : "Usage limits"}
-        data-status={f?.status}
-        onClick={(e) => {
-          const r = e.currentTarget.getBoundingClientRect();
-          setTip({ x: 8, y: r.bottom + 6 });
-          setTimeout(() => setTip(null), 4000);
-        }}
+        aria-label={`Usage limits. ${poolLabel(families, f.name)}`}
+        data-status={f.status}
+        onClick={(e) => toggle(e.currentTarget)}
       >
-        {f ? (
-          <>
-            <span className="ufam">
-              <span className="ul">Today</span>
-              {isEngine(f.name) && <EngineDot family={f.name} />}
-              <b className="uv">{pct(f.today_pct)}</b>
-            </span>
-            {byEngine(families, (x) => x.name).map((x) => (
-              <span className="ufam" key={x.name} data-family={x.name} data-status={x.status}>
-                {engineMark(x.name)}
-                <b className={`uv ${poolTone(x)}`}>{poolFigure(x)}</b>
-              </span>
-            ))}
-          </>
-        ) : (
-          accounts.flatMap((a) =>
-            barRows(a).map((r) => (
-              <span key={a.name + r.l} className={`ub${cls(r.p)}`}>
-                <i style={{ width: `${r.p}%` }} />
-              </span>
-            )),
-          )
-        )}
+        <span className="ufam">
+          <span className="ul">Today</span>
+          {isEngine(f.name) && <EngineDot family={f.name} />}
+          <b className="uv">{pct(f.today_pct)}</b>
+        </span>
+        {byEngine(families, (x) => x.name).map((x) => (
+          <span className="ufam" key={x.name} data-family={x.name} data-status={x.status}>
+            {engineMark(x.name)}
+            <b className={`uv ${poolTone(x)}`}>{poolFigure(x)}</b>
+          </span>
+        ))}
       </button>
-      {tip && (
-        <UsageTip rows={f ? poolTipRows(f, families) : accountTipRows(accounts)} note={f ? note(f) : undefined} {...tip}>
-          {f && <UsageGrid families={families} current={f.name} names />}
+      {at && (
+        <UsageTip rows={poolTipRows(f, families)} note={note(f)} x={8} y={at.top}>
+          <UsageGrid families={families} current={f.name} names />
         </UsageTip>
       )}
     </>
   );
+}
+
+export function UsageStrip({ usage, engine = null, provider = null }: { usage: UsageView; engine?: string | null; provider?: string | null }) {
+  const active = useStore((s) => (s.current === null ? null : (s.threadAccounts[s.current] ?? null)));
+  const families = poolFamilies(usage);
+  const f = familyFor(families, engine, provider);
+  if (f) return <PoolStrip family={f} families={families} />;
+  return <EngineStrip list={ownEngines(usage)} current={currentEngine(usage, engine, provider)} active={active} />;
 }

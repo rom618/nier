@@ -1,0 +1,27 @@
+{
+  "format": 1,
+  "name": "nier",
+  "title": "Nier",
+  "rules": [
+    {
+      "id": "questions",
+      "title": "Questions",
+      "file": "rules/questions.md"
+    },
+    {
+      "id": "show-first",
+      "title": "Show before asking",
+      "file": "rules/show-first.md"
+    },
+    {
+      "id": "quiet-list",
+      "title": "Short list for you",
+      "file": "rules/quiet-list.md"
+    },
+    {
+      "id": "shared-builds",
+      "title": "One shared build folder",
+      "file": "rules/shared-builds.md"
+    }
+  ]
+}

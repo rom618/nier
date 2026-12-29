@@ -34,6 +34,7 @@ export function adaptThread(row: ThreadRow, lastLine = ""): Thread {
     effort: row.effort ?? null,
     model_effective: row.model_effective ?? null,
     effort_effective: row.effort_effective ?? null,
+    read_at: row.read_at ?? null,
   };
 }
 
@@ -131,6 +132,8 @@ export function adaptEvent(raw: RawEvent): ConversationEvent | null {
     }
     case "button":
       return { ...base, kind: "chip", role: "system", body: { text: str(b.text), ...(b.open ? { open: b.open as OpenTarget } : {}) } };
+    case "note":
+      return { ...base, kind: "note", role: "system", body: { text: str(b.text) } };
     case "notice": {
       const out = obj(b.disk_full);
       const text = typeof out.from === "number" && typeof out.to === "number" ? outageText(out.from, out.to) : str(b.text);

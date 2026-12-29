@@ -1,51 +1,110 @@
 import { describe, expect, it } from "vitest";
-import type { EngineUsage, PoolFamily, UsageView } from "../api/types";
-import { accountRows, poolFamilies, relative } from "./left";
+import type { AccountUsage, EngineUsage, OutAccount, PoolFamily, UsageView } from "../api/types";
+import { accountNotes, bars, currentEngine, figure, noAccountLine, offCount, outWords, ownEngines, poolFamilies, relative, servingAccount, shownEngines, tone, when } from "./left";
 
-const engine = (over: Partial<EngineUsage>): EngineUsage => ({ key: "claude", label: "Claude", from: "proxy", left_pct: null, status: "unknown", why: null, accounts: [], pool: null, ...over });
+const engine = (over: Partial<EngineUsage>): EngineUsage => ({ key: "claude", label: "Claude", from: "proxy", left_pct: null, status: "unknown", why: null, accounts: [], pool: null, none_available: false, out: [], ...over });
 
-describe("usage answer", () => {
+const account = (name: string | null, over: Partial<AccountUsage> = {}): AccountUsage => ({ name, state: { kind: "read" }, read_at: 0, windows: [], ...over });
+
+const window = (key: string, used_pct: number, resets_at: number | null) => ({ key, used_pct, resets_at });
+
+describe("usage header", () => {
   it("says the time until a reset", () => {
     expect(relative(-5)).toBe("0m");
     expect(relative(90 * 60_000)).toBe("1h 30m");
     expect(relative((3 * 1440 + 5 * 60) * 60_000)).toBe("3d 5h");
   });
 
-  it("gives the header one row per window, with the reset counted from now", () => {
-    const usage: UsageView = {
-      engines: [engine({ accounts: [{ name: "Nova", state: { kind: "read" }, read_at: 0, windows: [{ key: "5h", used_pct: 62, resets_at: 1000 + 130 * 60_000 }, { key: "7d", used_pct: 41, resets_at: null }] }] })],
-    };
-    expect(accountRows(usage, 1000)).toEqual([{ name: "Nova", rows: [{ l: "5h", p: 62, r: "2h 10m" }, { l: "7d", p: 41, r: "" }] }]);
-    expect(poolFamilies(usage)).toEqual([]);
+  it("says one figure of what is left per engine, else words, never 0 or 100 without a reading", () => {
+    expect(figure(engine({ left_pct: 310.4 }))).toBe("310% left");
+    const only = (state: AccountUsage["state"]) => figure(engine({ accounts: [account(null, { state })] }));
+    expect([{ kind: "waiting" as const }, { kind: "signed_out" as const, how: "x" }, { kind: "api_key" as const }, { kind: "not_given" as const }, { kind: "failed" as const, message: "m" }, { kind: "read" as const }].map(only)).toEqual(["not read yet", "signed out", "API key", "no limits given", "unknown", "not read yet"]);
+    expect(figure(engine({ none_available: true, left_pct: 40 }))).toBe("no account available");
+    const gone = (from: EngineUsage["from"], names: (string | null)[]) => figure(engine({ from, none_available: true, accounts: names.map((n) => account(n, { state: { kind: "signed_out", how: "x" } })) }));
+    expect([gone("proxy", ["Nova"]), gone("proxy", ["Nova", "Vega"]), gone("proxy", [])]).toEqual(["no account available", "no account available", "no account available"]);
+    expect([tone(engine({ status: "green" })), tone(engine({ status: "amber" })), tone(engine({ status: "red" })), tone(engine({ status: "unknown", none_available: true }))]).toEqual(["", "amber", "red", "red"]);
   });
 
-  it("gives no figure to a sign-in's window that has reset since the reading, and says so", () => {
+  it("gives room to the engines with a figure and to the conversation's one", () => {
+    const claude = engine({ left_pct: 62 });
+    const codex = engine({ key: "codex", label: "OpenAI" });
+    const gemini = engine({ key: "antigravity", label: "Gemini" });
+    const usage: UsageView = { engines: [claude, codex, gemini] };
+    expect(currentEngine(usage, "codex", null)).toBe(codex);
+    expect(currentEngine(usage, "pi", "ccflare-claude-code")).toBe(claude);
+    expect(currentEngine(usage, "pi", null)).toBeUndefined();
+    expect(currentEngine(usage, null, null)).toBe(claude);
+    expect(shownEngines(usage.engines, "codex")).toEqual([claude, codex]);
+    expect(shownEngines([codex, gemini], undefined)).toEqual([codex]);
+    expect(shownEngines([], undefined)).toEqual([]);
+    const gone = engine({ key: "codex", none_available: true });
+    expect(shownEngines([claude, gone], "claude")).toEqual([claude, gone]);
+    expect(shownEngines([claude, { ...gone, from: "sign_in" }], "claude")).toEqual([claude]);
+  });
+
+  it("fills the two bars of an account with what is left, leaving out a window that has reset", () => {
+    const a = account("Nova", { windows: [window("5h", 12, 200), window("7d", 60.4, null), window("month", 31, 200)] });
+    expect(bars(a, 100).map((b) => [b.label, b.left, b.used])).toEqual([["5 h", 88, 12], ["week", 40, 60.4]]);
+    expect(bars(a, 300).map((b) => b.label)).toEqual(["week"]);
+    expect(bars(account("Nova", { windows: [window("month", 102, null)] }), 0)).toEqual([{ key: "month", label: "month", left: 0, used: 102 }]);
+  });
+
+  it("takes the one account, or the one that served the conversation", () => {
+    const two = engine({ accounts: [account("Nova"), account("Vega")] });
+    expect(servingAccount(two, "Vega")?.name).toBe("Vega");
+    expect(servingAccount(two, null)).toBeUndefined();
+    expect(servingAccount(engine({ accounts: [account(null)] }), "Vega")?.name).toBeNull();
+    expect(servingAccount(undefined, "Vega")).toBeUndefined();
+  });
+
+  it("says who cannot serve and why, only with what the service said", () => {
+    const at = new Date(2030, 0, 2, 14, 20).getTime();
+    const now = new Date(2030, 0, 2, 9, 0).getTime();
+    const out = [
+      { name: "Nova", reason: { kind: "signed_out" as const, how: "claude auth login" }, until: null },
+      { name: "Vega", reason: { kind: "limit" as const, window: "5h" }, until: at },
+      { name: "Lyra", reason: { kind: "not_serving" as const }, until: null },
+    ];
+    const clock = when(at, now);
+    expect(outWords(out[1], now)).toBe(`5-hour limit reached, resets ${clock}`);
+    expect(outWords(out[0], now)).toBe("signed out: run `claude auth login`");
+    expect(noAccountLine(engine({ none_available: true, out }), now)).toBe(`No Claude account is available: Nova is signed out, Vega resets at ${clock}, Lyra is not serving`);
+    expect(noAccountLine(engine({ none_available: true, why: "no account on the usage service: add one there or sign one in" }), now)).toBe("No Claude account is available: no account on the usage service: add one there or sign one in");
+    expect(noAccountLine(engine({ out }), now)).toBeNull();
+    expect([offCount(engine({ out })), offCount(engine({ out, none_available: true }))]).toEqual([3, 0]);
+  });
+
+  it("names the engine itself when its plain sign-in cannot serve, not an account", () => {
+    const at = new Date(2030, 0, 2, 14, 20).getTime();
+    const now = new Date(2030, 0, 2, 9, 0).getTime();
+    const only = (from: EngineUsage["from"], reason: OutAccount["reason"], until: number | null) => engine({ from, none_available: true, accounts: [account(null)], out: [{ name: null, reason, until }] });
+    const signedOut = only("sign_in", { kind: "signed_out", how: "claude auth login" }, null);
+    const limit = only("sign_in", { kind: "limit", window: "5h" }, at);
+    expect([figure(signedOut), figure(limit)]).toEqual(["signed out", "limit reached"]);
+    expect(noAccountLine(signedOut, now)).toBe("Claude is signed out: run `claude auth login`");
+    expect(noAccountLine(limit, now)).toBe(`Claude's limit is reached, it resets at ${when(at, now)}`);
+    expect(noAccountLine(only("sign_in", { kind: "limit", window: "7d" }, null), now)).toBe("Claude's limit is reached");
+    expect(figure(only("proxy", { kind: "limit", window: "5h" }, at))).toBe("no account available");
+  });
+
+  it("gives an account its reason, or the age of a sign-in's reading", () => {
     const now = 10_000_000;
-    const windows = [{ key: "5h", used_pct: 95, resets_at: now - 1 }, { key: "7d", used_pct: 41, resets_at: now + 60_000 }];
-    const usage: UsageView = { engines: [engine({ from: "sign_in", accounts: [{ name: null, state: { kind: "read" }, read_at: now - 16 * 60_000, windows }] })] };
-    const [row] = accountRows(usage, now);
-    expect(row.name).toBe("Claude");
-    expect(row.rows).toEqual([{ l: "7d", p: 41, r: "1m" }]);
-    expect(row.notes).toHaveLength(2);
-    expect(row.notes![0]).toMatch(/^5h reset at .+, not read since$/);
-    expect(row.notes![1]).toMatch(/^read at .+/);
+    const a = account(null, { read_at: now - 16 * 60_000, windows: [window("5h", 95, now - 1), window("7d", 41, now + 60_000)] });
+    const notes = accountNotes(engine({ from: "sign_in", accounts: [a] }), a, now);
+    expect(notes).toHaveLength(2);
+    expect(notes[0]).toMatch(/^5 h reset at .+, not read since$/);
+    expect(notes[1]).toMatch(/^read at .+/);
+    expect(accountNotes(engine({ accounts: [a] }), a, now)).toEqual([]);
+    const failed = account("Nova", { state: { kind: "failed", message: "timeout\nmore" } });
+    expect(accountNotes(engine({ accounts: [failed] }), failed, now)).toEqual(["could not be read: timeout"]);
   });
 
-  it("says why a sign-in or a silent usage service has no figure", () => {
-    const why = "signed out: run `claude auth login`";
-    const signedOut = engine({ from: "sign_in", why, accounts: [{ name: null, state: { kind: "signed_out", how: "claude auth login" }, read_at: null, windows: [] }] });
-    const failed = engine({ why: "could not be read: timeout", accounts: [{ name: null, state: { kind: "failed", message: "timeout" }, read_at: null, windows: [] }] });
-    expect(accountRows({ engines: [signedOut, failed] }, 0)).toEqual([
-      { name: "Claude", rows: [], notes: [why] },
-      { name: "Claude", rows: [], notes: ["could not be read: timeout"] },
-    ]);
-  });
-
-  it("takes the pool families from the engines that have one, in the server's order", () => {
+  it("keeps the pool's engines apart from the ones the header counts itself", () => {
     const family = (name: string) => ({ name }) as PoolFamily;
-    const usage: UsageView = { engines: [engine({ pool: family("claude") }), engine({ key: "codex", pool: family("codex") })] };
+    const own = engine({ key: "antigravity" });
+    const usage: UsageView = { engines: [engine({ pool: family("claude") }), engine({ key: "codex", pool: family("codex") }), own] };
     expect(poolFamilies(usage).map((f) => f.name)).toEqual(["claude", "codex"]);
-    expect(accountRows(usage, 0)).toEqual([]);
-    expect(poolFamilies({ engines: [] })).toEqual([]);
+    expect(ownEngines(usage)).toEqual([own]);
+    expect(servingAccount(usage.engines[0], null)).toBeUndefined();
   });
 });

@@ -1,4 +1,4 @@
-use super::mcp_capture;
+use super::{mcp_agents, mcp_capture, mcp_sent};
 use super::uclient::{InternalCaller, encode_query};
 use crate::services::network::Address;
 use serde_json::{Value, json};
@@ -58,8 +58,8 @@ fn fixed_tools() -> Value {
         },
         {
             "name": "history_event",
-            "description": "Read one message of this topic's conversation in full (up to 8000 characters) by the event id that history_search printed after the #.",
-            "inputSchema": {"type": "object", "properties": {"id": {"type": "integer"}}, "required": ["id"]},
+            "description": "Read one message of this topic's conversation in full (up to 8000 characters) by the event id that history_search printed after the #. From Chat, also one of another topic, by the id search_all printed, unless that topic is private. Without an id: the last 5 answers of a topic (topic: id or name, this one when none).",
+            "inputSchema": {"type": "object", "properties": {"id": {"type": "integer"}, "topic": {"type": ["string", "integer"]}}},
             "annotations": {"readOnlyHint": true, "openWorldHint": false}
         },
         {
@@ -147,6 +147,25 @@ async fn task_call(name: &str, args: &Value, caller: &dyn InternalCaller) -> Val
     }
 }
 
+async fn history_event(args: &Value, caller: &dyn InternalCaller) -> Value {
+    let id = args.get("id").and_then(Value::as_i64);
+    let path = match (id, args.get("topic").filter(|t| !t.is_null())) {
+        (Some(id), _) => format!("/internal/history/event?id={id}"),
+        (None, Some(topic)) => format!("/internal/history/event?topic={}", encode_query(&topic.as_str().map_or_else(|| topic.to_string(), str::to_string))),
+        (None, None) => "/internal/history/event".into(),
+    };
+    match caller.call("GET", &path, None).await {
+        Ok((200, v)) if id.is_some() => text_result(hit_text(&v["event"]), false),
+        Ok((200, v)) => {
+            let answers: Vec<String> = v["events"].as_array().into_iter().flatten().map(hit_text).collect();
+            text_result(if answers.is_empty() { "no answer in that topic yet".into() } else { answers.join("\n\n") }, false)
+        }
+        Ok((404, _)) => text_result("no such message that this conversation may read".into(), true),
+        Ok((status, _)) => text_result(format!("read failed ({status})"), true),
+        Err(e) => text_result(format!("nier is not reachable: {e}"), true),
+    }
+}
+
 pub async fn call_tool(name: &str, args: &Value, caller: &dyn InternalCaller) -> Value {
     match name {
         "signal" => {
@@ -187,15 +206,7 @@ pub async fn call_tool(name: &str, args: &Value, caller: &dyn InternalCaller) ->
                 Err(e) => text_result(format!("nier is not reachable: {e}"), true),
             }
         }
-        "history_event" => {
-            let Some(id) = args.get("id").and_then(Value::as_i64) else { return text_result("id is required".into(), true) };
-            match caller.call("GET", &format!("/internal/history/event?id={id}"), None).await {
-                Ok((200, v)) => text_result(hit_text(&v["event"]), false),
-                Ok((404, _)) => text_result("no such message in this topic".into(), true),
-                Ok((status, _)) => text_result(format!("read failed ({status})"), true),
-                Err(e) => text_result(format!("nier is not reachable: {e}"), true),
-            }
-        }
+        "history_event" => history_event(args, caller).await,
         "topic_items" => match caller.call("GET", "/internal/items", None).await {
             Ok((200, v)) => {
                 let lines: Vec<String> = v["items"].as_array().map(|items| items.iter().map(|i| format!("#{} [{}{}{}] {}", i["id"], i["kind"].as_str().unwrap_or(""), if i["owner"] == "agent" { ", yours" } else { "" }, i["wait"].as_str().map(|w| format!(", {w}")).unwrap_or_default(), i["text"].as_str().unwrap_or(""))).collect()).unwrap_or_default();
@@ -240,11 +251,16 @@ pub async fn handle(msg: &Value, caller: &dyn InternalCaller) -> Option<Value> {
             "capabilities": {"tools": {}},
             "serverInfo": {"name": "nier", "version": env!("CARGO_PKG_VERSION")}
         })),
-        "tools/list" => reply(json!({"tools": mcp_capture::added_to(tools(), caller).await})),
+        "tools/list" => reply(json!({"tools": mcp_sent::added_to(mcp_agents::added_to(mcp_capture::added_to(tools(), caller).await, caller).await, caller).await})),
         "tools/call" => {
             let name = msg.pointer("/params/name").and_then(Value::as_str).unwrap_or("");
             let args = msg.pointer("/params/arguments").cloned().unwrap_or(Value::Null);
-            reply(if name == mcp_capture::NAME { mcp_capture::call(&args, caller).await } else { call_tool(name, &args, caller).await })
+            reply(match name {
+                mcp_capture::NAME => mcp_capture::call(&args, caller).await,
+                mcp_sent::NAME => mcp_sent::call(caller).await,
+                agent if mcp_agents::NAMES.contains(&agent) => mcp_agents::call(agent, &args, caller).await,
+                other => call_tool(other, &args, caller).await,
+            })
         }
         _ => id.map(|id| json!({"jsonrpc": "2.0", "id": id, "error": {"code": -32601, "message": "unknown method"}})),
     }
@@ -326,20 +342,36 @@ mod tests {
         assert_eq!(add["inputSchema"]["required"], json!(["text", "after"]));
     }
 
+    /// Every tool, and whether it only reads: a new one has to be classed here.
+    const READ_ONLY: &[(&str, bool)] = &[
+        ("signal", false),
+        ("history_search", true),
+        ("history_event", true),
+        ("topic_items", true),
+        ("topic_list", true),
+        ("message_topic", false),
+        ("search_all", true),
+        ("task_add", false),
+        ("task_set", false),
+        ("task_list", true),
+        ("capture", false),
+        ("list_sent", true),
+        ("agent_models", true),
+        ("agent_start", false),
+        ("agent_wait", true),
+        ("agent_send", false),
+        ("agent_stop", false),
+    ];
+
     #[test]
-    fn every_tool_declares_its_annotations() {
-        for tool in tools().as_array().unwrap() {
-            let a = &tool["annotations"];
-            assert!(a.is_object(), "{}", tool["name"]);
-            if ["signal", "message_topic", "task_add", "task_set"].iter().any(|n| tool["name"] == *n) {
-                assert!(
-                    a["readOnlyHint"] == false
-                        && a["destructiveHint"] == false
-                        && a["openWorldHint"] == false
-                );
-            } else {
-                assert!(a["readOnlyHint"] == true, "{}", tool["name"]);
-            }
+    fn every_tool_declares_whether_it_only_reads() {
+        let mut all = tools().as_array().unwrap().clone();
+        all.extend([mcp_capture::tool(), mcp_sent::tool()]);
+        all.extend(mcp_agents::tools());
+        let declared: std::collections::BTreeMap<&str, bool> = all.iter().map(|t| (t["name"].as_str().unwrap(), t["annotations"]["readOnlyHint"].as_bool().unwrap())).collect();
+        assert_eq!(declared, READ_ONLY.iter().copied().collect());
+        for tool in all.iter().filter(|t| t["annotations"]["readOnlyHint"] == false) {
+            assert_eq!(tool["annotations"]["destructiveHint"], false, "{}", tool["name"]);
         }
     }
 

@@ -64,8 +64,10 @@ Codex, Antigravity and pi approve every action themselves, whatever this setting
 
 ## Usage meter
 
-Without a source, the Stats page and `/cost` count tokens from Nier's own records and the header shows Claude's own limits as
-its status line gives them in Nier conversations. Nier still keeps idle Claude Code conversations warm in the provider's cache,
+Without a source, the Stats page and `/cost` work from what the engine itself reports, and the header shows Claude's own
+limits as its status line gives them in Nier conversations, and OpenAI's as a ChatGPT sign-in gives them to Codex. With a
+subscription the page splits the weekly limit by topic (an estimate) and, once you type your plan's monthly price in
+Settings, shows it in money; with a Claude API key it shows Claude Code's own cost figure; otherwise it counts tokens. Nier still keeps idle Claude Code conversations warm in the provider's cache,
 from the plan limits Claude Code reports (Pro, Max and Ultra): for two hours at most, and only when the cache lives one hour,
 both limit windows are under 80%, the reading is less than an hour old, and the warm-ups of the last 7 days cost under 2% of
 Claude Code's own turns (tokens weighted by list price), so a new install earns its first ones. Unticking the start-up option
@@ -78,7 +80,8 @@ Claude Code's own turns (tokens weighted by list price), so a new install earns 
 | `ccflare` | `NIER_CCFLARE_URL` | `NIER_CCFLARE_KEY_COMMAND`, a command that prints it, or `NIER_CCFLARE_KEY_FILE`, a file only you can read (`chmod 600`); one of the two |
 
 `meter` is a proxy that reports your usage: `/api/statusline`, `/api/agent/ledger`, `/api/agent/usage/sessions`,
-`/api/agent/usage/route` and `/api/agent/usage/totals`. Antigravity conversations also go through it.
+`/api/agent/usage/route` and `/api/agent/usage/totals`. Antigravity conversations also go through it. The accounts shown are those
+of the ledger and of the status line together; one the status line's account list leaves out is shown as not serving.
 
 `ccflare` reads a ccflare proxy: your limits and usage from `/api/me/bar` and `/api/me/usage`, conversation costs from
 `/api/conversations/list` and `/api/requests/list`.
@@ -96,7 +99,7 @@ What the pages show: [stats](use-cases/stats.md), [accounts](use-cases/accounts.
 | --- | --- | --- |
 | `NIER_HTTP` | address of the server, also read by the desktop app | `127.0.0.1:7340` |
 | `NIER_HTTP_EXTRA` | more addresses (`host:port`, several separated by commas), for a proxy or `tailscale serve`: the app without the agent API and sign-in | none |
-| `NIER_PHONE_URL` | the `https://` address a phone reaches Nier at, written in the pairing QR code (`https://desk.example.ts.net`); turns phone access on. Not ready to use: the window has no screen to pair a phone yet, leave it unset | phone access is off: no phone pairs or connects and no phone key is read; the computer can still list and remove phones |
+| `NIER_PHONE_URL` | the `https://` address a phone reaches Nier at, written in the pairing QR code (`https://desk.example.ts.net`); turns phone access on; a phone is then added in Settings, Phones. Not ready to use: it has not been tried with a real phone yet ([phones](use-cases/phone.md)) | phone access is off: no phone pairs or connects and no phone key is read; the computer can still list and remove phones |
 | `NIER_SOCKET` | socket the agents use | `nier/nier.sock` in the runtime folder |
 | `NIER_DB` | database | `~/.local/share/nier/nier.db` |
 | `NIER_TOPICS` | topic folders | `~/.local/share/nier/topics` |

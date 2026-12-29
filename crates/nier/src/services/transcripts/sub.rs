@@ -15,8 +15,21 @@ fn sub_unchanged(r: &TranscriptRow, f: &Found, o: &Outcome, origin: &str, parent
         && f.start_cwd.as_ref().is_none_or(|c| r.start_cwd.as_ref() == Some(c))
 }
 
+/// A Codex sub-agent was listed as a session of its own until its parent was read: its row moves, so that nothing is imported twice.
+async fn row_of(state: &AppState, env: &Env, f: &Found) -> ServiceResult<Option<TranscriptRow>> {
+    if let Some(row) = q::find(&state.pool, f.engine, &f.session_id, &f.agent_id).await? {
+        return Ok(Some(row));
+    }
+    let Some(mut row) = q::find(&state.pool, f.engine, &f.agent_id, "").await?.filter(|row| row.path == f.path.to_string_lossy()) else { return Ok(None) };
+    if env.apply {
+        q::refile(&state.pool, row.id, &f.session_id, &f.agent_id).await?;
+        (row.session_id, row.agent_id) = (f.session_id.clone(), f.agent_id.clone());
+    }
+    Ok(Some(row))
+}
+
 pub(super) async fn process_sub(state: &AppState, env: &Env, f: &Found, parent: Option<&Outcome>) -> ServiceResult<Option<Outcome>> {
-    let existing = q::find(&state.pool, f.engine, &f.session_id, &f.agent_id).await?;
+    let existing = row_of(state, env, f).await?;
     let parent_row = match parent {
         Some(p) => p.clone(),
         None => match q::find(&state.pool, f.engine, &f.session_id, "").await? {

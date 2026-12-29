@@ -1,12 +1,13 @@
 mod auto_scan;
+mod discover;
 mod sub;
+mod usage;
 
 use crate::AppState;
 use crate::db::events::{self as events_q, NewImported};
 use crate::db::transcripts::{self as q, NewTranscript, Seen, TranscriptRow};
 use crate::db::{now_ms, topics as topics_q, workers as workers_q};
-use crate::engine::claude_code::transcript::parse_timestamp_ms;
-use crate::engine::{EngineEvent, EngineEventKind, EngineKind, codex, profile_of, transcript_parser};
+use crate::engine::{EngineEvent, EngineEventKind, profile_of, transcript_parser};
 use crate::error::{ServiceError, ServiceResult};
 use crate::services::conversation::{EventView, searchable_text};
 use crate::services::redact::{self, redact};
@@ -15,6 +16,8 @@ use serde_json::{Value, json};
 use std::collections::{HashMap, HashSet};
 use std::io::{BufRead, BufReader, Read, Seek, SeekFrom};
 use std::path::{Path, PathBuf};
+pub use discover::discover;
+use discover::read_head;
 use sub::process_sub;
 pub use auto_scan::{scan_if_enabled, spawn_scanner};
 use utoipa::ToSchema;
@@ -24,7 +27,6 @@ pub const MIN_BYTES: i64 = 1024;
 pub const CLIP_TOOL_BYTES: usize = 2048;
 pub const CLIP_FIRST_USER: usize = 300;
 pub const SCAN_INTERVAL_SECS: u64 = 600;
-const HEAD_LINES: usize = 40;
 const BATCH_LINES: usize = 500;
 const INTERNAL_MARKERS: &[&str] = &["[nier-internal]", "[cache-keepalive]"];
 const AUTO_CULL: &[&str] = &["empty", "aborted", "internal", "mirror"];
@@ -144,140 +146,6 @@ fn home_dir() -> PathBuf {
 
 fn ms_of(t: std::io::Result<std::time::SystemTime>) -> i64 {
     t.ok().and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok()).map(|d| d.as_millis() as i64).unwrap_or(0)
-}
-
-fn read_head(path: &Path) -> Vec<Value> {
-    let Ok(file) = std::fs::File::open(path) else { return Vec::new() };
-    let mut reader = BufReader::new(file);
-    let mut out = Vec::new();
-    let mut buf = Vec::new();
-    for _ in 0..HEAD_LINES {
-        buf.clear();
-        match reader.read_until(b'\n', &mut buf) {
-            Ok(0) | Err(_) => break,
-            Ok(_) => {}
-        }
-        if let Ok(v) = serde_json::from_slice::<Value>(&buf) {
-            out.push(v);
-        }
-    }
-    out
-}
-
-fn found_of(engine: &'static str, session_id: String, agent_id: String, path: PathBuf, cwd: Option<String>, started: Option<i64>) -> Option<Found> {
-    let meta = std::fs::metadata(&path).ok()?;
-    let mtime = ms_of(meta.modified());
-    Some(Found { engine, session_id, agent_id, path, start_cwd: cwd, started: started.unwrap_or(mtime), size: meta.len() as i64, mtime })
-}
-
-fn sorted_entries(dir: &Path) -> Vec<PathBuf> {
-    let Ok(rd) = std::fs::read_dir(dir) else { return Vec::new() };
-    let mut v: Vec<PathBuf> = rd.filter_map(|e| e.ok()).map(|e| e.path()).collect();
-    v.sort();
-    v
-}
-
-fn is_jsonl(p: &Path) -> bool {
-    p.extension().is_some_and(|e| e == "jsonl")
-}
-
-fn stem(p: &Path) -> String {
-    p.file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default()
-}
-
-fn claude_head(path: &Path) -> (Option<String>, Option<i64>) {
-    let mut cwd = None;
-    let mut started = None;
-    for v in read_head(path) {
-        if cwd.is_none() {
-            cwd = v.get("cwd").and_then(Value::as_str).map(str::to_string);
-        }
-        if started.is_none() {
-            started = v.get("timestamp").and_then(Value::as_str).and_then(parse_timestamp_ms);
-        }
-        if cwd.is_some() && started.is_some() {
-            break;
-        }
-    }
-    (cwd, started)
-}
-
-fn discover_claude(root: &Path, out: &mut Vec<Found>) {
-    for project in sorted_entries(root).into_iter().filter(|p| p.is_dir()) {
-        for entry in sorted_entries(&project) {
-            if entry.is_file() && is_jsonl(&entry) {
-                let (cwd, started) = claude_head(&entry);
-                out.extend(found_of(EngineKind::ClaudeCode.id(), stem(&entry), String::new(), entry, cwd, started));
-            } else if entry.is_dir() {
-                let session = entry.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
-                for file in sorted_entries(&entry.join("subagents")) {
-                    let Some(agent) = stem(&file).strip_prefix("agent-").map(str::to_string) else { continue };
-                    if !is_jsonl(&file) {
-                        continue;
-                    }
-                    let (cwd, started) = claude_head(&file);
-                    out.extend(found_of(EngineKind::ClaudeCode.id(), session.clone(), agent, file, cwd, started));
-                }
-            }
-        }
-    }
-}
-
-fn discover_pi(root: &Path, out: &mut Vec<Found>) {
-    for dir in sorted_entries(root).into_iter().filter(|p| p.is_dir()) {
-        for file in sorted_entries(&dir).into_iter().filter(|p| p.is_file() && is_jsonl(p)) {
-            let head = read_head(&file);
-            let first = head.iter().find(|v| v.get("type").and_then(Value::as_str) == Some("session"));
-            let id = first.and_then(|v| v.get("id").and_then(Value::as_str)).map(str::to_string).unwrap_or_else(|| stem(&file).rsplit('_').next().unwrap_or("").to_string());
-            let cwd = first.and_then(|v| v.get("cwd").and_then(Value::as_str)).map(str::to_string);
-            let started = first.and_then(|v| v.get("timestamp").and_then(Value::as_str)).and_then(parse_timestamp_ms);
-            if id.is_empty() {
-                continue;
-            }
-            out.extend(found_of(EngineKind::Pi.id(), id, String::new(), file, cwd, started));
-        }
-    }
-}
-
-fn discover_codex(root: &Path, out: &mut Vec<Found>) {
-    let mut stack = vec![root.to_path_buf()];
-    while let Some(dir) = stack.pop() {
-        for entry in sorted_entries(&dir) {
-            if entry.is_dir() {
-                stack.push(entry);
-            } else if is_jsonl(&entry) {
-                let meta = std::fs::File::open(&entry).ok().and_then(|f| {
-                    let mut r = BufReader::new(f);
-                    let mut line = String::new();
-                    for _ in 0..HEAD_LINES {
-                        line.clear();
-                        if r.read_line(&mut line).ok()? == 0 {
-                            return None;
-                        }
-                        if let Some(m) = codex::session_meta(&line) {
-                            return Some(m);
-                        }
-                    }
-                    None
-                });
-                let (id, cwd, started) = match meta {
-                    Some(m) => (m.id, m.cwd, m.timestamp),
-                    None => (stem(&entry), None, None),
-                };
-                out.extend(found_of(EngineKind::Codex.id(), id, String::new(), entry, cwd, started));
-            }
-        }
-    }
-}
-
-pub fn discover(cfg: &crate::config::Config) -> Vec<Found> {
-    let mut out = Vec::new();
-    for profile in crate::engine::profile::profiles() {
-        let find: fn(&Path, &mut Vec<Found>) = match profile.kind { EngineKind::ClaudeCode => discover_claude, EngineKind::Pi => discover_pi, EngineKind::Codex => discover_codex, EngineKind::Agy => continue };
-        (profile.session_dirs)(cfg).into_iter().for_each(|dir| find(dir, &mut out));
-    }
-    out.sort_by(|a, b| a.path.cmp(&b.path));
-    out
 }
 
 fn first_line_of(text: &str) -> String {
@@ -861,6 +729,7 @@ pub async fn scan(state: &AppState, dry_run: bool) -> ServiceResult<ScanReport> 
             report.imported_events += inserted;
             report.redacted_events += redacted;
         }
+        usage::collect(state, now).await?;
     }
     Ok(report)
 }

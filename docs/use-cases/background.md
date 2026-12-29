@@ -45,4 +45,8 @@ failure does not leave it stopped until I look.
   answers again, within 24 hours. It names the Claude Code sub-agents the network stopped, never one stopped on
   purpose. With no address (pi; Claude Code behind a proxy or a cloud provider): the three tries.
 - UC-cut-5 (test) Nier restarted while waiting: it goes on waiting, and nothing is sent twice.
+- UC-cut-6 (test) The computer stops while an agent is answering (power cut: server, terminal and agent at once): at
+  the next start the conversation says that the answer was lost, with the same line, and goes on as for any cut answer
+  (within 30 minutes of the last thing the agent did; later, the next message does). The person's message is never
+  sent again. The whole chain runs in `tests/power_cut_live.rs` (`--ignored`, needs tmux and python3).
 - Not covered: limits, sign-in errors and unknown models, which a retry does not fix.

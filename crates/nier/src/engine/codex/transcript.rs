@@ -11,6 +11,8 @@ pub struct SessionMeta {
     pub id: String,
     pub cwd: Option<String>,
     pub timestamp: Option<i64>,
+    /// The session that spawned this one as a sub-agent.
+    pub parent: Option<String>,
 }
 
 pub fn session_meta(line: &str) -> Option<SessionMeta> {
@@ -22,7 +24,8 @@ pub fn session_meta(line: &str) -> Option<SessionMeta> {
     let id = p.get("id").and_then(Value::as_str)?.to_string();
     let cwd = p.get("cwd").and_then(Value::as_str).map(str::to_string);
     let timestamp = p.get("timestamp").and_then(Value::as_str).or_else(|| v.get("timestamp").and_then(Value::as_str)).and_then(parse_timestamp_ms);
-    Some(SessionMeta { id, cwd, timestamp })
+    let parent = p.pointer("/source/subagent/thread_spawn/parent_thread_id").and_then(Value::as_str).map(str::to_string);
+    Some(SessionMeta { id, cwd, timestamp, parent })
 }
 
 fn message_text(content: &Value) -> String {
@@ -52,11 +55,27 @@ fn output_text(v: &Value) -> String {
 }
 
 #[derive(Default)]
-pub struct CodexParser;
+pub struct CodexParser {
+    model: String,
+    total: Option<i64>,
+}
 
 impl CodexParser {
     pub fn new() -> Self {
-        Self
+        Self::default()
+    }
+
+    /// The tokens of the last answer, each time the session's total moves: Codex repeats a record.
+    fn token_count(&mut self, info: &Value, ts: Option<i64>) -> Vec<EngineEvent> {
+        let Some(total) = info.pointer("/total_token_usage/total_tokens").and_then(Value::as_i64) else { return Vec::new() };
+        if self.total.replace(total) == Some(total) {
+            return Vec::new();
+        }
+        let n = |k: &str| info.pointer(&format!("/last_token_usage/{k}")).and_then(Value::as_i64).unwrap_or(0);
+        let (cached, cache_write) = (n("cached_input_tokens"), n("cache_write_input_tokens"));
+        // Codex counts cached tokens and cache writes inside input_tokens.
+        let kind = EngineEventKind::Usage { model: self.model.clone(), input: (n("input_tokens") - cached - cache_write).max(0), cache_write, cache_read: cached, output: n("output_tokens"), message_id: total.to_string() };
+        vec![EngineEvent { uuid: None, ts, kind }]
     }
 }
 
@@ -70,6 +89,15 @@ impl LineParser for CodexParser {
             return vec![EngineEvent::new(None, EngineEventKind::Unreadable { message: "line is not JSON".into() })];
         };
         let kind = v.get("type").and_then(Value::as_str).unwrap_or("");
+        if kind == "turn_context"
+            && let Some(model) = v.pointer("/payload/model").and_then(Value::as_str)
+        {
+            self.model = model.to_string();
+        }
+        if kind == "event_msg" && v.pointer("/payload/type").and_then(Value::as_str) == Some("token_count") {
+            let ts = v.get("timestamp").and_then(Value::as_str).and_then(parse_timestamp_ms);
+            return self.token_count(&v["payload"]["info"], ts);
+        }
         if kind == "session_meta" || NOISE.contains(&kind) {
             return Vec::new();
         }
@@ -115,6 +143,14 @@ impl LineParser for CodexParser {
         }
         out
     }
+
+    fn resume_model(&mut self, model: &str) {
+        self.model = model.to_string();
+    }
+
+    fn model(&self) -> &str {
+        &self.model
+    }
 }
 
 #[cfg(test)]
@@ -129,7 +165,9 @@ mod tests {
     #[test]
     fn session_meta_gives_id_cwd_and_time() {
         let line = json!({"timestamp": "2026-11-30T10:00:00.000Z", "type": "session_meta", "payload": {"id": "abc", "cwd": "/w/x", "timestamp": "2026-11-30T10:00:00.500Z"}}).to_string();
-        assert_eq!(session_meta(&line), Some(SessionMeta { id: "abc".into(), cwd: Some("/w/x".into()), timestamp: Some(1_796_032_800_500) }));
+        assert_eq!(session_meta(&line), Some(SessionMeta { id: "abc".into(), cwd: Some("/w/x".into()), timestamp: Some(1_796_032_800_500), parent: None }));
+        let child = json!({"type": "session_meta", "payload": {"id": "kid", "source": {"subagent": {"thread_spawn": {"parent_thread_id": "abc"}}}}}).to_string();
+        assert_eq!(session_meta(&child).unwrap().parent.as_deref(), Some("abc"));
         assert!(session_meta("{\"type\":\"response_item\"}").is_none());
         assert!(session_meta("nope").is_none());
     }
@@ -157,6 +195,18 @@ mod tests {
         assert_eq!(o[0].kind, EngineEventKind::ToolResult { tool_use_id: "c1".into(), content: "a\nb".into(), is_error: false });
         let plain = parse(json!({"type": "response_item", "payload": {"type": "function_call_output", "call_id": "c2", "output": "plain"}}));
         assert!(matches!(&plain[0].kind, EngineEventKind::ToolResult { content, .. } if content == "plain"));
+    }
+
+    #[test]
+    fn a_token_count_is_a_usage_each_time_the_total_moves() {
+        let count = |total: i64| json!({"timestamp": "2026-11-30T10:00:00.000Z", "type": "event_msg", "payload": {"type": "token_count", "info": {"total_token_usage": {"total_tokens": total}, "last_token_usage": {"input_tokens": 1000, "cached_input_tokens": 800, "cache_write_input_tokens": 50, "output_tokens": 30}}}}).to_string();
+        let mut parser = CodexParser::new();
+        parser.parse_line(&json!({"type": "turn_context", "payload": {"model": "gpt-6-astra"}}).to_string());
+        let first = parser.parse_line(&count(1030));
+        assert_eq!(first[0].kind, EngineEventKind::Usage { model: "gpt-6-astra".into(), input: 150, cache_write: 50, cache_read: 800, output: 30, message_id: "1030".into() });
+        assert!(parser.parse_line(&count(1030)).is_empty());
+        assert_eq!(parser.parse_line(&count(2060)).len(), 1);
+        assert!(parser.parse_line(&json!({"type": "event_msg", "payload": {"type": "token_count", "info": null}}).to_string()).is_empty());
     }
 
     #[test]

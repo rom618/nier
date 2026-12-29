@@ -1,0 +1,1 @@
+I recommend the first one, because the second can still be built on top of it later without undoing anything.

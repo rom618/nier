@@ -2,16 +2,16 @@ use crate::engine::common::fifo::Fifo;
 use crate::engine::common::jsonrpc::{ERR_LOG_TAIL, FOLLOWED, INITIALIZE_ID, START_ID, first_id};
 use crate::engine::common::rt::{Feed, Workers};
 use crate::util::sync::lock;
-use super::instructions;
+use super::{instructions, limits};
 use super::wire::{self, Link};
 use crate::engine::claude_code::tmux::{self, TmuxRunner, shell_quote};
 use crate::engine::claude_code::transcript::Tailer;
-use crate::engine::{Engine, EngineError, EngineEvent, EngineEventKind, EngineResult, Key, WorkerHandle, WorkerSpec, handoff_prompt};
+use crate::engine::{Applied, Engine, EngineError, EngineEvent, EngineEventKind, EngineResult, Key, Limits, WorkerHandle, WorkerSpec, handoff_prompt};
 use async_trait::async_trait;
 use serde_json::{Value, json};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicI64, Ordering};
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 use tokio::sync::mpsc;
 
@@ -47,6 +47,7 @@ struct Rt {
     next_id: AtomicI64,
     feed: Feed,
     followed: PathBuf,
+    applied: Mutex<Option<Applied>>,
 }
 
 pub struct CodexEngine {
@@ -61,18 +62,20 @@ fn toml_string(s: &str) -> String {
     serde_json::to_string(s).expect("a string is JSON")
 }
 
-pub fn server_script(cfg: &CodexConfig, dir: &Path) -> String {
+pub fn server_script(cfg: &CodexConfig, dir: &Path, limited: Option<(&Limits, &Path)>) -> String {
     let fifo = shell_quote(&dir.join("in").to_string_lossy());
     let out = shell_quote(&dir.join("out.jsonl").to_string_lossy());
     let err = shell_quote(&dir.join("err.log").to_string_lossy());
-    let setting = |s: String| shell_quote(&s);
-    format!(
-        "mkfifo {fifo} && exec 3<>{fifo} && exec 4>&2 && exec {} app-server --listen stdio:// -c {} -c {} -c {} <&3 >>{out} 2>>{err}",
-        shell_quote(&cfg.codex_bin),
-        setting(format!("mcp_servers.nier.command={}", toml_string(&cfg.nier_exe.to_string_lossy()))),
-        setting("mcp_servers.nier.args=[\"mcp\"]".into()),
-        setting("mcp_servers.nier.env_vars=[\"NIER_WORKER_TOKEN\",\"NIER_AGENT_KEY\",\"NIER_SOCKET\"]".into()),
-    )
+    let settings = match limited {
+        Some((limits, cwd)) => limits::settings(limits, cwd),
+        None => vec![
+            format!("mcp_servers.nier.command={}", toml_string(&cfg.nier_exe.to_string_lossy())),
+            "mcp_servers.nier.args=[\"mcp\"]".into(),
+            "mcp_servers.nier.env_vars=[\"NIER_WORKER_TOKEN\",\"NIER_AGENT_KEY\",\"NIER_SOCKET\"]".into(),
+        ],
+    };
+    let settings: String = settings.iter().map(|s| format!(" -c {}", shell_quote(s))).collect();
+    format!("mkfifo {fifo} && exec 3<>{fifo} && exec 4>&2 && exec {} app-server --listen stdio://{settings} <&3 >>{out} 2>>{err}", shell_quote(&cfg.codex_bin))
 }
 
 fn request(id: i64, method: &str, params: Value) -> Value {
@@ -80,7 +83,12 @@ fn request(id: i64, method: &str, params: Value) -> Value {
 }
 
 fn thread_params(spec: &WorkerSpec, rules: Option<&str>) -> Value {
-    let mut params = json!({"cwd": spec.cwd.to_string_lossy(), "approvalPolicy": "never", "sandbox": "danger-full-access"});
+    let mut params = json!({"cwd": spec.cwd.to_string_lossy(), "approvalPolicy": "never"});
+    if limits::profiled(spec.limits.as_ref()) {
+        params["permissions"] = json!(limits::PROFILE);
+    } else {
+        params["sandbox"] = json!("danger-full-access");
+    }
     if !spec.model.is_empty() {
         params["model"] = json!(spec.model);
     }
@@ -88,6 +96,25 @@ fn thread_params(spec: &WorkerSpec, rules: Option<&str>) -> Value {
         params["developerInstructions"] = json!(rules);
     }
     params
+}
+
+/// Why the answer to `thread/start` or `thread/resume` does not start the worker.
+fn refusal(asked: &Value, response: &Value, profiled: bool) -> Option<EngineError> {
+    if let Some(error) = response.get("error") {
+        let method = asked["method"].as_str().unwrap_or("thread/start");
+        let message = format!("codex refused {method}: {}", error.get("message").and_then(Value::as_str).unwrap_or(""));
+        return Some(if wire::signed_out(&message) { EngineError::SignedOut(message) } else { EngineError::Failed(message) });
+    }
+    // Managed rules put their own profile in place of a refused one and only warn.
+    let applied = response.pointer("/result/activePermissionProfile/id").and_then(Value::as_str).unwrap_or("none");
+    (profiled && applied != limits::PROFILE).then(|| EngineError::NoSandbox(format!("Codex applied the permission profile `{applied}` in place of the one asked")))
+}
+
+/// The permission profile and the network Codex says the thread has.
+fn applied_of(response: &Value, profiled: bool) -> Applied {
+    let asked = if profiled { limits::PROFILE } else { ":danger-full-access" };
+    let profile = response.pointer("/result/activePermissionProfile/id").and_then(Value::as_str);
+    Applied { managed_profile: profile.filter(|p| *p != asked).map(String::from), network: response.pointer("/result/sandbox/networkAccess").and_then(Value::as_bool) }
 }
 
 fn text_input(text: &str) -> Value {
@@ -121,6 +148,7 @@ impl CodexEngine {
             next_id: AtomicI64::new(first_id()),
             feed: Feed::default(),
             followed: dir.join(FOLLOWED),
+            applied: Mutex::new(None),
         })
     }
 
@@ -276,14 +304,19 @@ impl Engine for CodexEngine {
         let rules = instructions::of(&self.cfg, &spec).await?;
         let mut env = spec.env.clone();
         env.push(("NIER_SOCKET".into(), self.cfg.socket.to_string_lossy().into_owned()));
-        let command = ["sh".to_string(), "-c".to_string(), server_script(&self.cfg, &dir)];
+        let command = ["sh".to_string(), "-c".to_string(), server_script(&self.cfg, &dir, spec.limits.as_ref().map(|l| (l, spec.cwd.as_path())))];
         if !self.run(tmux::new_session(&spec.name, &spec.cwd.to_string_lossy(), &env, &command)).await?.success {
             return Err(EngineError::Failed("tmux new-session failed".into()));
         }
         let deadline = Instant::now() + self.cfg.ready_wait;
         let fifo = self.wait_for_input(&spec.name, &dir, deadline).await?;
         let info = json!({"name": "nier", "title": "Nier", "version": env!("CARGO_PKG_VERSION")});
-        fifo.write(&request(INITIALIZE_ID, "initialize", json!({"clientInfo": info, "capabilities": {"optOutNotificationMethods": wire::OPT_OUT}}))).await?;
+        let mut capabilities = json!({"optOutNotificationMethods": wire::OPT_OUT});
+        let profiled = limits::profiled(spec.limits.as_ref());
+        if profiled {
+            capabilities["experimentalApi"] = json!(true);
+        }
+        fifo.write(&request(INITIALIZE_ID, "initialize", json!({"clientInfo": info, "capabilities": capabilities}))).await?;
         fifo.write(&json!({"method": "initialized"})).await?;
         let first = match &spec.resume {
             Some(r) => request(START_ID, "thread/resume", {
@@ -299,10 +332,9 @@ impl Engine for CodexEngine {
         };
         fifo.write(&first).await?;
         let response = self.wait_for_response(&spec.name, &dir, START_ID, deadline).await?;
-        if let Some(error) = response.get("error") {
+        if let Some(refused) = refusal(&first, &response, profiled) {
             let _ = self.kill(&spec.name).await;
-            let method = first["method"].as_str().unwrap_or("thread/start");
-            return Err(EngineError::Failed(format!("codex refused {method}: {}", error.get("message").and_then(Value::as_str).unwrap_or(""))));
+            return Err(refused);
         }
         let Some(session) = response.pointer("/result/thread/id").and_then(Value::as_str) else {
             let _ = self.kill(&spec.name).await;
@@ -314,8 +346,11 @@ impl Engine for CodexEngine {
             self.restate(&spec.name, &dir, &fifo, &response, rules, deadline).await?;
         }
         let rt = self.new_rt(session.to_string(), spec.model.clone(), spec.effort.clone(), &dir);
+        *lock(&rt.applied) = Some(applied_of(&response, profiled));
         self.workers.insert(&spec.name, rt.clone());
         self.spawn_tail(&rt, &spec.name, &dir, 0);
+        self.call(&rt, wire::ACCOUNT_READ, json!({})).await?;
+        self.call(&rt, wire::LIMITS_READ, json!({"excludeResetCreditDetails": true})).await?;
         let handle = WorkerHandle { name: spec.name.clone() };
         if let Some(text) = &spec.bootstrap
             && let Err(e) = self.send(&handle, text).await
@@ -413,6 +448,14 @@ impl Engine for CodexEngine {
         self.alive_name(&h.name).await
     }
 
+    async fn process(&self, h: &WorkerHandle) -> Option<u32> {
+        tmux::pane_pid(self.tmux.as_ref(), &h.name).await
+    }
+
+    async fn applied(&self, h: &WorkerHandle) -> Option<Applied> {
+        lock(&self.rt(h).ok()?.applied).clone()
+    }
+
     async fn session_id(&self, h: &WorkerHandle) -> Option<String> {
         self.rt(h).ok().map(|r| r.session_id.clone())
     }
@@ -433,18 +476,58 @@ impl Engine for CodexEngine {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::engine::Access;
+
+    #[test]
+    fn what_codex_applied_is_kept_as_it_says_it() {
+        let answer = |profile: Value, sandbox: Value| json!({"result": {"activePermissionProfile": profile, "sandbox": sandbox}});
+        let writes = |network: bool| json!({"type": "workspaceWrite", "networkAccess": network});
+        let cases = [
+            (true, answer(json!({"id": "nier_sub"}), writes(false)), None, Some(false)),
+            (false, answer(json!({"id": "example-profile"}), writes(true)), Some("example-profile"), Some(true)),
+            (false, answer(json!({"id": ":danger-full-access"}), json!({"type": "dangerFullAccess"})), None, None),
+            (false, answer(Value::Null, json!({"type": "dangerFullAccess"})), None, None),
+            (false, json!({"result": {}}), None, None),
+        ];
+        for (profiled, response, managed, network) in cases {
+            assert_eq!(applied_of(&response, profiled), Applied { managed_profile: managed.map(String::from), network }, "{response}");
+        }
+    }
 
     #[cfg(unix)]
     #[test]
     fn script_makes_the_fifo_holds_it_open_keeps_the_pane_tty_open_and_keeps_secrets_out_of_the_command_line() {
         let cfg = CodexConfig::new("/home/user/.local/bin/codex".into(), "/w".into(), "/opt/nier bin/nier".into(), "/sock".into());
-        let script = server_script(&cfg, Path::new("/w/7"));
+        let script = server_script(&cfg, Path::new("/w/7"), None);
+        assert_eq!(script, r#"mkfifo /w/7/in && exec 3<>/w/7/in && exec 4>&2 && exec /home/user/.local/bin/codex app-server --listen stdio:// -c 'mcp_servers.nier.command="/opt/nier bin/nier"' -c 'mcp_servers.nier.args=["mcp"]' -c 'mcp_servers.nier.env_vars=["NIER_WORKER_TOKEN","NIER_AGENT_KEY","NIER_SOCKET"]' <&3 >>/w/7/out.jsonl 2>>/w/7/err.log"#);
         assert!(script.starts_with("mkfifo /w/7/in && exec 3<>/w/7/in && exec 4>&2 && exec /home/user/.local/bin/codex app-server --listen stdio:// "), "{script}");
         assert!(script.contains(r#"-c 'mcp_servers.nier.command="/opt/nier bin/nier"'"#), "{script}");
         assert!(script.contains(r#"-c 'mcp_servers.nier.args=["mcp"]'"#), "{script}");
         assert!(script.contains(r#"-c 'mcp_servers.nier.env_vars=["NIER_WORKER_TOKEN","NIER_AGENT_KEY","NIER_SOCKET"]'"#), "{script}");
         assert!(script.ends_with("<&3 >>/w/7/out.jsonl 2>>/w/7/err.log"), "{script}");
         assert!(!script.contains("tok"));
+    }
+
+    fn limits(access: Access) -> Limits {
+        Limits { access, network: false, writable: vec!["/t/topic".into()], deny_read: vec![] }
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_sub_agents_server_has_no_nier_tools_and_its_settings_are_quoted() {
+        let cfg = CodexConfig::new("codex".into(), "/w".into(), "/opt/nier".into(), "/sock".into());
+        let script = server_script(&cfg, Path::new("/w/sub-7"), Some((&limits(Access::Full), Path::new("/t/it's"))));
+        assert_eq!(script, r#"mkfifo /w/sub-7/in && exec 3<>/w/sub-7/in && exec 4>&2 && exec codex app-server --listen stdio:// -c agents.enabled=false -c 'web_search="disabled"' -c 'projects={"/t/it'\''s"={trust_level="trusted"}}' <&3 >>/w/sub-7/out.jsonl 2>>/w/sub-7/err.log"#);
+    }
+
+    #[test]
+    fn a_thread_names_a_sandbox_or_a_profile_and_never_both() {
+        let spec = |limits| WorkerSpec { cwd: "/t/topic".into(), limits, ..Default::default() };
+        assert_eq!(thread_params(&spec(None), None), json!({"cwd": "/t/topic", "approvalPolicy": "never", "sandbox": "danger-full-access"}));
+        assert_eq!(thread_params(&spec(Some(limits(Access::Full))), None), thread_params(&spec(None), None));
+        for access in [Access::Read, Access::Work] {
+            assert_eq!(thread_params(&spec(Some(limits(access))), None), json!({"cwd": "/t/topic", "approvalPolicy": "never", "permissions": "nier_sub"}));
+        }
     }
 
     #[test]

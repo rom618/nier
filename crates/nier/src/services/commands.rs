@@ -5,6 +5,7 @@ use crate::error::{ServiceError, ServiceResult};
 use serde::Serialize;
 use utoipa::ToSchema;
 use crate::services::ports::WorkerControl;
+use crate::services::usage::AboutCost;
 
 #[derive(Clone, Debug, Serialize, ToSchema)]
 pub struct CommandView {
@@ -56,6 +57,7 @@ async fn cost_note(state: &AppState, thread_id: i64) -> ServiceResult<String> {
         Ok(crate::services::usage::TopicCost::Points(points)) => Ok(format!("This topic cost {} points", points.round() as i64)),
         Ok(crate::services::usage::TopicCost::Share { account_pct, eur }) => Ok(format!("This topic cost {account_pct:.1}% of an account, {eur:.2} EUR over the last {} days", crate::services::stats::TOPIC_COST_DAYS)),
         Ok(crate::services::usage::TopicCost::Tokens { by_model, cache_read }) => Ok(tokens_note(&by_model, cache_read)),
+        Ok(crate::services::usage::TopicCost::About { costs, days }) => Ok(about_note(&costs, days)),
         Err(_) => Ok("The cost is not available right now".into()),
     }
 }
@@ -69,6 +71,22 @@ fn short_tokens(n: i64) -> String {
     };
     let text = format!("{:.1}", n as f64 / one);
     format!("{}{unit}", text.strip_suffix(".0").unwrap_or(&text))
+}
+
+fn about_note(costs: &[AboutCost], days: i64) -> String {
+    let said: Vec<String> = costs
+        .iter()
+        .map(|cost| match cost {
+            AboutCost::Money { usd } => format!("about ${usd:.2}"),
+            AboutCost::Share { engine, pct, money } => {
+                let of = if costs.len() > 1 { format!("an account ({engine})") } else { "an account".into() };
+                let money = money.as_ref().map(|(amount, currency)| format!(", {currency}{amount:.2}")).unwrap_or_default();
+                pct.map_or_else(|| format!("a share of {of} that is not known (price not known for a model it ran)"), |pct| format!("about {pct:.1}% of {of}{money}"))
+            }
+        })
+        .collect();
+    let over = if days == 1 { "day".to_string() } else { format!("{days} days") };
+    format!("This topic cost {} over the last {over}", said.join("; "))
 }
 
 fn tokens_note(by_model: &[(String, i64)], cache_read: i64) -> String {

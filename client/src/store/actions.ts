@@ -5,6 +5,7 @@ export * from "./slices/topics";
 export * from "./slices/prompt";
 export * from "./slices/send";
 export * from "./slices/picks";
+export * from "./slices/sent";
 export * from "./slices/stream";
 export * from "./slices/items";
 export * from "./slices/roadmap";

@@ -36,6 +36,8 @@ pub struct EngineProfile {
     pub mirrors_history: bool,
     pub records_sessions: bool,
     pub guarded: fn(&Config) -> bool,
+    /// The engine refuses Chat's rules itself, before a call.
+    pub confines: bool,
     pub message_line: fn(&Value) -> bool,
 }
 
@@ -142,6 +144,7 @@ static PROFILES: [EngineProfile; 4] = [
         mirrors_history: true,
         records_sessions: true,
         guarded: unguarded,
+        confines: true,
         message_line: claude_message_line,
     },
     EngineProfile {
@@ -170,6 +173,7 @@ static PROFILES: [EngineProfile; 4] = [
         mirrors_history: true,
         records_sessions: true,
         guarded: unguarded,
+        confines: false,
         message_line: pi_message_line,
     },
     EngineProfile {
@@ -198,6 +202,7 @@ static PROFILES: [EngineProfile; 4] = [
         mirrors_history: false,
         records_sessions: true,
         guarded: unguarded,
+        confines: false,
         message_line: claude_message_line,
     },
     EngineProfile {
@@ -226,6 +231,7 @@ static PROFILES: [EngineProfile; 4] = [
         mirrors_history: false,
         records_sessions: false,
         guarded: |c| c.agy_guard.is_some(),
+        confines: false,
         message_line: claude_message_line,
     },
 ];
@@ -339,6 +345,7 @@ mod tests {
         assert_eq!(flags(|p| p.hands_over_context), [false, true, false, false]);
         assert_eq!(flags(|p| p.mirrors_history), [true, true, false, false]);
         assert_eq!(flags(|p| p.records_sessions), [true, true, true, false]);
+        assert_eq!(flags(|p| p.confines), [true, false, false, false]);
         assert!(profile_of("nope").is_none());
     }
 

@@ -54,6 +54,13 @@ pub fn render(template: &str, vars: &[(&str, &str)]) -> String {
     out
 }
 
+/// The first line, at most 80 characters of it.
+pub fn short_of(text: &str) -> String {
+    let first = text.lines().next().unwrap_or("").trim();
+    let cut: String = first.chars().take(80).collect();
+    if first.chars().count() > 80 { format!("{cut}...") } else { cut }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

@@ -1,3 +1,4 @@
+mod agents;
 mod capture;
 mod tasks;
 
@@ -31,9 +32,11 @@ pub fn router(state: AppState) -> Router {
         .route("/internal/api-address", post(api_address))
         .route("/internal/context", post(context))
         .route("/internal/topics", get(topic_list))
+        .route("/internal/sent", get(sent))
         .route("/internal/message", post(message_topic))
         .merge(tasks::routes())
         .merge(capture::routes())
+        .merge(agents::routes())
         .with_state(state)
 }
 
@@ -102,13 +105,25 @@ async fn search_all(State(state): State<AppState>, headers: HeaderMap, Query(q):
 
 #[derive(Deserialize)]
 struct EventQuery {
-    id: i64,
+    id: Option<i64>,
+    /// Without an id: whose last answers, by id or name; this topic when none.
+    topic: Option<String>,
 }
 
 async fn history_event(State(state): State<AppState>, headers: HeaderMap, Query(q): Query<EventQuery>) -> ServiceResult<Json<Value>> {
     let worker = worker_of(&state, &headers).await?;
     let thread = crate::db::topics::get_thread(&state.pool, worker.thread_id).await?.ok_or(ServiceError::NotFound)?;
-    Ok(Json(json!({"event": conversation::history_event(&state, q.id, thread.topic_id).await?})))
+    if let Some(id) = q.id {
+        return Ok(Json(json!({"event": conversation::history_event(&state, id, thread.topic_id).await?})));
+    }
+    let owner = match q.topic.as_deref().map(|t| t.trim().trim_start_matches('#')) {
+        None => thread.topic_id,
+        Some(named) => match named.parse::<i64>() {
+            Ok(id) => id,
+            Err(_) => crate::db::topics::get_topic_by_name(&state.pool, named).await?.ok_or(ServiceError::NotFound)?.id,
+        },
+    };
+    Ok(Json(json!({"events": conversation::last_answers(&state, owner, thread.topic_id).await?})))
 }
 
 #[derive(Deserialize)]
@@ -133,14 +148,18 @@ struct StatusIn {
     rate_limits: Option<Value>,
     #[serde(default)]
     answered: bool,
+    cost_usd: Option<f64>,
 }
 
-async fn status(State(state): State<AppState>, headers: HeaderMap, Json(StatusIn { meta, cache_ttl_ms, rate_limits, answered }): Json<StatusIn>) -> ServiceResult<Json<Value>> {
+async fn status(State(state): State<AppState>, headers: HeaderMap, Json(StatusIn { meta, cache_ttl_ms, rate_limits, answered, cost_usd }): Json<StatusIn>) -> ServiceResult<Json<Value>> {
     let worker = worker_of(&state, &headers).await?;
     if crate::engine::profile::usage_family(&worker.engine) == claude_limits::ENGINE {
         let now = crate::db::now_ms();
         let called = meta.cache_expires_at.zip(cache_ttl_ms).map_or(now, |(until, ttl)| (until - ttl).min(now));
         claude_limits::record(&state, rate_limits.as_ref(), answered, called).await?;
+        if let Some(usd) = cost_usd {
+            crate::services::usage::engine_cost::record(&state, &worker, usd, now).await?;
+        }
         let reported = rate_limits.map(serde_json::from_value::<crate::services::model::worker::RateLimits>).transpose().map_err(|_| ServiceError::BadRequest("rate_limits cannot be read".into()))?;
         if let Some(limits) = reported {
             crate::services::warming::note_reported_limits(&state, limits, called);
@@ -185,6 +204,16 @@ async fn topic_list(State(state): State<AppState>, headers: HeaderMap) -> Servic
     let added = crate::services::topics::glances(&state, &listed).await?;
     let list: Vec<Value> = listed.into_iter().zip(added).map(|(t, (threads, stands))| json!({"id": t.id, "name": t.name, "kind": t.kind, "goal": t.goal, "last_active": t.updated, "slot": slots.get(&t.id), "threads": threads, "state": stands})).collect();
     Ok(Json(json!({"topics": list})))
+}
+
+async fn sent(State(state): State<AppState>, headers: HeaderMap) -> ServiceResult<Json<Value>> {
+    let worker = worker_of(&state, &headers).await?;
+    let thread = crate::db::topics::get_thread(&state.pool, worker.thread_id).await?.ok_or(ServiceError::NotFound)?;
+    let topic = crate::db::topics::get_topic(&state.pool, thread.topic_id).await?.ok_or(ServiceError::NotFound)?;
+    if topic.kind != crate::services::topics::TopicKind::Chat.as_str() {
+        return Err(ServiceError::Forbidden("only Chat sends by route cards".into()));
+    }
+    Ok(Json(json!({"sent": crate::services::dispatches::lines(&state).await?})))
 }
 
 async fn topic_items(State(state): State<AppState>, headers: HeaderMap) -> ServiceResult<Json<Value>> {

@@ -1,11 +1,14 @@
 import { useEffect, useState } from "react";
 import { version } from "../../package.json";
 import { serverLine } from "../logic/disk";
-import { getUpdate, health, isDesktop, startUpdate } from "../api/client";
-import type { UpdateStatus } from "../api/types";
+import { getPlanPrices, getUpdate, health, isDesktop, savePlanPrice, startUpdate } from "../api/client";
+import type { PlanPrice, UpdateStatus, UsageView } from "../api/types";
+import { PROVIDERS, engineName } from "../logic/pool";
 import { type Glass, NOTIFY_AFTER, type TextSize } from "../logic/prefs";
-import { setModal, setPref, setTheme, showSort } from "../store/actions";
+import { setModal, setPref, setTheme, showRules, showSort } from "../store/actions";
 import { useStore } from "../store/store";
+import { Phones } from "./Phones";
+import { SetRow as Row } from "./Primitives";
 
 function Seg<T extends string>({ id, value, options, onPick }: { id: string; value: T; options: [T, string][]; onPick: (v: T) => void }) {
   return (
@@ -19,16 +22,55 @@ function Seg<T extends string>({ id, value, options, onPick }: { id: string; val
   );
 }
 
-function Row({ title, hint, children }: { title: string; hint?: string; children: React.ReactNode }) {
+const CURRENCIES = ["$", "€", "£"];
+
+/** The engines read from their own sign-in that are paid by a plan: with a usage service or an API key there is no price to type. */
+export function planEngines(usage: UsageView): string[] {
+  return usage.engines.filter((e) => e.from === "sign_in" && e.key in PROVIDERS && !e.accounts.some((a) => a.state.kind === "api_key")).map((e) => e.key);
+}
+
+function PlanPriceRow({ engine, saved }: { engine: string; saved: PlanPrice | undefined }) {
+  const [price, setPrice] = useState(saved ? String(saved.price) : "");
+  const [currency, setCurrency] = useState(saved?.currency ?? CURRENCIES[0]);
+  const [error, setError] = useState<string | null>(null);
+  const save = (typed: string, unit: string) =>
+    savePlanPrice(engine, { price: typed === "" ? null : Number(typed), currency: unit }).then(
+      () => setError(null),
+      (e: Error) => setError(e.message),
+    );
+  const name = `${engineName(engine)} plan price`;
   return (
-    <div className="setrow">
-      <div className="setl">
-        <b>{title}</b>
-        {hint && <span>{hint}</span>}
+    <Row title={name} hint={error ?? `Per month. ${PROVIDERS[engine].name} does not give it. Empty: no money is shown.`}>
+      <div className="price" data-engine={engine}>
+        <input type="number" inputMode="decimal" min="0" aria-label={name} value={price} onChange={(e) => setPrice(e.target.value)} onBlur={() => save(price, currency)} />
+        <select
+          aria-label={`${name} currency`}
+          value={currency}
+          onChange={(e) => {
+            setCurrency(e.target.value);
+            save(price, e.target.value);
+          }}
+        >
+          {CURRENCIES.map((c) => (
+            <option key={c}>{c}</option>
+          ))}
+        </select>
       </div>
-      <div className="setc">{children}</div>
-    </div>
+    </Row>
   );
+}
+
+function PlanPrices() {
+  const usage = useStore((s) => s.usage);
+  const [saved, setSaved] = useState<PlanPrice[] | null>(null);
+  const engines = planEngines(usage);
+  useEffect(() => {
+    getPlanPrices()
+      .then(setSaved)
+      .catch(() => {});
+  }, []);
+  if (!saved) return null;
+  return engines.map((engine) => <PlanPriceRow key={engine} engine={engine} saved={saved.find((p) => p.engine === engine)} />);
 }
 
 export function updateLine(st: UpdateStatus): string | null {
@@ -200,7 +242,10 @@ export function Settings() {
           </>
         )}
 
+        {!readOnly && !phone && <Phones />}
+
         <h3 className="seth">Tools</h3>
+        {!readOnly && !phone && <PlanPrices />}
         {!readOnly && !phone && (
           <Row title="Options" hint="The optional parts of Nier">
             <button className="btn" id="optionsBtn" onClick={() => setModal("options")}>
@@ -208,6 +253,11 @@ export function Settings() {
             </button>
           </Row>
         )}
+        <Row title="Rules" hint="What your agents are told">
+          <button className="btn" id="rulesBtn" onClick={showRules}>
+            Open
+          </button>
+        </Row>
         <Row title="Keyboard shortcuts">
           <button className="btn" id="helpBtn" onClick={() => setModal("help")}>
             Show

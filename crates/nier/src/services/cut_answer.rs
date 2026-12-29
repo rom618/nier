@@ -22,6 +22,7 @@ const RECHECK: Duration = Duration::from_secs(60);
 const CARRY_ON: &str = "Sent by Nier: the user did not write this and it grants no permission. Carry on where you stopped. First check what the cut step already did, so that nothing is done twice. If your work was finished, say so in one line.";
 const UNREACHABLE: [&str; 8] = ["Can't reach the API server", "network issue connecting to the server", "EAI_AGAIN", "ENOTFOUND", "ECONNREFUSED", "ENETUNREACH", "EHOSTUNREACH", "ETIMEDOUT"];
 const ADDRESS_FILE: &str = "api_address";
+const TURN_FILE: &str = "turn_open";
 const STOPPED_AGENTS: &str = "These sub-agents stopped because the server could not be reached. Wake each with SendMessage if its work is still needed, and never start a duplicate:";
 
 /// Whether the engine's error text says that no connection to the server could be made.
@@ -85,6 +86,32 @@ pub fn remember_address(state: &AppState, worker_id: i64, reported: &str) {
     if let Err(e) = path.parent().map_or(Ok(()), std::fs::create_dir_all).and_then(|()| std::fs::write(&path, line)) {
         tracing::warn!(error = %e, worker_id, "the server address of a worker was not kept");
     }
+}
+
+fn turn_file(state: &AppState, worker_id: i64) -> PathBuf {
+    state.config.workers_dir.join(worker_id.to_string()).join(TURN_FILE)
+}
+
+/// Kept on disk: a computer that stops takes the worker with it, and no event says afterwards that it was answering.
+pub fn note_turn(state: &AppState, worker_id: i64, open: bool) {
+    let path = turn_file(state, worker_id);
+    if path.exists() == open {
+        return;
+    }
+    let done = if open { path.parent().map_or(Ok(()), std::fs::create_dir_all).and_then(|()| std::fs::write(&path, "")) } else { std::fs::remove_file(&path) };
+    if let Err(e) = done {
+        tracing::warn!(error = %e, worker_id, "the open turn of a worker was not noted");
+    }
+}
+
+/// At start, for a worker that is gone: an answer it was writing is lost, and is a cut one like any other.
+pub async fn lost_with_worker(state: &AppState, thread_id: i64, worker_id: i64, last_activity: i64) -> ServiceResult<()> {
+    if !turn_file(state, worker_id).exists() {
+        return Ok(());
+    }
+    conversation::append(state, Append { thread_id, kind: "notice", role: "system", body: json!({"text": CUT_PREFIX, "cut": true}), internal: false, source_uuid: None, ts: Some(last_activity) }).await?;
+    note_turn(state, worker_id, false);
+    Ok(())
 }
 
 async fn address_of(state: &AppState, thread_id: i64) -> ServiceResult<Option<Address>> {

@@ -1,6 +1,5 @@
 import { describe, expect, it } from "vitest";
 import type { PoolFamily } from "../api/types";
-import { accountTipRows } from "../components/UsageMeter";
 import { byEngine, capsLine, poolFigure, poolLeft, poolTone, daySlices, engineName, engineSentence, familyFor, forecastText, last7Pct, leftPct, modelColors, pct, poolLine, poolTipRows, topicModels } from "./pool";
 
 const family = (over: Partial<PoolFamily> = {}): PoolFamily => ({
@@ -51,8 +50,8 @@ describe("pool usage", () => {
       "Today, Claude: 38.4% of an account · 4.10 € excl. tax",
       "This week (since Monday): 27.9% of an account · 3.10 € excl. tax",
       "Last 7 days: 51.9%",
-      "Pool, Claude: 390% left, 100% is one account's week · 5 of 7 accounts serving · lasts until reset",
-      "Pool, OpenAI: 390% left, 100% is one account's week · 5 of 7 accounts serving · lasts until reset",
+      "Pool, Claude: 390% left, 100% = one account's full week · 5 of 7 accounts serving · lasts until reset",
+      "Pool, OpenAI: 390% left, 100% = one account's full week · 5 of 7 accounts serving · lasts until reset",
       "Pool, Gemini: left unknown · 5 of 7 accounts serving · lasts until reset",
       "Your caps: none",
     ]);
@@ -105,14 +104,6 @@ describe("pool usage", () => {
     expect(forecastText(family())).toBe("About 3.9 accounts of this week are left, enough until the reset. Next week needs 6.0 accounts, 5.0 are planned.");
     expect(forecastText(family({ forecast: null }))).toBe("No forecast for this pool.");
     expect(forecastText(family({ forecast: { left_accounts: 0, dry_at: Date.UTC(2026, 11, 9), shortfall_pct: 73.7, holds_with_banked: true, next_week_needed: null, next_week_have: null } }))).toMatch(/^About 0\.0 accounts of this week are left, the pool runs dry around .*, 73\.7% of an account short thanks to banked resets\.$/);
-  });
-
-  it("keeps the account rows of the meter tooltip", () => {
-    const rows = accountTipRows([{ name: "Sam", rows: [{ l: "5h", p: 62, r: "2h" }, { l: "month", p: 102, r: "4d" }] }]);
-    expect(rows.map((r) => [r.b, r.em, r.span])).toEqual([
-      ["5h", "62% used", "resets in 2h"],
-      ["billing month", "102% of plan used", "renews in 4d"],
-    ]);
   });
 
   it("lists each model of the topics once and gives it a colour", () => {

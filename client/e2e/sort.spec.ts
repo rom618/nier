@@ -85,18 +85,12 @@ test.describe("sort, engine and usage", () => {
     await expect(page.locator(".chead .tag.eng")).toHaveCount(0);
   });
 
-  test("usage bars show 5h and 7d per account, month in the tooltip", async ({ page, isMobile }) => {
+  test("the usage hover gives each account's 5 hours and week left and its plan month", async ({ page, isMobile }) => {
     await start(page);
-    if (isMobile) {
-      await expect(page.locator("#ustrip .ub")).toHaveCount(4);
-      await page.locator("#ustrip").click();
-    } else {
-      await expect(page.locator(".ua").first().locator(".ubr")).toHaveCount(2);
-      await page.locator(".ua").first().hover();
-    }
-    await expect(page.locator("#utip")).toContainText("7d41% used");
-    await expect(page.locator("#utip")).toContainText("billing month102% of plan used");
-    await expect(page.locator("#utip")).toContainText("renews in 4d 13h");
+    if (isMobile) await page.locator("#ustrip").click();
+    else await page.locator("#uhead").hover();
+    await expect(page.locator('#utip tr[data-account="Sam"]')).toContainText(/38%resets in 2h \d+m59%resets in 4d \d+h102%/);
+    await expect(page.locator("#utip th")).toHaveText(["Account", "5 hours left", "Week left", "Plan month used"]);
   });
 });
 

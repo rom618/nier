@@ -60,6 +60,13 @@ pub struct PairView {
     pub expires: i64,
 }
 
+#[derive(Serialize, ToSchema)]
+pub struct PhonesView {
+    pub on: bool,
+    pub os: String,
+    pub phones: Vec<PhoneRow>,
+}
+
 pub fn computer_only(person: &Person) -> ServiceResult<()> {
     if person.session != auth::CLIENT_SESSION {
         return Err(ServiceError::Forbidden("only the computer manages phones".into()));
@@ -139,8 +146,9 @@ pub async fn admit(state: &AppState, id: i64, from: Option<IpAddr>) -> ServiceRe
     Ok(())
 }
 
-pub async fn list(state: &AppState) -> ServiceResult<Vec<PhoneRow>> {
-    Ok(q::list(&state.pool, now_ms() - auth::PHONE_UNUSED_MS).await?)
+pub async fn list(state: &AppState) -> ServiceResult<PhonesView> {
+    let phones = q::list(&state.pool, now_ms() - auth::PHONE_UNUSED_MS).await?;
+    Ok(PhonesView { on: state.config.phone_address().is_some(), os: std::env::consts::OS.into(), phones })
 }
 
 pub async fn remove(state: &AppState, id: i64) -> ServiceResult<()> {

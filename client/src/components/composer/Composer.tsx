@@ -12,6 +12,7 @@ import { findThread } from "../../logic/threads";
 import { useCaps, useCurrent, useCurrentAgents, useFirstTopic, useFormsElsewhere } from "../../store/selectors";
 import { set, useStore } from "../../store/store";
 import { IconAttach, IconSend } from "../Icon";
+import { NoAccountLine } from "../EngineMeter";
 import { MetaChip } from "../MetaMenu";
 import { Outbox } from "../Rail";
 import { Prompt, usePrompt } from "../Prompt";
@@ -175,6 +176,7 @@ export function Composer() {
       <Outbox />
       <FormElsewhere />
       <Prompt />
+      <NoAccountLine />
       <ComposerMeta mode={cur?.topic.perm_mode ?? "auto"} shell={shell} detail={detail} stashed={stashed} ultra={isUltrathink(value)} jumpArmed={jumpArmed} />
       <div className="cbw">
         {ac && <AcList ac={ac} pick={pick} />}

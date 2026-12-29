@@ -1,0 +1,1 @@
+Before a merge, the change is read in full by an agent that did not write it, or by the main conversation, and its tests are run again. What the review finds is fixed first. A change of a few lines in one file may skip this.

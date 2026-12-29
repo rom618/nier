@@ -71,10 +71,12 @@ pub async fn accept_message(state: &AppState, thread_id: i64, text: &str, origin
         _ => {}
     }
     let outbox = match origin {
-        Origin::Person => crate::services::items::take_outbox_block(state, thread.topic_id).await?,
+        Origin::Person => crate::services::items::take_outbox_block(state, thread.topic_id, thread_id).await?,
         Origin::App => None,
     };
+    let kept = crate::services::notes::due(state, thread.topic_id, text).await?;
     let release = |rows: &Option<(String, Vec<crate::db::items::ItemRow>)>| {
+        state.lanes.release(&kept);
         if let Some((_, rows)) = rows {
             state.lanes.release(rows);
         }
@@ -87,7 +89,8 @@ pub async fn accept_message(state: &AppState, thread_id: i64, text: &str, origin
         Some((_, rows)) => crate::services::items::results_parts(rows),
         None => (None, None),
     };
-    let notes: Vec<&str> = [context, ran.as_deref()].into_iter().flatten().collect();
+    let noted = crate::services::notes::block(&kept);
+    let notes: Vec<&str> = [context, ran.as_deref(), noted.as_deref()].into_iter().flatten().collect();
     let sent = message_parts(&own, answers.as_deref(), &notes);
     let sent_text = (sent != text).then_some(sent);
     if let Some((block, rows)) = &outbox
@@ -96,6 +99,7 @@ pub async fn accept_message(state: &AppState, thread_id: i64, text: &str, origin
         release(&outbox);
         return Err(e);
     }
+    crate::services::notes::show(state, thread_id, &kept).await.inspect_err(|_| release(&outbox))?;
     let appended = if from_held {
         crate::services::delivery::append_flush_ids(state, thread_id, text, sent_text.as_deref(), outbox.is_some(), client_ids).await
     } else {
@@ -115,6 +119,8 @@ pub async fn accept_message(state: &AppState, thread_id: i64, text: &str, origin
     };
     if duplicate {
         release(&outbox);
+    } else {
+        crate::services::notes::delivered(state, &kept, event.id).await?;
     }
     Ok(Accepted { event, sent_text: sent_text.unwrap_or_else(|| text.to_string()), outbox: if duplicate { None } else { outbox.map(|(_, rows)| rows) }, duplicate })
 }

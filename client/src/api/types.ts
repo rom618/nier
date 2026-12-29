@@ -6,6 +6,9 @@ type With<T, N> = Omit<T, keyof N> & N;
 export type HealthOut = G.HealthOut;
 export type BootHealthOut = G.BootHealthOut;
 export type BootStep = G.BootStep;
+export type PhoneRow = G.PhoneRow;
+export type PairView = G.PairView;
+export type PhonesView = G.PhonesView;
 export type HealthPhase = G.HealthPhase;
 export type UpdatePhase = G.Phase;
 export type UpdateState = G.UpdateState;
@@ -37,6 +40,7 @@ export interface Thread {
   model?: string | null;
   effort?: string | null;
   model_effective?: string | null;
+  read_at?: number | null;
   effort_effective?: string | null;
   pending?: boolean;
   bg?: number;
@@ -71,7 +75,7 @@ export type ModelOut = With<G.ModelOut, { applies: "now" | "after_turn" | "next_
 export type WorkerSnapshot = With<G.WorkerSnapshot, { state: WorkerState; meta?: WorkerMeta | null; hold?: boolean }>;
 export type NewTopicIn = G.CreateTopic;
 
-export type EventKind = "user_text" | "assistant_text" | "tool_call" | "tool_result" | "shell_output" | "chip" | "system" | "flow" | "results" | "marker";
+export type EventKind = "user_text" | "assistant_text" | "tool_call" | "tool_result" | "shell_output" | "chip" | "system" | "flow" | "results" | "marker" | "note";
 export type AppSender = G.AppSender;
 export type Delivery = "sending" | "queued" | "delivered" | "failed";
 
@@ -98,6 +102,7 @@ export interface EventBodies {
   system: SystemBody;
   flow: FlowBody;
   results: ResultsBody;
+  note: { text: string };
   marker: MarkerBody;
 }
 
@@ -181,7 +186,7 @@ export type DiskView = G.DiskView;
 export type SlotsView = G.SlotsView;
 export type ActivityTool = G.ActivityTool;
 export type Activity = G.ActivityView;
-export type SubAgent = With<G.SubAgentView, { state: "running" | "done" | "failed" | "stopped"; kind?: "agent" | "shell" }>;
+export type SubAgent = With<G.SubAgentView, { state: "queued" | "running" | "done" | "failed" | "stopped"; kind?: "agent" | "shell" }>;
 export type ProposalView = With<G.ProposalView, { subject?: string }>;
 export type SubAgentStep = G.Step;
 
@@ -201,13 +206,13 @@ export type StreamMessage =
   | { type: "lagged"; data: number }
   | { type: "slots"; data: SlotsView }
   | { type: "topics"; data: Record<string, never> }
+  | { type: "visit"; data: { thread_id: number; read_at: number } }
   | { type: "phone"; data: { name: string } }
   | { type: "held"; data: { thread_id: number; items: Held[] } }
   | { type: "delivery"; data: { thread_id: number; event_id: number; state: Delivery | "read"; error?: string | null } };
 
 export type TaskLine = G.TaskLine;
-export type UsageRow = { l: string; p: number; r: string };
-export type UsageAccount = { name: string; rows: UsageRow[]; notes?: string[] };
+export type Dispatch = G.Dispatch;
 export type PoolCap = G.PoolCap;
 export type PoolForecast = With<G.PoolForecast, { dry_at: number | null; shortfall_pct: number | null; next_week_needed: number | null; next_week_have: number | null }>;
 export type PoolDay = G.PoolDay;
@@ -216,8 +221,10 @@ export type PoolFamily = With<G.PoolFamily, { forecast: PoolForecast | null; why
 type Nulls<T> = { [K in keyof T]-?: Exclude<T[K], undefined> };
 export type LimitWindow = Nulls<G.LimitWindow>;
 export type AccountState = G.AccountState;
+export type OutReason = G.OutReason;
+export type OutAccount = Nulls<G.OutAccount>;
 export type AccountUsage = With<Nulls<G.AccountUsage>, { windows: LimitWindow[] }>;
-export type EngineUsage = With<Nulls<G.EngineUsage>, { accounts: AccountUsage[]; pool: PoolFamily | null }>;
+export type EngineUsage = With<Nulls<G.EngineUsage>, { accounts: AccountUsage[]; pool: PoolFamily | null; out: OutAccount[] }>;
 export type UsageView = With<G.UsageView, { engines: EngineUsage[] }>;
 type Counted = { tokens?: number | null; cache_read_tokens?: number | null };
 export type StatsModel = With<Nulls<G.StatsModel>, Counted>;
@@ -228,7 +235,7 @@ export type StatsAccountUse = With<Nulls<G.StatsAccountUse>, { plan: StatsPlan |
 export type StatsShared = With<G.StatsShared, { forecast: PoolForecast | null; why: string | null }>;
 export type StatsDay = With<Nulls<G.StatsDay>, Counted & { topics: StatsDayTopic[] }>;
 export type StatsTopic = With<Nulls<G.StatsTopic>, Counted & { models: StatsModel[] | null }>;
-export type StatsGroup = With<Nulls<G.StatsGroup>, Counted & { days: StatsDay[]; topics: StatsTopic[]; outside: StatsOutside[]; shared: StatsShared | null; accounts: StatsAccountUse[] }>;
+export type StatsGroup = With<Nulls<G.StatsGroup>, Counted & { about?: G.StatsAbout | null; warms?: boolean | null; days: StatsDay[]; topics: StatsTopic[]; outside: StatsOutside[]; shared: StatsShared | null; accounts: StatsAccountUse[] }>;
 export type StatsPage = With<G.StatsPage, { groups: StatsGroup[] }>;
 export type StatsView = { model: "stats"; page: StatsPage };
 
@@ -263,3 +270,9 @@ export type Roadmap = G.Roadmap;
 export type OptionView = G.OptionView;
 export type OptionsView = G.OptionsView;
 export type OptionIn = G.OptionIn;
+
+export type ToldRule = G.ToldRule;
+export type ToldRules = G.ToldRules;
+export type ToldIn = G.ToldIn;
+export type PlanPrice = G.PlanPrice;
+export type PlanPriceIn = G.PlanPriceIn;

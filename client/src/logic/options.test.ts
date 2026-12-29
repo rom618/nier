@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { OptionView } from "../api/types";
-import { changeLine, formTitle, hasUnseen, optionRows, savesOf, sections, setEvery } from "./options";
+import { applyLabel, changeLine, formTitle, hasUnseen, optionRows, savesOf, sections, seenOf, setEvery } from "./options";
 
 const option = (id: string, over: Partial<OptionView> = {}): OptionView => ({ id, group: "Engines", name: id, description: id, default: true, ticked: true, shown: true, unavailable: null, set_by: null, ...over });
 const web = { desktop: false, notify: true };
@@ -55,6 +55,24 @@ describe("what confirming sends", () => {
     ]);
   });
 
+  it("leaving marks what was shown as seen and changes nothing", () => {
+    expect(seenOf(list)).toEqual([
+      { id: "unseen", body: {} },
+      { id: "fixed", body: {} },
+    ]);
+  });
+
+  it("the button says what it does", () => {
+    expect(applyLabel(list, {})).toBe("Done");
+    expect(applyLabel(list, { changed: false })).toBe("Save 1 change");
+    expect(applyLabel(list, { changed: false, seen: false })).toBe("Save 2 changes");
+  });
+
+  it("counts and names a row that stays ticked with another list", () => {
+    expect(applyLabel(list, {}, ["same"])).toBe("Save 1 change");
+    expect(changeLine(rows([option("a")]), {}, ["a"])).toBe("Changes: a.");
+  });
+
   it("names what is added and removed", () => {
     expect(changeLine(list, {})).toBe("Nothing changes.");
     expect(changeLine(rows([option("a", { ticked: false }), option("b")]), { a: true, b: false })).toBe("Adds: a. Removes: b.");
@@ -62,5 +80,14 @@ describe("what confirming sends", () => {
 
   it("all, none and defaults leave the locked rows alone", () => {
     expect(setEvery(list, () => false)).toEqual({ seen: false, changed: false, unseen: false });
+  });
+});
+
+describe("coding rules in the form", () => {
+  const form = rows([option("codex"), option("coding", { ticked: false, default: false }), option("coding-batches", { ticked: false, default: false, shown: false })]);
+
+  it('are never chosen by "All", and are left out by "None"', () => {
+    expect(setEvery(form, () => true)).toEqual({ codex: true });
+    expect(setEvery(form, () => false)).toEqual({ codex: false, coding: false, "coding-batches": false });
   });
 });

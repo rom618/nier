@@ -178,6 +178,7 @@ pub async fn topic_block(state: &AppState, topic: &q::TopicRow, thread_id: i64, 
     let items = crate::services::item_wait::todo_marks(state, topic.id, BLOCK_ITEMS, &listed.ids).await?;
     let open_total = (q::open_todo_total(&state.pool, topic.id).await? - listed.ids.len() as i64).max(items.len() as i64);
     let chat_topics = if chat { Some(chat_lines(state).await?) } else { None };
+    let sent = if chat { crate::services::dispatches::unfinished_lines(state).await? } else { Vec::new() };
     Ok(crate::services::bootstrap::TopicBlock {
         name: topic.name.clone(),
         id: topic.id,
@@ -193,6 +194,8 @@ pub async fn topic_block(state: &AppState, topic: &q::TopicRow, thread_id: i64, 
         open_tasks: listed.open_tasks,
         task_lines: listed.lines,
         chat_topics,
+        rules: crate::services::rules::chosen(state).await?,
+        sent,
     })
 }
 

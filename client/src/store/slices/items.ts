@@ -1,10 +1,10 @@
 import { type Item, type ItemAnswerIn } from "../../api/types";
-import { type Pick, closedLine } from "../../logic/outbox";
+import { type Pick, closedLine, waitingToSend } from "../../logic/outbox";
 import * as api from "../../api/client";
 import { forPerson } from "../../logic/closed";
 import { isForm, released } from "../../logic/formHold";
 import { routeItem } from "../../logic/itemRef";
-import { currentTopicId } from "../selectors";
+import { adminWordsOf, currentTopicId } from "../selectors";
 import { getState, set } from "../store";
 import { fail, localEvent, openThread, openWaitItem, toast } from "./nav";
 import { showSide } from "./side";
@@ -127,7 +127,7 @@ export async function commitAnswer(item: Item, pick: Pick, payload?: ItemAnswerI
     set((st) => ({ items: st.items.filter((i) => i.id !== item.id) }));
   }
   const closed = { line: closedLine(item, pick), fail: false, blocking: item.blocking, log: [] as string[] };
-  if (currentTopicId(getState()) === item.topic_id && (item.kind === "permission" || item.kind === "question")) {
+  if (currentTopicId(getState()) === item.topic_id && (item.kind === "permission" || item.kind === "question") && !(after && waitingToSend(after))) {
     const ev = getState().events[item.thread_id] ?? [];
     if (!ev.some((e) => e.kind === "flow" && e.body.item_id === item.id)) {
       localEvent(item.thread_id, "flow", { item_id: item.id, line: closed.line, state: "sent" }, "system");
@@ -143,7 +143,7 @@ export async function runScript(item: Item) {
     applyItem(await api.runItem(item.id));
   } catch (e) {
     const status = e instanceof api.ApiError ? e.status : 0;
-    const note = status === 409 && item.sudo ? "needs the system password dialog, not available yet" : fail(e);
+    const note = status === 409 && item.sudo ? adminWordsOf(getState()).unavailable : fail(e);
     set((s) => ({ itemNote: { ...s.itemNote, [item.id]: note } }));
   }
 }

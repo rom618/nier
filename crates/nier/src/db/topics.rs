@@ -55,6 +55,8 @@ pub struct ThreadRow {
     pub engine: String,
     pub model: Option<String>,
     pub effort: Option<String>,
+    /// When the person last had this conversation in front of them.
+    pub read_at: Option<i64>,
 }
 
 macro_rules! topic_select {
@@ -65,7 +67,7 @@ macro_rules! topic_select {
 
 macro_rules! thread_select {
     ($tail:literal) => {
-        concat!("SELECT id, topic_id, parent_thread_id, title, state, depth, created, archived, engine, model, effort FROM threads ", $tail)
+        concat!("SELECT id, topic_id, parent_thread_id, title, state, depth, created, archived, engine, model, effort, read_at FROM threads ", $tail)
     };
 }
 

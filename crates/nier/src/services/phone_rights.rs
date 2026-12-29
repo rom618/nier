@@ -4,7 +4,7 @@ use crate::error::{ServiceError, ServiceResult};
 use crate::services::auth::Person;
 use crate::services::items::ItemAnswer;
 use crate::services::pending::{ALLOW_ALWAYS, AnswerIn};
-use crate::services::{form_view, held, proposals, scratch_sweep, topic_files};
+use crate::services::{form_view, held, scratch_sweep, topic_files};
 use serde_json::Value;
 
 /// Every route a limited phone may call, for what stops when the phone is removed; a route that is not here is refused.
@@ -13,6 +13,7 @@ pub const ALLOWED: &[(&str, &str)] = &[
     ("GET", "/api/stream"),
     ("GET", "/api/topics"),
     ("GET", "/api/chat"),
+    ("GET", "/api/chat/sent"),
     ("GET", "/api/workers"),
     ("GET", "/api/items"),
     ("GET", "/api/items/closed"),
@@ -21,6 +22,7 @@ pub const ALLOWED: &[(&str, &str)] = &[
     ("GET", "/api/slots"),
     ("GET", "/api/engines"),
     ("GET", "/api/update"),
+    ("GET", "/api/rules"),
     ("GET", "/api/roadmap"),
     ("GET", "/api/search"),
     ("GET", "/api/search/all"),
@@ -60,6 +62,10 @@ pub const ALLOWED: &[(&str, &str)] = &[
     ("POST", "/api/items/{id}/answer"),
     ("POST", "/api/items/{id}/undo"),
     ("POST", "/api/items/{id}/dismiss"),
+    ("POST", "/api/sort/proposals/{id}/accept"),
+    ("POST", "/api/sort/proposals/{id}/refuse"),
+    ("POST", "/api/sort/accept-all"),
+    ("POST", "/api/sort/applied/{id}/undo"),
     ("POST", "/api/pending/{id}/answer"),
     ("POST", "/api/threads/{id}/messages"),
     ("POST", "/api/threads/{id}/messages/{event_id}/retry"),
@@ -150,9 +156,7 @@ pub async fn item_answer(state: &AppState, person: &Person, id: i64, a: &ItemAns
     words(person, choice.iter().chain(note).chain(also).chain(text).chain(answered).map(String::as_str))?;
     let Some(item) = items::get(&state.pool, id).await? else { return Ok(()) };
     let choice = a.choice.as_deref();
-    let applies = choice == Some("accept") && proposals::applies(&item);
-    let removes = choice == Some("remove") && scratch_sweep::is_worktree_question(&item);
-    refuse_if(person, applies || removes)?;
+    refuse_if(person, choice == Some("remove") && scratch_sweep::is_worktree_question(&item))?;
     let Some(pending_id) = item.pending_id else { return Ok(()) };
     match pending::get(&state.pool, pending_id).await? {
         Some(row) => permission(person, &row.payload_json, choice, None),

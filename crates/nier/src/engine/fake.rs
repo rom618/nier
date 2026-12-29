@@ -22,6 +22,7 @@ pub struct FakeEngine {
     handoff_delay_ms: AtomicU64,
     block_start: std::sync::atomic::AtomicBool,
     not_ready: std::sync::atomic::AtomicBool,
+    refused_starts: AtomicU64,
     start_delay_ms: AtomicU64,
     hold_start: std::sync::atomic::AtomicBool,
     hold_turn_end: std::sync::atomic::AtomicBool,
@@ -36,6 +37,7 @@ pub struct FakeEngine {
     clear_delay_ms: AtomicU64,
     saved_positions: Mutex<HashMap<String, Vec<u64>>>,
     attach_fails: Mutex<HashSet<String>>,
+    applied: Mutex<Option<Applied>>,
 }
 
 impl FakeEngine {
@@ -96,6 +98,10 @@ impl FakeEngine {
         self.no_echo.store(no_echo, Ordering::SeqCst);
     }
 
+    pub fn set_applied(&self, applied: Option<Applied>) {
+        *self.applied.lock().unwrap() = applied;
+    }
+
     pub fn set_silent(&self, silent: bool) {
         self.silent.store(silent, Ordering::SeqCst);
     }
@@ -114,6 +120,11 @@ impl FakeEngine {
 
     pub fn set_not_ready(&self, v: bool) {
         self.not_ready.store(v, Ordering::SeqCst);
+    }
+
+    /// How many starts `set_not_ready` refused.
+    pub fn refused_starts(&self) -> u64 {
+        self.refused_starts.load(Ordering::SeqCst)
     }
 
     pub fn set_hold_turn_end(&self, v: bool) {
@@ -203,6 +214,7 @@ impl Engine for FakeEngine {
             return Err(EngineError::StartBlocked);
         }
         if self.not_ready.load(Ordering::SeqCst) {
+            self.refused_starts.fetch_add(1, Ordering::SeqCst);
             return Err(EngineError::NotReady(45));
         }
         let (tx, rx) = mpsc::channel(256);
@@ -325,6 +337,10 @@ impl Engine for FakeEngine {
         self.workers.lock().unwrap().get(&handle.name).is_some_and(|w| w.alive)
     }
 
+    async fn applied(&self, _handle: &WorkerHandle) -> Option<Applied> {
+        self.applied.lock().unwrap().clone()
+    }
+
     async fn session_id(&self, handle: &WorkerHandle) -> Option<String> {
         let workers = self.workers.lock().unwrap();
         let w = workers.get(&handle.name)?;
@@ -333,6 +349,10 @@ impl Engine for FakeEngine {
             Some(r) => r.session.clone(),
             None => format!("session-{}", handle.name),
         })
+    }
+
+    async fn process(&self, handle: &WorkerHandle) -> Option<u32> {
+        self.alive(handle).await.then_some(1)
     }
 
     async fn context(&self, handle: &WorkerHandle, _cwd: &Path) -> Option<ContextRead> {

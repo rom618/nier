@@ -2,7 +2,7 @@ use crate::AppState;
 use crate::error::ServiceResult;
 use crate::http::auth;
 use crate::services::auth::{PHONE_COOKIE, PHONE_UNUSED_MS, Person};
-use crate::services::phones::{self, PairView, PhoneRow};
+use crate::services::phones::{self, PairView, PhonesView};
 use axum::extract::{Path, State};
 use axum::http::{HeaderMap, StatusCode};
 use axum::{Extension, Json};
@@ -33,8 +33,8 @@ pub async fn connect(State(state): State<AppState>, headers: HeaderMap, jar: Coo
     Ok((jar.add(cookie(&state, key)), StatusCode::NO_CONTENT))
 }
 
-#[utoipa::path(get, path = "/api/phones", responses((status = 200, body = Vec<PhoneRow>), (status = 403, description = "not the computer's own key")))]
-pub async fn list(State(state): State<AppState>, Extension(person): Extension<Person>) -> ServiceResult<Json<Vec<PhoneRow>>> {
+#[utoipa::path(get, path = "/api/phones", responses((status = 200, body = PhonesView), (status = 403, description = "not the computer's own key")))]
+pub async fn list(State(state): State<AppState>, Extension(person): Extension<Person>) -> ServiceResult<Json<PhonesView>> {
     phones::computer_only(&person)?;
     Ok(Json(phones::list(&state).await?))
 }

@@ -29,6 +29,7 @@ pub struct Lanes {
     pending: Mutex<HashMap<i64, usize>>,
     held_taken: Mutex<HashSet<i64>>,
     flushing: AtomicUsize,
+    answered: Mutex<HashMap<(i64, Option<i64>), u64>>,
 }
 
 impl Lanes {
@@ -49,6 +50,18 @@ impl Lanes {
         if let Some(n) = map.get_mut(&thread_id) {
             *n = n.saturating_sub(1);
         }
+    }
+
+    /// Numbers the answers of a thread, so that only the wait of the latest one sends.
+    pub fn answered(&self, thread: (i64, Option<i64>)) -> u64 {
+        let mut map = lock(&self.answered);
+        let n = map.entry(thread).or_insert(0);
+        *n += 1;
+        *n
+    }
+
+    pub fn latest_answer(&self, thread: (i64, Option<i64>)) -> u64 {
+        lock(&self.answered).get(&thread).copied().unwrap_or(0)
     }
 
     pub fn claim_free(&self, rows: Vec<ItemRow>) -> Vec<ItemRow> {
@@ -312,18 +325,17 @@ pub async fn retry(state: &AppState, thread_id: i64, event_id: i64) -> ServiceRe
     let body: Value = serde_json::from_str(&row.body_json).unwrap_or(Value::Null);
     let text = body.get("text").and_then(Value::as_str).unwrap_or("").to_string();
     let sent_text = body.get("sent_text").and_then(Value::as_str).map(str::to_string);
-    let outbox = if body.get("outbox").and_then(Value::as_bool) == Some(true) {
-        let thread = crate::db::topics::get_thread(&state.pool, thread_id).await?.ok_or(ServiceError::NotFound)?;
-        crate::services::items::take_outbox_block(state, thread.topic_id).await?.map(|(_, rows)| rows)
+    let (sent, outbox) = if body.get("outbox").and_then(Value::as_bool) == Some(true) {
+        crate::services::item_answers::retried(state, thread_id, event_id, &text, sent_text.as_deref()).await?
     } else {
-        None
+        (sent_text.unwrap_or(text), None)
     };
     if let Err(e) = crate::db::echoes::clear_repair(&state.pool, event_id).await {
         tracing::warn!(error = %e, event_id, "repair marks not cleared before a retry");
     }
     state.clear_hold(thread_id);
     publish(state, thread_id, event_id, "queued", None).await;
-    enqueue(state, thread_id, Job::Message { event_id, text: sent_text.unwrap_or(text), outbox });
+    enqueue(state, thread_id, Job::Message { event_id, text: sent, outbox });
     Ok(())
 }
 

@@ -13,16 +13,20 @@ import { ImageStrip } from "./Images";
 import { imagePaths, splitImages } from "../logic/images";
 import { findThread } from "../logic/threads";
 import { blockKeyOf, hitPlace } from "../logic/searchAll";
+import { visitedSince } from "../logic/sent";
 import type { OpenTarget, ShellOutputBody } from "../api/types";
 
-function OpenChip({ text, open }: { text: string; open: OpenTarget }) {
+function OpenChip({ text, open, at, thread }: { text: string; open: OpenTarget; at: number; thread: number | null }) {
+  const visited = useStore((s) => visitedSince(s.topics.find((t) => t.id === open.topic_id), thread, at));
   const label = `Open ${hitPlace({ topic_name: open.topic, thread_title: open.thread ?? null })}`;
   return (
     <div className="chip opens">
       <span>{text}</span>
-      <Btn small data-act="open-topic" title={label} onClick={() => void openTarget(open)}>
-        <span>{label}</span>
-      </Btn>
+      {!visited && (
+        <Btn small data-act="open-topic" title={label} onClick={() => void openTarget(open)}>
+          <span>{label}</span>
+        </Btn>
+      )}
     </div>
   );
 }
@@ -341,10 +345,23 @@ export const Blocks = memo(function Blocks({
               </details>
             );
           case "chip":
-            if (b.open) return <OpenChip key={b.key} text={b.text} open={b.open} />;
+            if (b.open) return <OpenChip key={b.key} text={b.text} open={b.open} at={b.ts} thread={threadId ?? null} />;
             return (
               <div className="chip" key={b.key}>
                 {b.text} {b.link && <a href="#">{b.link}</a>}
+              </div>
+            );
+          case "note":
+            return (
+              <div className="msg fromapp" key={b.key} data-key={b.key}>
+                <details className="sent appmsg" open={detail || undefined}>
+                  <summary>
+                    <span className="lead">Note from Chat, for your information: {b.text.split("\n")[0]}</span>
+                  </summary>
+                  <div className="appbody">
+                    <Md source={b.text} />
+                  </div>
+                </details>
               </div>
             );
           case "results":

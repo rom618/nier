@@ -785,7 +785,7 @@ async fn enter_is_one_bare_tmux_enter_and_the_box_is_read_from_the_pane() {
 mod codex {
     use nier::engine::claude_code::tmux::FakeTmux;
     use nier::engine::codex::{CodexConfig, CodexEngine};
-    use nier::engine::{Engine, EngineError, EngineEvent, EngineEventKind, Key, Resume, WorkerSpec};
+    use nier::engine::{Access, Engine, EngineError, EngineEvent, EngineEventKind, Key, Limits, Resume, WorkerSpec};
     use serde_json::{Value, json};
     use std::io::Write;
     use std::path::{Path, PathBuf};
@@ -882,10 +882,15 @@ done"#
         json!({"id": 2, "result": {"thread": {"id": session, "status": {"type": "idle"}}, "model": "gpt-6-astra", "modelProvider": "ccflare", "reasoningEffort": "high"}})
     }
 
+    /// What Nier writes, without the two reads of the account, which have a test of their own.
+    fn told(lines: &Lines) -> Vec<Value> {
+        lines.lock().unwrap().iter().filter(|v| !v["method"].as_str().is_some_and(|m| m.starts_with("account/"))).cloned().collect()
+    }
+
     async fn wait_lines(lines: &Lines, n: usize) -> Vec<Value> {
         for _ in 0..300 {
-            if lines.lock().unwrap().len() >= n {
-                return lines.lock().unwrap().clone();
+            if told(lines).len() >= n {
+                return told(lines);
             }
             tokio::time::sleep(Duration::from_millis(10)).await;
         }
@@ -946,6 +951,77 @@ done"#
         assert_eq!(engine.live_names().await, vec!["nier-codex-7".to_string()]);
     }
 
+    fn limited(dir: &Path, resume: Option<&str>) -> WorkerSpec {
+        let mut spec = spec(dir, resume);
+        spec.env = vec![];
+        spec.limits = Some(Limits { access: Access::Read, network: false, writable: vec![], deny_read: vec!["/h/key".into()] });
+        spec
+    }
+
+    fn under(profile: &str) -> Value {
+        let mut answer = started("t1");
+        answer["result"]["activePermissionProfile"] = json!({"id": profile});
+        answer
+    }
+
+    #[tokio::test]
+    async fn a_limited_thread_names_its_profile_on_start_and_on_resume() {
+        for (resume, method) in [(None, "thread/start"), (Some("t1"), "thread/resume")] {
+            let dir = tempfile::tempdir().unwrap();
+            let tmux = Arc::new(FakeTmux::default());
+            let lines = fake_server(dir.path(), &tmux, Some(under("nier_sub")));
+            let engine = CodexEngine::new(tmux.clone(), config(dir.path()));
+            engine.start(limited(dir.path(), resume)).await.unwrap();
+            let l = wait_lines(&lines, 3).await;
+            assert_eq!(l[0]["params"]["capabilities"]["experimentalApi"], true);
+            assert_eq!((l[2]["method"].as_str(), l[2]["params"]["permissions"].as_str()), (Some(method), Some("nier_sub")));
+            assert!(l[2]["params"].get("sandbox").is_none());
+            let call = tmux.calls().into_iter().find(|c| c.args[0] == "new-session").unwrap();
+            assert!(call.args.last().unwrap().contains(r#"permissions.nier_sub.extends=":read-only""#));
+        }
+    }
+
+    #[tokio::test]
+    async fn a_thread_under_another_profile_than_the_one_asked_is_not_started() {
+        let mut silent = started("t1");
+        silent["result"]["activePermissionProfile"] = Value::Null;
+        for (answer, resume, named) in [(under("managed"), None, "managed"), (under(":danger-full-access"), Some("t1"), ":danger-full-access"), (silent, None, "none")] {
+            let dir = tempfile::tempdir().unwrap();
+            let tmux = Arc::new(FakeTmux::default());
+            fake_server(dir.path(), &tmux, Some(answer));
+            let engine = CodexEngine::new(tmux.clone(), config(dir.path()));
+            let Err(EngineError::NoSandbox(why)) = engine.start(limited(dir.path(), resume)).await else { panic!("{named}: started") };
+            assert!(why.contains(named), "{why}");
+            assert!(tmux.sessions().is_empty(), "{named}: its server still runs");
+        }
+    }
+
+    #[tokio::test]
+    async fn a_start_codex_refuses_for_a_sign_in_is_named_as_signed_out() {
+        let dir = tempfile::tempdir().unwrap();
+        let tmux = Arc::new(FakeTmux::default());
+        fake_server(dir.path(), &tmux, Some(json!({"id": 2, "error": {"code": -32000, "message": "unexpected status 401 Unauthorized"}})));
+        let engine = CodexEngine::new(tmux.clone(), config(dir.path()));
+        assert!(matches!(engine.start(spec(dir.path(), None)).await, Err(EngineError::SignedOut(_))));
+    }
+
+    #[tokio::test]
+    async fn a_start_asks_for_the_account_and_its_limits() {
+        let dir = tempfile::tempdir().unwrap();
+        let tmux = Arc::new(FakeTmux::default());
+        let lines = fake_server(dir.path(), &tmux, Some(started("t1")));
+        CodexEngine::new(tmux.clone(), config(dir.path())).start(spec(dir.path(), None)).await.unwrap();
+        wait_lines(&lines, 3).await;
+        for _ in 0..300 {
+            if lines.lock().unwrap().len() >= 5 {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+        let l = lines.lock().unwrap().clone();
+        assert_eq!((l[3]["method"].as_str(), l[4]["method"].as_str(), &l[4]["params"]), (Some("account/read"), Some("account/rateLimits/read"), &json!({"excludeResetCreditDetails": true})));
+    }
+
     #[tokio::test]
     async fn a_resume_writes_thread_resume_with_the_session() {
         let dir = tempfile::tempdir().unwrap();
@@ -1001,7 +1077,7 @@ done"#
         sp.bootstrap = Some("go on".into());
         engine.start(sp).await.unwrap();
         for _ in 0..300 {
-            let l = lines.lock().unwrap().clone();
+            let l = told(&lines);
             if l.iter().any(|v| v["method"] == "turn/start") {
                 return l;
             }

@@ -94,8 +94,7 @@ async fn build_state(config: Arc<Config>, boot: &nier::services::boot_status::Bo
     let pool = db::connect_reporting(&config.db_path, &|s| boot.report(s)).await?;
     let worker_exe = nier::services::stable_exe::for_workers(&std::env::current_exe()?, &config.scratch_dir.parent().unwrap_or(std::path::Path::new(".")).join("bin"));
     let mut adapter = AdapterConfig::new(config.claude_bin.clone(), config.claude_projects_dir.clone(), config.workers_dir.clone(), worker_exe.clone(), config.socket_path.clone());
-    let secrets = [config.client_token_path.clone(), nier::cli::agent_key::default_key_file(), config.gate_secret_file.clone()];
-    adapter.deny_rules = nier::engine::claude_code::adapter::secret_deny_rules(&secrets, dirs::home_opt().as_deref());
+    adapter.deny_rules = nier::engine::claude_code::adapter::secret_deny_rules(&config.secret_files(), dirs::home_opt().as_deref());
     adapter.disabled_plugins = config.worker_disabled_plugins.clone();
     adapter.plugin_dirs = config.worker_plugin_dirs.clone();
     adapter.plugin_allow = nier::config::plugin_script_rules(&config.worker_plugin_dirs);
@@ -169,6 +168,7 @@ async fn serve(feed: Option<nier::services::applog::Feed>) -> anyhow::Result<()>
         nier::services::options::load(&state).await;
         let cut_off = nier::services::auto_items_checks::cut_off(&state).await?;
         nier::services::workers::rebuild(&state).await?;
+        nier::services::agent_runs::rebuild(&state).await?;
         nier::services::scripts::resume(&state).await?;
         let st = state.clone();
         tokio::spawn(async move { nier::services::migrate::trust::at_start(&st, &nier::services::migrate::preflight::ProcFs, std::time::Duration::from_secs(5)).await });
@@ -190,6 +190,7 @@ async fn serve(feed: Option<nier::services::applog::Feed>) -> anyhow::Result<()>
             nier::services::sort::spawn_weekly(state.clone());
         }
         nier::services::subagents::spawn_watcher(state.clone());
+        nier::services::agent_runs::spawn_watch(state.clone());
         nier::services::transcripts::spawn_scanner(state.clone());
         nier::services::upkeep::spawn_daily(state.clone());
         nier::services::auth::spawn_reconciler(state.clone());

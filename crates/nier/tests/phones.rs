@@ -27,7 +27,7 @@ async fn get_as(env: &Env, cookie: &str) -> StatusCode {
 async fn phone_ids(env: &Env) -> Vec<i64> {
     let (s, v) = env.call("GET", "/api/phones", None).await;
     assert_eq!(s, 200);
-    v.as_array().unwrap().iter().map(|p| p["id"].as_i64().unwrap()).collect()
+    v["phones"].as_array().unwrap().iter().map(|p| p["id"].as_i64().unwrap()).collect()
 }
 
 async fn pass(seconds: u64) {
@@ -221,7 +221,7 @@ async fn get_from(env: &Env, cookie: &str, device: Option<&str>) -> (StatusCode,
 async fn refusal(env: &Env) -> (Option<i64>, Option<String>) {
     let (s, v) = env.call("GET", "/api/phones", None).await;
     assert_eq!(s, 200);
-    (v[0]["refused_at"].as_i64(), v[0]["refused_from"].as_str().map(str::to_string))
+    (v["phones"][0]["refused_at"].as_i64(), v["phones"][0]["refused_from"].as_str().map(str::to_string))
 }
 
 #[tokio::test]
@@ -446,9 +446,9 @@ async fn with_phone_access_off_the_computer_still_lists_and_removes_phones() {
         nier::db::phones::insert(&env.state.pool, "Phone", &auth::hash(&"k".repeat(64)), "phone", "", nier::db::now_ms()).await.unwrap();
         let app = if extra { nier::extra_router(env.state.clone()) } else { nier::router(env.state.clone()) };
         let (status, list) = with_the_computers_key(app.clone(), "GET", "/api/phones").await;
-        assert_eq!((status, list[0]["name"].as_str()), (200, Some("Phone")));
+        assert_eq!((status, list["on"].as_bool(), list["phones"][0]["name"].as_str()), (200, Some(false), Some("Phone")));
         assert_eq!(with_the_computers_key(app.clone(), "DELETE", "/api/phones/1").await.0, 204);
-        assert_eq!(with_the_computers_key(app, "GET", "/api/phones").await, (200, json!([])));
+        assert_eq!(with_the_computers_key(app, "GET", "/api/phones").await, (200, json!({"on": false, "os": std::env::consts::OS, "phones": []})));
     }
 }
 
@@ -464,6 +464,13 @@ async fn with_phone_access_on_the_phone_routes_answer_on_both_listeners() {
         }
         assert_eq!(got, [200, 200, 204, 401], "extra {extra}");
     }
+}
+
+#[tokio::test]
+async fn the_list_says_that_phone_access_is_on() {
+    let env = phone_env().await;
+    let (s, v) = env.call("GET", "/api/phones", None).await;
+    assert_eq!((s.as_u16(), v), (200, json!({"on": true, "os": std::env::consts::OS, "phones": []})));
 }
 
 #[tokio::test]

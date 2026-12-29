@@ -26,14 +26,16 @@ test.describe("start-up options", () => {
   test("UC-options-1: first start shows every option at its real state, nothing marked new, and confirming asks no more", async ({ page }) => {
     await open(page, { all: { shown: false } });
     await expect(page.locator("#optTitle")).toHaveText("Choose your options");
-    await expect(form(page).locator("[data-option]")).toHaveCount(7);
+    await expect(form(page).locator("[data-option]")).toHaveCount(8);
     await expect(form(page).locator(".optnew")).toHaveCount(0);
     await expect(row(page, "codex")).toHaveAttribute("aria-checked", "true");
     await expect(row(page, "antigravity")).toHaveAttribute("aria-checked", "false");
     await expect(page.locator("#optSum")).toHaveText("Nothing changes.");
+    await expect(page.locator("#optApply")).toHaveText("Done");
     await row(page, "codex").click();
     await row(page, "antigravity").click();
     await expect(page.locator("#optSum")).toHaveText("Adds: Antigravity. Removes: Codex.");
+    await expect(page.locator("#optApply")).toHaveText("Save 2 changes");
     await page.locator("#optApply").click();
     await expect(form(page)).toHaveCount(0);
     const after = await state(page);
@@ -61,18 +63,17 @@ test.describe("start-up options", () => {
     await nothingNew(page);
   });
 
-  test("UC-options-4: Cancel, Escape and q change nothing, and the form comes back at the next start", async ({ page }) => {
-    await open(page, { all: { shown: false } });
+  test("UC-options-4: Cancel, Escape and q change nothing, and the form does not come back at the next start", async ({ page }) => {
     for (const leave of [() => page.locator("#optLeave").click(), () => page.keyboard.press("Escape"), () => page.keyboard.press("q")]) {
+      await open(page, { all: { shown: false } });
       await row(page, "codex").click();
       await leave();
       await expect(form(page)).toHaveCount(0);
+      await expect.poll(async () => (await state(page)).options.every((o) => o.shown)).toBe(true);
+      expect((await state(page)).options.find((o) => o.id === "codex")!.ticked).toBe(true);
       await page.reload();
-      await expect(row(page, "codex")).toHaveAttribute("aria-checked", "true");
+      await nothingNew(page);
     }
-    const after = await state(page);
-    expect(after.saved).toEqual([]);
-    expect(after.options.some((o) => o.shown)).toBe(false);
   });
 
   test("UC-options-5: the keyboard alone ticks, sets all, none or the defaults, and confirms", async ({ page }) => {
@@ -149,7 +150,7 @@ test.describe("start-up options", () => {
   test("UC-options-13: with fewer than two choices to make, the form does not open by itself", async ({ page }) => {
     await start(page);
     const taken = { shown: false, set_by: "NIER_USAGE" };
-    await set(page, { all: { shown: false }, each: { "auto-items": taken, codex: taken, antigravity: taken, pi: taken, usage: taken } });
+    await set(page, { all: { shown: false }, each: { "auto-items": taken, codex: taken, antigravity: taken, pi: taken, usage: taken, coding: taken } });
     await nothingNew(page);
   });
 

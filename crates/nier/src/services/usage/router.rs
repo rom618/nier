@@ -4,7 +4,7 @@ use crate::AppState;
 use crate::error::ServiceResult;
 use crate::services::stats::ThreadAccount;
 use crate::services::usage::sign_in::SignIn;
-use crate::services::usage::{AccountState, AccountUsage, EngineUsage, Limits, StatsView, TopicCost, UsageFrom, UsageSource, claude_limits, token_page};
+use crate::services::usage::{AccountState, AccountUsage, EngineUsage, Limits, StatsView, TopicCost, UsageFrom, UsageSource, claude_limits, sign_in_page};
 use crate::services::usage::view::engine_rank;
 use crate::util::sync::lock;
 use async_trait::async_trait;
@@ -66,7 +66,7 @@ impl UsageSource for Router {
     async fn stats(&self, state: &AppState, now_ms: i64) -> ServiceResult<StatsView> {
         match &self.proxy {
             Some(proxy) => proxy.stats(state, now_ms).await,
-            None => token_page::page(&state.pool, now_ms, claude_limits::week_reset(&state.pool, now_ms).await?).await,
+            None => sign_in_page::page(&state.pool, now_ms, claude_limits::week_reset(&state.pool, now_ms).await?).await,
         }
     }
 
@@ -80,7 +80,7 @@ impl UsageSource for Router {
     async fn topic_cost(&self, state: &AppState, topic_id: i64, now_ms: i64) -> ServiceResult<TopicCost> {
         match &self.proxy {
             Some(proxy) => proxy.topic_cost(state, topic_id, now_ms).await,
-            None => token_page::topic_cost(&state.pool, topic_id, now_ms).await,
+            None => sign_in_page::topic_cost(&state.pool, topic_id, now_ms).await,
         }
     }
 

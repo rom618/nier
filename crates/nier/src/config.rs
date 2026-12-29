@@ -347,7 +347,16 @@ fn read_secret(path: &std::path::Path) -> Option<String> {
     std::fs::read_to_string(path).ok().map(|v| v.trim().to_string()).filter(|v| !v.is_empty())
 }
 
+pub fn default_key_file() -> PathBuf {
+    crate::platform::dirs::home_opt().unwrap_or_else(|| PathBuf::from(".")).join(".config/nier/agent-key")
+}
+
 impl Config {
+    /// The files that hold Nier's secrets, which no worker may read.
+    pub fn secret_files(&self) -> [PathBuf; 3] {
+        [self.client_token_path.clone(), default_key_file(), self.gate_secret_file.clone()]
+    }
+
     pub fn from_env() -> Self {
         let home = home();
         let runtime = dirs::runtime_dir().unwrap_or_else(|| std::env::temp_dir());

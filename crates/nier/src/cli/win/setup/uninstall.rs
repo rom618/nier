@@ -1,4 +1,4 @@
-//! `nier setup uninstall`: stops Nier, then undoes each action of install. Data stays unless `--purge` is given.
+//! `nier setup uninstall`: stops Nier, then undoes each action of install and removes its caches. Data stays unless `--purge` is given.
 
 use super::{Places, probe, registry, remove_entry};
 use crate::cli::win::service::{self as supervisor, Verb};
@@ -224,6 +224,48 @@ fn remove_entry_of_apps(places: &Places) -> anyhow::Result<()> {
     Ok(())
 }
 
+/// A link or a junction counts as a file: what it leads to is not looked at.
+fn holds_a_file(dir: &Path) -> io::Result<bool> {
+    for entry in std::fs::read_dir(dir)? {
+        let entry = entry?;
+        if !entry.file_type()?.is_dir() || holds_a_file(&entry.path())? {
+            return Ok(true);
+        }
+    }
+    Ok(false)
+}
+
+/// The copy of the program the server made, then the whole cache when no file is left in it.
+fn remove_cached_program(places: &Places) -> anyhow::Result<()> {
+    let cache = places.under_home(&[".cache", "nier"]);
+    let bin = cache.join("bin");
+    if bin.is_dir() {
+        for entry in std::fs::read_dir(&bin)? {
+            let entry = entry?;
+            let name = entry.file_name().to_string_lossy().into_owned();
+            if name == files::exe_name("nier") || name.starts_with("nier.tmp-") || name.starts_with(&format!("{}.old-", files::exe_name("nier"))) {
+                println!("remove {}", places.short(&entry.path()));
+                remove_file(&entry.path())?;
+            }
+        }
+        if std::fs::read_dir(&bin)?.next().is_none() {
+            std::fs::remove_dir(&bin)?;
+        }
+    }
+    if cache.is_dir() && !holds_a_file(&cache)? {
+        println!("remove {} (empty folders)", places.short(&cache));
+        remove_tree(&cache)?;
+    }
+    Ok(())
+}
+
+fn kept(places: &Places) -> String {
+    let [share, cache, config, state] = places.data();
+    let [share, config, state, claude] = [share, config, state, places.under_home(&[".claude"])].map(|d| places.short(&d));
+    let work = if cache.is_dir() { format!(", the files your agents worked on in {}", places.short(&cache)) } else { String::new() };
+    format!("Kept: your topics and database in {share}, your settings in {config}, logs and keys in {state}{work}, your Claude Code conversations in {claude}")
+}
+
 pub async fn run(places: &Places, purge: bool, after: Option<u32>) -> anyhow::Result<()> {
     match after {
         Some(pid) => {
@@ -243,16 +285,23 @@ pub async fn run(places: &Places, purge: bool, after: Option<u32>) -> anyhow::Re
     let shortcut_is_ours = places.shortcut_is_ours();
     remove_programs(places)?;
     unregister(places, shortcut_is_ours).await?;
+    let web_view = places.web_view_data();
+    if web_view.is_dir() {
+        println!("remove {}", places.short(&web_view));
+        remove_tree(&web_view)?;
+    }
+    if !purge {
+        remove_cached_program(places)?;
+    }
     remove_entry_of_apps(places)?;
     if purge {
-        for dir in places.data().into_iter().chain([places.web_view_data()]) {
+        for dir in places.data() {
             println!("remove {}", places.short(&dir));
             remove_tree(&dir)?;
         }
         println!("Nier and its data are removed");
     } else {
-        let kept = places.data().map(|d| places.short(&d)).join(", ");
-        println!("Nier is uninstalled. Your data is kept: {kept}");
+        println!("Nier is uninstalled. {}", kept(places));
     }
     if after.is_some() {
         discard_copy()?;

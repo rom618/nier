@@ -272,7 +272,7 @@ pub async fn press(state: &AppState, worker: &WorkerRow, verb: &str, text: &str,
     if let Some(kind) = known.item {
         let thread = topics_q::get_thread(&state.pool, worker.thread_id).await?.ok_or(ServiceError::NotFound)?;
         let offered: Vec<pending::Choice> = if let Some((id, _, name)) = &route_target {
-            let send = if id.is_some() { format!("Send to {name}") } else { format!("Create {name} and send") };
+            let send = crate::services::notes::send_label(data.as_ref(), id.is_some(), name)?;
             vec![pending::Choice { id: "send".into(), label: send }, pending::Choice { id: "dismiss".into(), label: "Not now".into() }]
         } else if !choices.is_empty() {
             choices
@@ -291,9 +291,9 @@ pub async fn press(state: &AppState, worker: &WorkerRow, verb: &str, text: &str,
             choices_json: (!offered.is_empty()).then(|| serde_json::to_string(&offered).unwrap_or_default()),
             allow_other: allow_other && !(kind == "proposal" || kind == "route" || verb == "approve"),
             cmd: str_of("cmd"),
-            name: route_target.as_ref().and_then(|(_, n, _)| n.clone()).or_else(|| kind_target.as_ref().map(|(_, n)| n.clone())).or_else(|| str_of("name")).or_else(|| (kind == "script").then(|| str_of("cmd").map(|c| script_name(&c))).flatten()),
+            name: route_target.as_ref().and_then(|(_, n, t)| n.clone().or_else(|| crate::services::notes::asked(data.as_ref()).then(|| t.clone()))).or_else(|| kind_target.as_ref().map(|(_, n)| n.clone())).or_else(|| str_of("name")).or_else(|| (kind == "script").then(|| str_of("cmd").map(|c| script_name(&c))).flatten()),
             target_topic_id: route_target.as_ref().and_then(|(id, _, _)| *id).or_else(|| kind_target.as_ref().map(|(id, _)| *id)),
-            what: str_of("what").or_else(|| (kind == "script").then(|| text.to_string())),
+            what: crate::services::notes::asked(data.as_ref()).then(|| crate::services::notes::NOTE.to_string()).or_else(|| str_of("what")).or_else(|| (kind == "script").then(|| text.to_string())),
             sudo: d.and_then(|d| d.get("sudo")).and_then(Value::as_bool).unwrap_or(false),
             body: if kind == "proposal" { Some(json!({"verb": verb, "data": d}).to_string()) } else if kind == "route" { str_of("text") } else { None },
             owner: if verb == "todo-for-me" { Owner::Agent } else { Owner::Person },

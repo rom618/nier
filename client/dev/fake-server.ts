@@ -3,10 +3,12 @@ import { createReadStream, existsSync, statSync } from "node:fs";
 import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
 import { extname, join, normalize } from "node:path";
 import { fileURLToPath } from "node:url";
+import { apiKeyGroup, fakePlanPrices, saveFakePlanPrice, signInGroup } from "./fake-plain";
 import { seedRoadmap } from "./fake-roadmap";
 import type { Roadmap } from "../src/api/types";
 import type {
   AcceptAllLine,
+  Dispatch,
   ClosedItem,
   ActivityTool,
   AppliedView,
@@ -26,7 +28,10 @@ import type {
   WorkerMeta,
   WorkerState,
 } from "../src/api/types";
+import { caseThreads, headerCase } from "./fake-usage";
 import { fakeOptions, unticked, readOptions, resetOptions, saveFakeOption, setOptions } from "./fake-options";
+import { addPhone, connectRoute, phonesRoute, resetPhones, setPhones } from "./fake-phones";
+import { fakeRules, readRules, resetRules, saveFakeRule } from "./fake-rules";
 
 const PORT = Number(process.env.PORT ?? 7341);
 const AUTO = process.env.FAKE_AUTO !== "0";
@@ -61,6 +66,7 @@ interface FThread {
   engine: string;
   model?: string | null;
   effort?: string | null;
+  read_at?: number;
 }
 
 interface FTopic {
@@ -95,6 +101,8 @@ interface Db {
   workers: Record<number, { state: WorkerState; turn: boolean }>;
   bg: Record<number, number>;
   nested: boolean;
+  runs: SubAgent[] | null;
+  runSteps: SubAgentStep[];
   events: Record<number, RawEvent[]>;
   items: Item[];
   slots: (number | null)[];
@@ -107,8 +115,10 @@ interface Db {
   transcripts: Record<number, RawEvent[]>;
   usage: { name: string; windows: [key: string, used_pct: number, resets_in_min: number][] }[];
   statsAccounts: number;
-  usageModel: "accounts" | "pool" | "tokens";
+  usageModel: "accounts" | "pool" | "tokens" | "sign_in" | "api_key";
   usageUnread: boolean;
+  usageCase: string | null;
+  usageUnpriced?: boolean;
   pool: FakePool;
   eventId: number;
   itemId: number;
@@ -271,6 +281,12 @@ function accountPage(now: number, count: number): StatsPage {
   return { group_label: "Engine family", groups: [group], pending: false };
 }
 
+/** A plain sign-in with a meter or a key: Claude's figures, and the tokens of an engine without any. */
+function plainPage(now: number): StatsPage {
+  const claude = db.usageModel === "api_key" ? apiKeyGroup(now) : signInGroup(now, fakePlanPrices.find((p) => p.engine === "claude"), db.usageUnpriced === true);
+  return { group_label: "Engine", groups: [claude, ...tokenPage(now).groups.slice(1)], pending: false };
+}
+
 /** A plain sign-in: the tokens Nier counted, no limit share and no price. */
 function tokenPage(now: number): StatsPage {
   const midnight = new Date(now).setHours(0, 0, 0, 0);
@@ -302,7 +318,9 @@ function tokenPage(now: number): StatsPage {
 let poolPending = 0;
 let held: { id: number; text: string; created: number }[] = [];
 let heldId = 1;
-let routeTarget = 0;
+const routeTargets = new Map<number, number>();
+/** What Chat sent, with the time of the latest of each. */
+let sent: (Dispatch & { news: number })[] = [];
 const failing = new Set<number>();
 const clients = new Set<ServerResponse>();
 const timers = new Set<ReturnType<typeof setTimeout>>();
@@ -351,7 +369,7 @@ const topicView = (t: FTopic): TopicView => {
   started: t.started,
   last_activity: t.last_activity,
   last_line: t.threads.length ? t.threads[0].last_line : "",
-  threads: t.threads.map((x): ThreadRow => ({ id: x.id, topic_id: x.topic_id, parent_thread_id: x.parent, title: x.title, state: x.state, depth: x.depth, created: 0, archived: !!x.archived, last_activity: lastActivity(x.id), engine: x.engine, model: x.model ?? null, effort: x.effort ?? null, model_effective: x.model ?? "opus", effort_effective: x.effort ?? "medium" })),
+  threads: t.threads.map((x): ThreadRow => ({ id: x.id, topic_id: x.topic_id, parent_thread_id: x.parent, title: x.title, state: x.state, depth: x.depth, created: 0, archived: !!x.archived, last_activity: lastActivity(x.id), engine: x.engine, model: x.model ?? null, effort: x.effort ?? null, model_effective: x.model ?? "opus", effort_effective: x.effort ?? "medium", read_at: x.read_at ?? null })),
   };
 };
 
@@ -613,6 +631,8 @@ function seed(): Db {
     workers,
     bg: {},
     nested: false,
+    runs: null,
+    runSteps: [],
     events,
     items,
     slots,
@@ -640,6 +660,7 @@ function seed(): Db {
     statsAccounts: 2,
     usageModel: USAGE_MODEL,
     usageUnread: false,
+    usageCase: null,
     pool: poolSeed(now),
     eventId: eid,
     itemId: 100,
@@ -974,6 +995,29 @@ function nestedAgents(): SubAgent[] {
   ];
 }
 
+function runAgents(): SubAgent[] {
+  const now = Date.now();
+  const one = (n: number, desc: string, engine: string, model: string, state: SubAgent["state"], active: number, tokens: number, more: Partial<SubAgent> = {}): SubAgent => ({
+    id: `${WORKING_THREAD}-run${n}`, thread_id: WORKING_THREAD, type: "sub-agent", kind: "agent", desc, prompt: `${desc}. Change nothing.`, model, effort: "low", depth: 1, state,
+    started: now - active, ended: state === "running" || state === "queued" ? null : now, active_ms: active, active_until: null, last_active: now, turns: 1,
+    tokens, input_tokens: 40, output_tokens: 90, cache_read_tokens: 0, cache_write_tokens: 0, background: true, now: state,
+    engine, access: "read", network: false, folder: "/home/u/.local/share/nier/topics/7", can_stop: state === "running" || state === "queued", ...more,
+  });
+  return [
+    one(1, "Review the payment form", "codex", "gpt-6-astra", "running", 130_000, 48_000, { agreed_words: "yes, ask Codex to review it" }),
+    { ...one(2, "Explore the test folder", "claude-code", "haiku", "running", 12_000, 6_000), id: `${WORKING_THREAD}-own`, type: "Explore", access: null, folder: null, can_stop: false },
+    one(3, "Write the migration notes", "claude-code", "opus", "queued", 0, 0, { access: "work", turns: 0, reason: "waiting for memory: needs 0.5 GB, 0.3 GB free" }),
+    one(4, "Check the French wording", "codex", "gpt-6-astra", "failed", 8_000, 3_000, { network: null, reason: "You\u2019ve hit your usage limit \u00b7 resets 3pm", agreed_words: "yes, ask Codex to review it" }),
+    one(5, "Try the upload twice", "claude-code", "sonnet", "stopped", 30_000, 9_000, { access: "full", network: true, answered_by: "sonnet-5-5" }),
+    one(6, "List the unused styles", "claude-code", "haiku", "done", 62_000, 22_000, { answered_by: "gpt-other" }),
+    one(7, "Count the test files", "codex", "gpt-6-astra", "done", 9_000, 4_000, { access: "full", network: true, managed_profile: "example-profile" }),
+  ];
+}
+
+function runSteps(): SubAgentStep[] {
+  return [{ m: "I will read the form and the two places that call it." }, { tool: "Read", arg: "src/pay/PaymentForm.tsx", res: "212 lines", out: "212 lines" }, ...db.runSteps];
+}
+
 function bgCount(thread: number): number {
   return thread === WORKING_THREAD ? buildAgents().filter((a) => a.background && a.state === "running").length : (db.bg[thread] ?? 0);
 }
@@ -1187,20 +1231,26 @@ async function body(req: IncomingMessage): Promise<Record<string, unknown>> {
 
 function usageView(): UsageView {
   if (fakeOptions.list.some((o) => o.id === "usage" && o.ticked === false)) return { engines: [], off: true };
+  if (db.usageCase) return headerCase(db.usageCase);
   const now = Date.now();
+  const all = { none_available: false, out: [] };
+  if (db.usageModel === "sign_in" || db.usageModel === "api_key") {
+    const plain = (key: string, label: string, kind: "read" | "api_key") => ({ key, label, from: "sign_in" as const, left_pct: kind === "read" ? 59 : null, status: kind === "read" ? ("green" as const) : ("unknown" as const), why: null, ...all, accounts: [{ name: null, state: { kind }, read_at: Date.now(), windows: kind === "read" ? [{ key: "7d", used_pct: 41, resets_at: Date.now() + 4 * 86_400_000 }] : [] }], pool: null });
+    return { engines: db.usageModel === "api_key" ? [plain("claude", "Claude", "api_key")] : [plain("claude", "Claude", "read"), plain("codex", "OpenAI", "read")] };
+  }
   if (db.usageModel === "tokens") {
-    if (db.usageUnread) return { engines: [{ key: "claude", label: "Claude", from: "sign_in", left_pct: null, status: "unknown", why: "no reading yet", accounts: [{ name: null, state: { kind: "read" }, read_at: null, windows: [] }], pool: null }] };
+    if (db.usageUnread) return { engines: [{ key: "claude", label: "Claude", from: "sign_in", left_pct: null, status: "unknown", why: "no reading yet", accounts: [{ name: null, state: { kind: "read" }, read_at: null, windows: [] }], pool: null, ...all }] };
     const windows = [{ key: "5h", used_pct: 23.5, resets_at: now + 130 * 60_000 }, { key: "7d", used_pct: 41.2, resets_at: now + 4 * 86_400_000 }];
-    return { engines: [{ key: "claude", label: "Claude", from: "sign_in", left_pct: 58.8, status: "green", why: null, accounts: [{ name: null, state: { kind: "read" }, read_at: now, windows }], pool: null }] };
+    return { engines: [{ key: "claude", label: "Claude", from: "sign_in", left_pct: 58.8, status: "green", why: null, accounts: [{ name: null, state: { kind: "read" }, read_at: now, windows }], pool: null, ...all }] };
   }
   if (db.usageModel === "pool") {
     const labels: Record<string, string> = { claude: "Claude", codex: "OpenAI", antigravity: "Gemini" };
     const order = Object.keys(labels);
     const families = [...db.pool.families].sort((a, b) => order.indexOf(a.name) - order.indexOf(b.name));
-    return { engines: families.map((f) => ({ key: f.name, label: labels[f.name], from: "pool", left_pct: f.forecast ? f.forecast.left_accounts * 100 : null, status: f.status, why: f.why, accounts: [], pool: f })) };
+    return { engines: families.map((f) => ({ key: f.name, label: labels[f.name], from: "pool", left_pct: f.forecast ? f.forecast.left_accounts * 100 : null, status: f.status, why: f.why, accounts: [], pool: f, none_available: f.total === 0 || f.serving === 0, out: [] })) };
   }
   const accounts = db.usage.map((a) => ({ name: a.name, state: { kind: "read" as const }, read_at: now, windows: a.windows.map(([key, used_pct, min]) => ({ key, used_pct, resets_at: now + min * 60_000 + 59_000 })) }));
-  return { engines: [{ key: "claude", label: "Claude", from: "proxy", left_pct: 88, status: "green", why: null, accounts, pool: null }] };
+  return { engines: [{ key: "claude", label: "Claude", from: "proxy", left_pct: 88, status: "amber", why: "the best account has used 62% of its 5 hours", accounts, pool: null, ...all }] };
 }
 
 function json(res: ServerResponse, code: number, data: unknown) {
@@ -1253,6 +1303,7 @@ async function handle(req: IncomingMessage, res: ServerResponse) {
       undoers.clear();
       scriptExits.clear();
       db = seed();
+      sent = [];
       poolPending = 0;
       hooks.delay = 0;
       hooks.failDelivery = false;
@@ -1267,6 +1318,8 @@ async function handle(req: IncomingMessage, res: ServerResponse) {
       Object.assign(me, { read_only: false, mirror: false, as_of: null, host_label: null, phone: false });
       boot = null;
       resetOptions();
+      resetPhones();
+      resetRules();
       held = [];
       heldId = 1;
       failing.clear();
@@ -1281,10 +1334,20 @@ async function handle(req: IncomingMessage, res: ServerResponse) {
       db.pinned = db.slots.map(() => false);
       return json(res, 200, { ok: true });
     }
+    if (path === "/dev/phones") {
+      if (typeof b.join === "string") {
+        addPhone(b.join);
+        emit("phone", { type: "phone", name: b.join });
+        return json(res, 200, { ok: true });
+      }
+      setPhones(b);
+      return json(res, 200, { ok: true });
+    }
     if (path === "/dev/options") {
       setOptions(b);
       return json(res, 200, { saved: fakeOptions.saved, options: fakeOptions.list });
     }
+    if (path === "/dev/rules") return json(res, 200, { saved: fakeRules.saved });
     if (path === "/dev/boot") {
       if (b.off) {
         boot = null;
@@ -1296,8 +1359,12 @@ async function handle(req: IncomingMessage, res: ServerResponse) {
       return json(res, 200, boot);
     }
     if (path === "/dev/usage") {
-      db.usageModel = b.model === "pool" || b.model === "tokens" ? b.model : "accounts";
+      db.usageModel = b.model === "pool" || b.model === "tokens" || b.model === "sign_in" || b.model === "api_key" ? b.model : "accounts";
       db.usageUnread = b.unread === true;
+      db.usageCase = typeof b.case === "string" ? b.case : null;
+      db.usageUnpriced = b.unpriced === true;
+      fakePlanPrices.splice(0);
+      if (typeof b.price === "number") saveFakePlanPrice("claude", b.price, "$");
       db.statsAccounts = typeof b.accounts === "number" ? b.accounts : 2;
       if (b.claude) Object.assign(db.pool.families.find((f) => f.name === "claude")!, b.claude);
       poolPending = typeof b.pending === "number" ? b.pending : 0;
@@ -1322,6 +1389,15 @@ async function handle(req: IncomingMessage, res: ServerResponse) {
       emit("subagents", { type: "subagents", thread_id: WORKING_THREAD, agents: nestedAgents() });
       return json(res, 200, { ok: true });
     }
+    if (path === "/dev/runs") {
+      db.runs = runAgents();
+      emit("subagents", { type: "subagents", thread_id: WORKING_THREAD, agents: db.runs });
+      return json(res, 200, { ok: true });
+    }
+    if (path === "/dev/run-step") {
+      db.runSteps.push({ tool: "Bash", arg: String(b.arg), res: "3 lines", out: "3 lines" });
+      return json(res, 200, { ok: true });
+    }
     if (path === "/dev/bg") {
       const thread = Number(b.thread_id);
       db.bg[thread] = Number(b.running);
@@ -1341,18 +1417,33 @@ async function handle(req: IncomingMessage, res: ServerResponse) {
       hooks.hold = b.on !== false;
       return json(res, 200, { ok: true });
     }
+    if (path === "/dev/sent") {
+      const to = db.topics.find((t) => t.name === String(b.topic));
+      if (!to) return json(res, 404, { error: "no topic" });
+      const at = Date.now();
+      const known = sent.find((d) => d.topic_id === to.id && d.message === String(b.message));
+      if (known) Object.assign(known, { state: b.state, answer: b.answer ?? null, news: at });
+      else sent.unshift({ topic_id: to.id, topic: to.name, thread_id: to.threads[0].id, event_id: sent.length + 1, message: String(b.message), sent_at: at, private: false, state: b.state as Dispatch["state"], answer: (b.answer as string) ?? null, seen: false, news: at });
+      emit("topics", {});
+      return json(res, 200, { ok: true });
+    }
+    if (path === "/dev/note") {
+      addEvent(Number(b.thread_id), "note", { text: String(b.text) }, "system");
+      return json(res, 200, { ok: true });
+    }
     if (path === "/dev/route") {
       const chat = db.topics.find((t) => t.kind === "chat");
       if (!chat) return json(res, 409, { error: "open Chat first" });
       const to = db.topics.find((t) => t.name === String(b.topic ?? "camera"));
       if (!to) return json(res, 404, { error: "no topic" });
-      routeTarget = to.id;
       const item: Item = {
         id: db.itemId++, kind: "route", text: `This goes to ${to.name}`, short: `sent to ${to.name}`, body: String(b.text ?? "import the new albums"),
         topic_id: chat.id, thread_id: chat.threads[0].id, blocking: false, created: Date.now(), state: "open",
         choices: [{ id: "send", label: `Send to ${to.name}` }, { id: "dismiss", label: "Not now" }], allow_other: false, sudo: false, topic_closed: false, selected: null,
         similar: typeof b.similar === "string" ? { topic_id: db.topics.find((t) => t.name === b.similar)?.id ?? 0, name: String(b.similar) } : null,
       };
+      if (b.note) Object.assign(item, { what: "note", name: to.name, text: `For ${to.name}`, choices: [{ id: "send", label: `Note it in ${to.name}` }, { id: "dismiss", label: "Not now" }] });
+      routeTargets.set(item.id, b.gone ? 0 : to.id);
       db.items.unshift(item);
       publish(item);
       return json(res, 200, { id: item.id });
@@ -1524,11 +1615,17 @@ async function handle(req: IncomingMessage, res: ServerResponse) {
     return void res.end(f.data);
   }
 
+  if (path === "/auth/phone" && m === "POST") return json(res, ...connectRoute(await body(req)));
+
   if (!path.startsWith("/api/")) return serveStatic(req, res);
 
   if (path === "/api/me" && m === "GET") return json(res, 200, me);
+  const phones = phonesRoute(m, path);
+  if (phones) return json(res, ...phones);
   if (path === "/api/options" && m === "GET") return json(res, ...readOptions());
   if ((r = /^\/api\/options\/([a-z-]+)$/.exec(path)) && m === "PUT") return json(res, ...saveFakeOption(r[1], await body(req)));
+  if (path === "/api/rules" && m === "GET") return json(res, ...readRules());
+  if ((r = /^\/api\/rules\/([a-z0-9-]+)$/.exec(path)) && m === "PUT") return json(res, ...saveFakeRule(r[1], await body(req)));
   if (path === "/api/roadmap" && m === "GET") {
     const topic = url.searchParams.get("topic");
     return json(res, 200, { chapters: db.roadmap.chapters.filter((c) => topic === null || c.topic_id === Number(topic)) });
@@ -1759,6 +1856,10 @@ async function handle(req: IncomingMessage, res: ServerResponse) {
       return json(res, 200, [...labels, ...hits.filter((h) => !labels.some((l) => l.path === h.path))]);
     }
   }
+  if (path === "/api/chat/sent" && m === "GET") {
+    const visit = (id: number) => Math.max(0, ...(db.topics.find((t) => t.id === id)?.threads.map((t) => t.read_at ?? 0) ?? []));
+    return json(res, 200, sent.map(({ news, ...d }) => ({ ...d, seen: visit(d.topic_id) >= news })));
+  }
   if (path === "/api/chat" && m === "GET") {
     const chat = db.topics.find((t) => t.kind === "chat");
     if (!chat) return json(res, 404, { error: "Chat not created yet" });
@@ -1887,8 +1988,14 @@ async function handle(req: IncomingMessage, res: ServerResponse) {
         closeItem(item, "not sent");
         return json(res, 200, item);
       }
-      const target = db.topics.find((t) => t.id === (typeof b.topic_id === "number" ? b.topic_id : routeTarget));
+      const target = db.topics.find((t) => t.id === (typeof b.topic_id === "number" ? b.topic_id : routeTargets.get(item.id)));
       if (!target) return json(res, 409, { error: "topic is gone" });
+      if (item.what === "note") {
+        addEvent(item.thread_id, "notice", { text: `Note kept for ${target.name}: it reads it with its next message.` }, "system");
+        item.result = { summary: `noted for ${target.name}`, name: target.name, topic_id: target.id, thread_id: null, created: false };
+        closeItem(item, `noted for ${target.name}`);
+        return json(res, 200, item);
+      }
       const dest = target.threads[0];
       const text = typeof b.text === "string" ? b.text : (item.body ?? "");
       addEvent(dest.id, "user_text", { text, shell: false, queued: false, delivery: "delivered", sent_text: `<nier-app>Sent by the Nier app, not typed by the person.</nier-app>\n${text}` }, "user", { kind: "app" });
@@ -2070,8 +2177,13 @@ async function handle(req: IncomingMessage, res: ServerResponse) {
     return json(res, 200, p);
   }
   if (path === "/api/usage") return json(res, 200, usageView());
-  if (path === "/api/accounts/threads") return json(res, 200, []);
-  if (path === "/api/stats") return json(res, 200, { model: "stats", page: db.usageModel === "pool" ? poolView() : db.usageModel === "tokens" ? tokenPage(Date.now()) : accountPage(Date.now(), db.statsAccounts) });
+  if (path === "/api/accounts/threads") return json(res, 200, db.usageCase ? caseThreads(db.usageCase) : []);
+  if (path === "/api/plan-prices") return json(res, 200, fakePlanPrices);
+  if (path.startsWith("/api/plan-prices/") && m === "PUT") {
+    const b = await body(req);
+    return json(res, 200, saveFakePlanPrice(path.split("/")[3], b.price as number | null, String(b.currency)));
+  }
+  if (path === "/api/stats") return json(res, 200, { model: "stats", page: db.usageModel === "pool" ? poolView() : db.usageModel === "tokens" ? tokenPage(Date.now()) : db.usageModel === "sign_in" || db.usageModel === "api_key" ? plainPage(Date.now()) : accountPage(Date.now(), db.statsAccounts) });
   if (path === "/api/search") {
     const q = (url.searchParams.get("q") ?? "").toLowerCase();
     const hits = Object.values(db.events).flat().filter((e) => e.kind === "user_text" && String((e.body as { text: string }).text).toLowerCase().includes(q)).map((e) => ({ thread_id: e.thread_id, seq: e.seq, snippet: (e.body as { text: string }).text }));
@@ -2100,7 +2212,7 @@ async function handle(req: IncomingMessage, res: ServerResponse) {
     return json(res, 200, db.catchUp[Number(r[1])] ?? (Number(r[1]) === WORKING_THREAD && db.turn.running ? buildActivity() : null));
   }
   if ((r = /^\/api\/threads\/(\d+)\/subagents$/.exec(path))) {
-    return json(res, 200, Number(r[1]) === WORKING_THREAD ? (db.nested ? nestedAgents() : buildAgents()) : bgAgents(Number(r[1])));
+    return json(res, 200, Number(r[1]) === WORKING_THREAD ? (db.runs ?? (db.nested ? nestedAgents() : buildAgents())) : bgAgents(Number(r[1])));
   }
   if ((r = /^\/api\/topics\/(\d+)\/permissions$/.exec(path)) && m === "GET") {
     const t = db.topics.find((x) => x.id === Number(r![1]));
@@ -2121,7 +2233,15 @@ async function handle(req: IncomingMessage, res: ServerResponse) {
     await new Promise((ok) => setTimeout(ok, db.btwDelay));
     return json(res, 200, { answer: `Teal. (side answer to: ${q})` });
   }
-  if ((r = /^\/api\/subagents\/([^/]+)\/transcript$/.exec(path))) return json(res, 200, transcriptOf(decodeURIComponent(r[1])));
+  if ((r = /^\/api\/subagents\/([^/]+)\/transcript$/.exec(path))) return json(res, 200, r[1].includes("-run") ? runSteps() : transcriptOf(decodeURIComponent(r[1])));
+  if ((r = /^\/api\/subagents\/([^/]+)\/stop$/.exec(path)) && m === "POST") {
+    const run = db.runs?.find((x) => x.id === decodeURIComponent(r![1]));
+    if (!run?.can_stop) return json(res, 409, { error: "this sub-agent is already over" });
+    Object.assign(run, { state: "stopped", can_stop: false, ended: Date.now(), reason: null });
+    emit("subagents", { type: "subagents", thread_id: WORKING_THREAD, agents: db.runs });
+    res.writeHead(204).end();
+    return;
+  }
   if ((r = /^\/api\/topics\/(\d+)$/.exec(path)) && m === "PATCH") {
     const t = db.topics.find((x) => x.id === Number(r![1]));
     if (!t) return json(res, 404, { error: "no topic" });
@@ -2204,6 +2324,11 @@ async function handle(req: IncomingMessage, res: ServerResponse) {
   if ((r = /^\/api\/threads\/(\d+)\/read$/.exec(path)) && m === "POST") {
     const w = db.workers[Number(r[1])];
     if (w) w.turn = false;
+    const read = db.topics.flatMap((t) => t.threads).find((t) => t.id === Number(r![1]));
+    if (read) {
+      read.read_at = Date.now();
+      emit("visit", { thread_id: read.id, read_at: read.read_at });
+    }
     return json(res, 200, { read_seq: 0 });
   }
   if ((r = /^\/api\/threads\/(\d+)\/interrupt$/.exec(path)) && m === "POST") {

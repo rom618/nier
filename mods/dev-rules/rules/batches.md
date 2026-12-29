@@ -1,0 +1,1 @@
+When several agents change one repository, each has its own branch and runs only the tests of its change. Finished branches are joined, then the full tests, the push, the build and the install run once. A late branch waits for the next batch, a failing one is taken out, an urgent fix goes alone. Work on the same files is done one after the other.

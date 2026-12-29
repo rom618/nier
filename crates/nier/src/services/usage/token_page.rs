@@ -34,7 +34,11 @@ struct Engine {
 }
 
 fn model_of(row: &DayTokens) -> String {
-    let model = if usage_family(&row.engine) == "antigravity" { agy_base_model(&row.model) } else { &row.model };
+    model_name(&row.engine, &row.model)
+}
+
+pub fn model_name(engine: &str, model: &str) -> String {
+    let model = if usage_family(engine) == "antigravity" { agy_base_model(model) } else { model };
     if model.is_empty() { "unknown model".into() } else { model_label(model) }
 }
 
@@ -111,6 +115,8 @@ fn group(key: &str, mut engine: Engine, midnights: &[i64], claude_week: i64, cla
         outside: Vec::new(),
         shared: None,
         accounts: reset.map(|reset| StatsAccountUse { label: None, week_pct: None, week_eur: None, week_resets_ms: Some(reset), plan: None }).into_iter().collect(),
+        about: None,
+        warms: None,
     }
 }
 

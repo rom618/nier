@@ -103,7 +103,7 @@ mod tests {
     use super::*;
 
     fn thread(id: i64, created: i64, archived: bool, state: &str) -> topics_q::ThreadRow {
-        topics_q::ThreadRow { id, topic_id: 1, parent_thread_id: None, title: format!("t{id}"), state: state.into(), depth: 0, created, archived, engine: "claude-code".into(), model: None, effort: None }
+        topics_q::ThreadRow { id, topic_id: 1, parent_thread_id: None, title: format!("t{id}"), state: state.into(), depth: 0, created, archived, engine: "claude-code".into(), model: None, effort: None, read_at: None }
     }
 
     #[test]

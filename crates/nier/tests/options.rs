@@ -50,7 +50,7 @@ async fn an_existing_install_keeps_what_is_on_today_and_nothing_is_written() {
     let mut env = common::env_with(computer).await;
     upgrade(&mut env).await;
     let view = options(&env).await;
-    assert_eq!(each(&view, "ticked"), json!({"auto-items": true, "codex": true, "antigravity": false, "pi": false, "usage": true, "notifications": null, "warming": true}));
+    assert_eq!(each(&view, "ticked"), json!({"auto-items": true, "codex": true, "antigravity": false, "pi": false, "usage": true, "notifications": null, "warming": true, "coding": false}));
     assert!(each(&view, "shown").as_object().unwrap().values().all(|shown| shown == false), "{view}");
     assert_eq!(offered_engines(&env).await, ["claude-code", "pi", "codex", "agy"]);
     assert_eq!(q::list(&env.state.pool, "").await.unwrap(), Vec::new());
@@ -73,7 +73,7 @@ async fn an_existing_install_follows_this_computers_settings() {
 async fn a_new_install_starts_from_the_defaults() {
     let env = common::env_with(computer).await;
     let view = options(&env).await;
-    let defaults = json!({"auto-items": true, "codex": true, "antigravity": false, "pi": false, "usage": true, "notifications": true, "warming": true});
+    let defaults = json!({"auto-items": true, "codex": true, "antigravity": false, "pi": false, "usage": true, "notifications": true, "warming": true, "coding": false});
     assert_eq!(each(&view, "ticked"), defaults);
     assert_eq!(each(&view, "default"), defaults);
 }
@@ -83,7 +83,7 @@ async fn phone_access_is_not_listed() {
     let env = common::env_with(computer).await;
     let view = options(&env).await;
     let ids: Vec<&str> = view["options"].as_array().unwrap().iter().map(|o| o["id"].as_str().unwrap()).collect();
-    assert_eq!(ids, ["auto-items", "codex", "antigravity", "pi", "usage", "notifications", "warming"]);
+    assert_eq!(ids, ["auto-items", "codex", "antigravity", "pi", "usage", "notifications", "warming", "coding"]);
 }
 
 #[tokio::test]
@@ -92,7 +92,7 @@ async fn every_row_can_be_switched_and_says_when_the_change_applies() {
     let view = options(&env).await;
     for option in view["options"].as_array().unwrap() {
         assert!(option.get("applies").is_none(), "{option}");
-        let (engine, help) = (option["group"] == "Engines", option["description"].as_str().unwrap());
+        let (engine, help) = (option["group"] == "Engines" || option["id"] == "coding", option["description"].as_str().unwrap());
         match option["unavailable"].is_string() {
             true => assert!(!help.contains("applies"), "{help}"),
             false => assert!(help.ends_with(if engine { "; applies to new conversations, running ones go on" } else { "; applies at once" }), "{help}"),
@@ -135,8 +135,8 @@ async fn a_saved_choice_is_kept_and_marks_only_that_option_as_shown() {
     assert_eq!(put(&env, "codex", json!({})).await, 200);
     assert_eq!(put(&env, "warming", json!({})).await, 200);
     let view = options(&env).await;
-    assert_eq!(each(&view, "ticked"), json!({"auto-items": true, "codex": false, "antigravity": false, "pi": false, "usage": true, "notifications": null, "warming": true}));
-    assert_eq!(each(&view, "shown"), json!({"auto-items": false, "codex": true, "antigravity": false, "pi": false, "usage": false, "notifications": false, "warming": true}));
+    assert_eq!(each(&view, "ticked"), json!({"auto-items": true, "codex": false, "antigravity": false, "pi": false, "usage": true, "notifications": null, "warming": true, "coding": false}));
+    assert_eq!(each(&view, "shown"), json!({"auto-items": false, "codex": true, "antigravity": false, "pi": false, "usage": false, "notifications": false, "warming": true, "coding": false}));
     let warming = q::list(&env.state.pool, "").await.unwrap().into_iter().find(|row| row.id == "warming").unwrap();
     assert_eq!(warming.ticked, None, "seen but not chosen: still read from the computer");
     assert_eq!(put(&env, "nothing", json!({"ticked": true})).await, 404);
@@ -162,7 +162,7 @@ async fn an_engine_this_platform_cannot_run_is_not_listed() {
     .await;
     let view = options(&env).await;
     let ids: Vec<&str> = view["options"].as_array().unwrap().iter().map(|o| o["id"].as_str().unwrap()).collect();
-    assert_eq!(ids, ["auto-items", "usage", "notifications", "warming"]);
+    assert_eq!(ids, ["auto-items", "usage", "notifications", "warming", "coding"]);
 }
 
 /// The engines the app may offer for a new conversation.

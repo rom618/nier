@@ -32,6 +32,10 @@ pub async fn daily(state: &AppState) {
         tracing::warn!(target: "applog", component = "upkeep", step = "app_logs", "daily upkeep step failed");
         tracing::warn!(error = %e, "app log retention failed");
     }
+    if let Err(e) = crate::db::engine_costs::purge(&state.pool, now).await {
+        tracing::warn!(target: "applog", component = "upkeep", step = "engine_costs", "daily upkeep step failed");
+        tracing::warn!(error = %e, "old session costs were not deleted");
+    }
     crate::services::claude_version::check(state).await;
     if let Err(e) = remove_old_handoffs(state).await {
         tracing::warn!(target: "applog", component = "upkeep", step = "handoffs", "daily upkeep step failed");

@@ -29,7 +29,7 @@ usage: install.sh [install] [--yes] [--dry-run] [--channel latest|stable] [--tar
                   [--desktop|--no-desktop] [--mcp|--no-mcp] [--switch-from-source]
        install.sh status
        install.sh uninstall [--dry-run]
-uninstall removes the release, its units, launcher, cached program copy and MCP server; nier.env and your data stay.
+uninstall removes the release, its units, launcher, caches and MCP server; nier.env and your data stay.
 A setting given as an environment variable (NIER_METER_URL=... ./install.sh) goes to nier.env, where a value
 already set is kept. These are taken: ${SETTINGS[*]}
 EOF
@@ -464,7 +464,8 @@ say_left() {
 uninstall() {
     local stop=(nier-health.timer nier.service nier-tmux.service nier-mirror-push.timer)
     local units=("${UNITS[@]}" nier-mirror-push.service nier-mirror-push.timer)
-    local u s p b f n claude out cmd linked=0 foreign=0 ours=() pids=() cache=$HOME/.cache/nier
+    local u s p b f n claude out cmd linked=0 foreign=0 emptied=0 ours=() pids=() cache=$HOME/.cache/nier window
+    window=("$HOME"/.local/share/app.nier.client "$HOME"/.cache/app.nier.client "$HOME"/.config/app.nier.client)
     command -v systemctl >/dev/null || die "systemctl is needed"
     uninstall_root
     if update_running; then die "an update is running: try again when it has ended"; fi
@@ -531,16 +532,24 @@ uninstall() {
             if [ -f "$f" ]; then act "remove $(short "$f") (the copy of the program Nier made)" rm -f -- "$f"; fi
         done
         if [ "$DRY" = 0 ]; then rmdir "$cache/bin" 2>/dev/null || true; fi
+        if [ -d "$cache" ] && [ -z "$(find "$cache" ! -type d ! -path "$cache/bin/nier" ! -path "$cache/bin/nier.tmp-*" -print -quit)" ]; then
+            act "remove $(short "$cache") (empty folders)" rm -rf -- "${cache:?}"
+            emptied=1
+        fi
+        for f in "${window[@]}"; do
+            if [ -e "$f" ]; then act "remove $(short "$f") (data of the Nier window)" rm -rf -- "${f:?}"; fi
+        done
         act "remove $(short "$DIR")" rm -rf -- "${DIR:?}"
+    else
+        for f in "${window[@]}"; do say_left "$f" "data of the Nier window"; done
     fi
-    say "kept: $(short "$ENV_FILE") and your data in $(short "$HOME/.local/share/nier") and $(short "$HOME/.local/state/nier")"
-    say_left "$cache" "working files and repositories of your topics"
+    say "kept: $(short "$ENV_FILE") (your settings), your topics and database in $(short "$HOME/.local/share/nier"), logs and keys in $(short "$HOME/.local/state/nier"), your Claude Code conversations in $(short "$HOME/.claude")"
+    if [ "$emptied" = 0 ]; then say_left "$cache" "working files and repositories of your topics"; fi
     f=$(dirname "$(scratch_dir)")
     if [ "$f" != "$cache" ]; then say_left "$f/bin/nier" "a copy of the program, outside ~/.cache/nier"; fi
     for f in "$(scratch_dir)" "$(repos_dir)" "$(topics_dir)"; do
         case $f in "$cache"/*|"$HOME/.local/share/nier"/*) ;; *) say_left "$f" "files of your topics" ;; esac
     done
-    for f in "$HOME"/.local/share/app.nier.client "$HOME"/.cache/app.nier.client "$HOME"/.config/app.nier.client; do say_left "$f" "data of the Nier window"; done
     for f in "$(claude_json_path)".before-nier-*; do say_left "$f" "a copy made before Nier changed that file"; done
     for n in "${NOTES[@]}"; do say "note: $n"; done
     if [ "$DRY" = 1 ]; then say "dry run, nothing changed"; else say "done"; fi

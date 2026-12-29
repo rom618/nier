@@ -13,6 +13,7 @@ const fresh = (): OptionView[] => [
   row("usage", "Usage", "Usage bar and Stats", atOnce("How much of your quota is used"), true),
   row("notifications", "Comfort", "Desktop notifications", atOnce("A notice when a topic needs you or a reply stays unread"), null),
   row("warming", "Comfort", "Keep conversations warm", atOnce("Keeps a paused conversation ready for up to 2 hours; uses a little quota, never when your limits are high or unknown"), true),
+  row("coding", "Work", "Coding", newOnly("Rules for coding work, chosen one by one"), false, false),
 ];
 
 export const fakeOptions = { list: fresh(), failRead: false, failSave: false, saved: [] as { id: string; body: OptionIn }[] };

@@ -9,11 +9,10 @@ const FILES_OVER: &[(&str, usize)] = &[
     ("services/migrate.rs", 664),
     ("services/reader.rs", 722),
     ("services/topic_change/mod.rs", 789),
-    ("services/transcripts.rs", 901),
+    ("services/transcripts.rs", 770),
 ];
 
 const FNS_OVER: &[(&str, usize)] = &[
-    ("cli/mcp.rs:call_tool", 82),
     ("config.rs:from_env", 81),
     ("lib.rs:person_routes", 96),
     ("services/buttons.rs:press", 108),

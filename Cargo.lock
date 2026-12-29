@@ -1241,7 +1241,7 @@ dependencies = [
 
 [[package]]
 name = "nier"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "anyhow",
  "async-trait",
@@ -1253,6 +1253,7 @@ dependencies = [
  "hex",
  "http-body-util",
  "junction",
+ "nier-runner",
  "qrcode",
  "reqwest",
  "rustix",
@@ -1278,7 +1279,7 @@ dependencies = [
 
 [[package]]
 name = "nier-runner"
-version = "0.2.0"
+version = "0.3.0"
 
 [[package]]
 name = "nix"

@@ -1,0 +1,35 @@
+
+❯ which repository is change 46 on?
+
+● Bash(cd /home/dev/work/app && git status --short | head; git log --oneline -3)
+  ⎿  ab12cd34 Keep the old system running
+     … +22 lines (ctrl+o to expand)
+  ⎿  Allowed by PermissionRequest hook
+
+● Both proposals are ready for you. The first one keeps the current layout and only moves the two buttons to the top of the page, so nobody has to learn anything new; the second one splits the page in
+  two columns and needs about a day more.
+
+  - Proposal A: buttons at the top, one column
+  - Proposal B: two columns, buttons beside each section
+
+  I recommend the first one, because the second can still be built on top of it later without undoing anything. · summary
+
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+  Ask  Release   Staging wiki   Downtime   Submit
+
+  │  Release: I merge the program first and its installer after it, and then I install it on the test machine? Each merge restarts the service; it lets the requests in progress finish, for up to 5
+  │ minutes. The old system keeps running until the review.
+  ❯ 1. Yes, merge and install (Recommended)
+       Both changes go in, then the program is installed next to the old one.
+    2. Only the first one
+       The program is merged and the service restarts once.
+    3. Not now
+       Both requests stay open.
+    4. Type something else
+
+  ↑/↓ to navigate · ←/→ to switch · enter to select · esc to cancel
+
+
+
+
+

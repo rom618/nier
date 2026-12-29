@@ -12,9 +12,7 @@ pub enum Command {
     Revoke { name: String },
 }
 
-pub fn default_key_file() -> PathBuf {
-    crate::platform::dirs::home_opt().unwrap_or_else(|| PathBuf::from(".")).join(".config/nier/agent-key")
-}
+pub use crate::config::default_key_file;
 
 pub fn parse(args: &[String]) -> Result<Command, String> {
     match args.first().map(String::as_str) {

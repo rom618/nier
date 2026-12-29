@@ -13,6 +13,7 @@ import { ItemsSlice, itemsInitial } from "./slices/items";
 import { RoadmapSlice, roadmapInitial } from "./slices/roadmap";
 import { StreamSlice, streamInitial } from "./slices/stream";
 import { PicksSlice, picksInitial } from "./slices/picks";
+import { SentSlice, sentInitial } from "./slices/sent";
 import { SendSlice, sendInitial } from "./slices/send";
 import { PromptSlice, promptInitial } from "./slices/prompt";
 import { TopicsSlice, topicsInitial } from "./slices/topics";
@@ -26,7 +27,7 @@ export type { PickTarget } from "./slices/pickTarget";
 export type { MoveSheet, SplitSheet } from "./slices/topics";
 export type { SideTab } from "../logic/sideView";
 
-export type State = NavSlice & WalkSlice & PickTargetSlice & TopicsSlice & PromptSlice & SendSlice & PicksSlice & StreamSlice & ItemsSlice & RoadmapSlice & SlotsSlice & SideSlice & StatsSlice & SettingsSlice;
+export type State = NavSlice & WalkSlice & PickTargetSlice & TopicsSlice & PromptSlice & SendSlice & PicksSlice & StreamSlice & ItemsSlice & RoadmapSlice & SentSlice & SlotsSlice & SideSlice & StatsSlice & SettingsSlice;
 
 function buildInitial(): State {
   return {
@@ -39,6 +40,7 @@ function buildInitial(): State {
     ...roadmapInitial(),
     ...streamInitial(),
     ...picksInitial(),
+    ...sentInitial(),
     ...sendInitial(),
     ...promptInitial(),
     ...topicsInitial(),
@@ -86,7 +88,8 @@ function subscribe(l: () => void) {
 }
 
 export function useStore<T>(selector: (s: State) => T): T {
-  return useSyncExternalStore(subscribe, () => selector(getState()));
+  const read = () => selector(getState());
+  return useSyncExternalStore(subscribe, read, read);
 }
 
 export function saveLocal(key: string, value: string) {

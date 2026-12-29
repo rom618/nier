@@ -188,7 +188,8 @@ describe("Stats page", () => {
     expect(out).toContain('<span class="num">75.0%</span><span class="eur">900.0k</span><span class="eur wm">10.0M</span>');
     expect(out).toContain('aria-label="Opus 600.0k; Sonnet 300.0k"');
     expect(out).toContain("Claude, last 7 days");
-    expect(out).toContain("Main conversations only");
+    expect(out).toContain("Sub-agents included. Not what you run outside Nier.");
+    expect(html(page([counted({ key: "antigravity" })]))).toContain("Main conversations only");
     for (const text of ["€", "EUR", "warm-up", "Outside Nier", "monthCard", "No account limit"]) expect(out).not.toContain(text);
   });
 
@@ -204,5 +205,63 @@ describe("Stats page", () => {
     expect(view()).toContain("No usage data yet.");
     set({ stats: { model: "stats", page: page([accounts(1)]) } });
     expect(view()).toContain("Month ledger");
+  });
+});
+
+describe("a plain sign-in", () => {
+  const share = (name: string, pct: number | null, eur: number | null) => topic(name, pct, eur, { warm_eur: eur === null ? null : 0, models: [{ model: "opus", pct, eur }] });
+  const metered = (over: Partial<StatsGroup> = {}) =>
+    group({
+      currency: "$",
+      week_pct: null,
+      week_eur: null,
+      today_pct: null,
+      today_eur: null,
+      total_pct: 41,
+      total_eur: 9.26,
+      warm_eur: 0,
+      about: "topics",
+      warms: false,
+      days: [{ ts: day0, pct: null, eur: null, topics: [] }, { ts: day0 + 86_400_000, pct: 9, eur: 2.03, topics: [{ name: "garden-app", pct: 8, eur: 1.81 }] }],
+      topics: [share("garden-app", 36.5, 8.24)],
+      outside: [{ label: "Outside Nier", hint: "h", pct: 4.5, eur: 1.02 }],
+      accounts: [{ label: null, week_pct: 41, week_eur: 9.26, week_resets_ms: day0 + 4 * 86_400_000, plan: null }],
+      ...over,
+    });
+
+  it("shows the engine's week with its money, the split as about, and what no topic holds", () => {
+    const out = html(page([metered()]));
+    expect(out).toContain("<b>41.0%</b><span>of this week&#x27;s limit used, resets ");
+    expect(out).toContain(", $9.26</span>");
+    for (const text of ["Last 7 days (per topic: about)", ">about %</span>", ">about $</span>", "Use on claude.ai, your phone or another computer is spread over the topics. Nothing is kept warm with this sign-in."]) expect(out).toContain(text);
+    expect(out).toMatch(/class="srow total".*<span class="num">41\.0<\/span><span class="eur">9\.26<\/span><span class="eur wm">0\.00</);
+    expect(out).toMatch(/title="about garden-app \$1\.81">garden-app 8\.0%.*title="about Outside Nier \$0\.22"/);
+    expect(out).toContain('aria-label="Opus about 100%"');
+    expect(out).not.toContain("price not known");
+  });
+
+  it("keeps a day before the first reading blank and shows no money without a price", () => {
+    const out = html(page([metered({ currency: null, total_eur: null, warm_eur: null, topics: [topic("garden-app", 36.5, null, { models: [{ model: "opus", pct: 36.5, eur: null }] })], outside: [], accounts: [{ label: null, week_pct: 41, week_eur: null, week_resets_ms: null, plan: null }], days: [{ ts: day0, pct: null, eur: null, topics: [] }, { ts: day0 + 86_400_000, pct: 9, eur: null, topics: [{ name: "garden-app", pct: 8, eur: null }] }] })]));
+    expect(out).not.toContain("0.00");
+    expect(out).not.toContain("$");
+    expect(out).toContain('<span class="num"></span><span class="eur"></span>');
+    expect(out).toContain("Outside Nier 1.0%");
+  });
+
+  it("says price not known instead of a figure", () => {
+    const out = html(page([metered({ topics: [share("recipe-box", null, null)], days: [{ ts: day0, pct: 9, eur: 2.03, topics: [{ name: "recipe-box", pct: null, eur: null }] }] })]));
+    expect(out).toContain('<span class="when">price not known</span>');
+    expect(out).toContain(">recipe-box price not known<");
+    expect(out).not.toContain("Outside Nier ");
+  });
+
+  it("shows an API key's money as about, with no share of a limit", () => {
+    const out = html(page([metered({ about: "money", week_eur: 32.5, today_eur: 3.05, total_pct: null, total_eur: 32.5, accounts: [], outside: [], days: [{ ts: day0, pct: null, eur: 3.05, topics: [{ name: "garden-app", pct: null, eur: 3.05 }] }], topics: [topic("garden-app", null, 15.6, { warm_eur: 0, models: [{ model: "opus", pct: null, eur: 15.6 }] })] })]));
+    expect(out).toContain("<b>$32.50</b><span>about, in the last 7 days. Today $3.05</span>");
+    expect(out).toContain('title="An API key has no limit, so there is no %."');
+    expect(out).toMatch(/class="srow total".*<span class="num">–<\/span><span class="eur">32\.50<\/span><span class="eur wm">0\.00</);
+    expect(out).toContain("garden-app $3.05");
+    expect(out).toContain("Nothing is kept warm with this sign-in.");
+    expect(out).not.toContain("claude.ai");
   });
 });

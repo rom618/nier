@@ -1,5 +1,6 @@
 import { flat } from "../logic/threads";
 import { forPerson } from "../logic/closed";
+import { waitingToSend } from "../logic/outbox";
 import { changeEngine, changeTopicEngine, createThreadNamed, startEngine, takeRetryName, openThread, openWaitOthers, openTopicInfo, setModal, setRail, showSide, startMove, startSplit, toggleArchive, togglePause, toggleDone, showTasks, toggleThreadArchive } from "../store/actions";
 import { useState } from "react";
 import type { Thread, Topic, WorkerState } from "../api/types";
@@ -30,7 +31,7 @@ export function ChatHead() {
   if (!cur) return <div className="chead" />;
   const { thread, topic } = cur;
   const ag = agSel ? agents.find((a) => a.id === agSel) : null;
-  const others = items.filter((t) => t.topic_id !== topic.id && !t.closed && forPerson(t));
+  const others = items.filter((t) => t.topic_id !== topic.id && !t.closed && !waitingToSend(t) && forPerson(t));
   const bn = others.filter((t) => t.blocking && !picks[t.id]).length;
   const ln = others.length - others.filter((t) => t.blocking).length;
   const chat = isChatTopic(topic);
@@ -41,7 +42,7 @@ export function ChatHead() {
   const running = agents.filter((a) => a.state === "running").length;
 
   return (
-    <div className="chead">
+    <div className={ag ? "chead sub" : "chead"}>
       <IconBtn id="agBack" aria-label="Back to conversation" hidden={!ag} onClick={() => set({ agSel: null })}>
         <IconLeft />
       </IconBtn>

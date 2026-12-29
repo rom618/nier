@@ -168,7 +168,7 @@ async fn selected(env: &common::Env, topic: i64, thread: i64) {
 }
 
 #[tokio::test]
-async fn a_send_given_up_by_its_client_leaves_the_choice_deliverable() {
+async fn a_send_given_up_by_its_client_is_delivered_all_the_same() {
     let (env, topic, thread) = setup().await;
     selected(&env, topic, thread).await;
     let send = format!("/api/topics/{topic}/items/send");
@@ -176,8 +176,11 @@ async fn a_send_given_up_by_its_client_leaves_the_choice_deliverable() {
     let gone = tokio::time::timeout(std::time::Duration::from_millis(300), env.call("POST", &send, None)).await;
     assert!(gone.is_err(), "the delivery waits for the worker: {gone:?}");
     env.engine.set_hold_start(false);
+    let sent = env.wait_sent("nier-1", 2).await;
+    assert_eq!(sent.iter().filter(|t| t.contains("Postgres")).count(), 1, "{sent:?}");
+    common::wait_for("the choice closed", async || nier::db::items::outbox(&env.state.pool, topic).await.unwrap().is_empty()).await;
     let (s, v) = env.call("POST", &send, None).await;
-    assert_eq!((s.as_u16(), &v["sent"]), (200, &json!(1)), "{v}");
+    assert_eq!((s.as_u16(), &v["sent"]), (200, &json!(0)), "{v}");
 }
 
 #[tokio::test]

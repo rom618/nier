@@ -39,7 +39,10 @@ pub struct RewindOut {
 
 pub async fn mark_read(state: &AppState, thread_id: i64, seq: Option<i64>) -> ServiceResult<i64> {
     topics::get_thread(&state.pool, thread_id).await?.ok_or(ServiceError::NotFound)?;
-    Ok(q::mark_read(&state.pool, thread_id, seq).await?)
+    let now = now_ms();
+    let read = q::mark_read(&state.pool, thread_id, seq, now).await?;
+    state.bus.send(StreamMsg::Visit { thread_id, read_at: now });
+    Ok(read)
 }
 
 pub async fn rewind(state: &AppState, thread_id: i64, event_id: i64, dry_run: bool) -> ServiceResult<RewindOut> {
@@ -362,7 +365,8 @@ mod merged_run_tests {
 }
 
 pub const HISTORY_HIT_CHARS: usize = 2000;
-pub const HISTORY_EVENT_CHARS: usize = 8000;
+pub const LAST_ANSWERS: i64 = 5;
+const HISTORY_EVENT_CHARS: usize = 8000;
 
 #[derive(Clone, Debug, Serialize)]
 pub struct HistoryHit {
@@ -407,13 +411,29 @@ pub async fn history_search(state: &AppState, query: &str, limit: Option<i64>, t
     Ok(out)
 }
 
+/// A conversation reads its own topic; Chat also reads any topic that is not private.
+async fn may_read(state: &AppState, owner: i64, reader: i64) -> ServiceResult<bool> {
+    if owner == reader {
+        return Ok(true);
+    }
+    let chat = topics::chat_topic(&state.pool).await?.is_some_and(|chat| chat.id == reader);
+    Ok(chat && topics::get_topic(&state.pool, owner).await?.is_some_and(|topic| !topic.private))
+}
+
 pub async fn history_event(state: &AppState, event_id: i64, topic_id: i64) -> ServiceResult<HistoryHit> {
     let row = q::get(&state.pool, event_id).await?.ok_or(ServiceError::NotFound)?;
     let thread = topics::get_thread(&state.pool, row.thread_id).await?.ok_or(ServiceError::NotFound)?;
-    if thread.topic_id != topic_id || row.internal || q::is_rewound(&state.pool, event_id).await? {
+    if !may_read(state, thread.topic_id, topic_id).await? || row.internal || q::is_rewound(&state.pool, event_id).await? {
         return Err(ServiceError::NotFound);
     }
     Ok(hit_of(row, HISTORY_EVENT_CHARS))
+}
+
+pub async fn last_answers(state: &AppState, owner: i64, reader: i64) -> ServiceResult<Vec<HistoryHit>> {
+    if !may_read(state, owner, reader).await? {
+        return Err(ServiceError::NotFound);
+    }
+    Ok(q::last_answers(&state.pool, owner, LAST_ANSWERS).await?.into_iter().map(|row| hit_of(row, HISTORY_EVENT_CHARS)).collect())
 }
 
 pub async fn page(state: &AppState, thread_id: i64, before_seq: Option<i64>, limit: Option<i64>) -> ServiceResult<Vec<EventView>> {

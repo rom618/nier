@@ -36,6 +36,7 @@ dunce.workspace = true
 futures-util.workspace = true
 getrandom.workspace = true
 hex.workspace = true
+nier-runner = { path = "../nier-runner" }
 qrcode.workspace = true
 reqwest.workspace = true
 rustls.workspace = true

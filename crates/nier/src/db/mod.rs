@@ -1,23 +1,29 @@
 pub mod agent;
 pub mod agent_runs;
+pub mod answers;
 pub mod app_logs;
 pub mod auto_item_checks;
 pub mod bugs;
 pub mod bundle;
 pub mod ccflare;
 pub mod client_ids;
+pub mod dispatches;
 pub mod echoes;
+pub mod engine_costs;
 pub mod events;
+pub mod file_usage;
 pub mod held;
 pub mod item_links;
 pub mod item_wake;
 pub mod items;
 pub mod limits;
 pub mod migrate;
+pub mod notes;
 pub mod options;
 pub mod pending;
 pub mod perm_rules;
 pub mod phones;
+pub mod plan_prices;
 pub mod search_all;
 pub mod slots;
 pub mod sort;
@@ -25,6 +31,7 @@ pub mod sessions;
 pub mod tasks;
 pub mod topic_roles;
 pub mod topics;
+pub mod usage_slices;
 pub mod transcripts;
 pub mod update_prompts;
 pub mod warmups;
@@ -257,6 +264,7 @@ fn mirror_scrub() -> Vec<String> {
         format!("DELETE FROM held_messages WHERE thread_id IN ({t})"),
         format!("DELETE FROM auto_item_checks WHERE thread_id IN ({t})"),
         format!("DELETE FROM message_client_ids WHERE thread_id IN ({t})"),
+        format!("DELETE FROM engine_costs WHERE thread_id IN ({t})"),
         format!("DELETE FROM warmups WHERE thread_id IN ({t}) OR topic_id IN ({p})"),
         format!("DELETE FROM workers WHERE thread_id IN ({t})"),
         format!("DELETE FROM agent_run_events WHERE run_id IN (SELECT id FROM agent_runs WHERE thread_id IN ({t}))"),
@@ -268,6 +276,7 @@ fn mirror_scrub() -> Vec<String> {
         format!("DELETE FROM thread_task_links WHERE thread_id IN ({t})"),
         format!("DELETE FROM thread_task_steps WHERE thread_id IN ({t})"),
         format!("DELETE FROM items WHERE topic_id IN ({p}) OR thread_id IN ({t}) OR target_topic_id IN ({p})"),
+        format!("DELETE FROM file_usage WHERE transcript_id IN (SELECT id FROM transcripts WHERE topic_id IN ({p}) OR thread_id IN ({t}) OR parent_id IN (SELECT id FROM transcripts WHERE topic_id IN ({p}) OR thread_id IN ({t})))"),
         format!("DELETE FROM transcripts WHERE parent_id IN (SELECT id FROM transcripts WHERE topic_id IN ({p}) OR thread_id IN ({t}))"),
         format!("DELETE FROM transcripts WHERE topic_id IN ({p}) OR thread_id IN ({t})"),
         format!("DELETE FROM perm_rules WHERE topic_id IN ({p})"),

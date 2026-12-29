@@ -1,10 +1,11 @@
 use super::projection;
 use crate::AppState;
-use crate::db::now_ms;
-use crate::engine::{EngineEvent, EngineEventKind};
+use crate::db::{limits, now_ms};
+use crate::engine::{EngineEvent, EngineEventKind, EngineKind, MeterWindow};
 use crate::services::bugs::{self, BugContext, BugKind};
 use crate::services::conversation::{self, Append};
 use crate::services::stream::StreamMsg;
+use crate::util::sync::lock;
 use crate::util::text::{MAX_TOOL_RESULT_BYTES, clip_bytes_cut};
 use serde_json::json;
 use std::sync::Arc;
@@ -42,6 +43,10 @@ async fn stored_by_agent(state: &AppState, running: &Running, view: &conversatio
     }
 }
 
+pub(super) fn note_turn(state: &AppState, running: &Running) {
+    crate::services::cut_answer::note_turn(state, running.worker_id, running.read(|s| s.working));
+}
+
 async fn followed(state: &AppState, running: &Running, offset: u64) {
     let fx = running.apply(WorkerEvent::Followed { offset }, now_ms());
     if fx.ack {
@@ -62,6 +67,7 @@ async fn begin_catch_up(state: &AppState, running: &Running, restore_until: u64,
 async fn end_catch_up(state: &AppState, running: &Running) {
     let now = now_ms();
     let Some(done) = running.apply(WorkerEvent::CaughtUp, now).caught_up else { return };
+    note_turn(state, running);
     let topic = topic_of(state, running.thread_id).await;
     tracing::info!(target: "applog", component = "workers", topic, thread = running.thread_id, worker = running.worker_id, ms = (now - done.started).max(0), events = done.events, "catch-up done");
     if state.workers.is_current(running) {
@@ -128,7 +134,7 @@ async fn to_append(state: &AppState, running: &Running, event: &EngineEvent, int
             bugs::report(state, BugKind::TranscriptUnreadable, None, message).await;
             None
         }
-        EngineEventKind::Skills { .. } | EngineEventKind::TurnEnd | EngineEventKind::ContextWindow { .. } | EngineEventKind::ContextPercent { .. } | EngineEventKind::ContextUsed { .. } | EngineEventKind::CatchUp { .. } | EngineEventKind::Followed { .. } | EngineEventKind::CaughtUp => None,
+        EngineEventKind::Skills { .. } | EngineEventKind::TurnEnd | EngineEventKind::ContextWindow { .. } | EngineEventKind::ContextPercent { .. } | EngineEventKind::ContextUsed { .. } | EngineEventKind::CatchUp { .. } | EngineEventKind::Followed { .. } | EngineEventKind::CaughtUp | EngineEventKind::Limits { .. } => None,
         // A `Failed` without uuid repeats an answer already stored: Claude Code writes its errors as assistant lines.
         EngineEventKind::Failed { .. } if uuid.is_none() => None,
         EngineEventKind::Notice { text } | EngineEventKind::Failed { text, .. } => Some(Append { thread_id, kind: "notice", role: "system", body: json!({"text": text}), internal: false, source_uuid: uuid, ts: event.ts }),
@@ -187,6 +193,33 @@ async fn to_append(state: &AppState, running: &Running, event: &EngineEvent, int
     }
 }
 
+const CODEX: &str = EngineKind::Codex.id();
+const WEEK_MINUTES: i64 = 10_080;
+
+/// Codex's plan and limits, kept for the header and Stats.
+pub async fn keep_meter(state: &AppState, plan: Option<&str>, windows: &[MeterWindow], now: i64) {
+    if let Some(plan) = plan {
+        *lock(&state.accounts.codex_plan) = Some(plan.to_string());
+    }
+    for window in windows {
+        let key = match window.minutes {
+            300 => "5h".to_string(),
+            WEEK_MINUTES => "7d".to_string(),
+            minutes => format!("{minutes}m"),
+        };
+        let kept = async {
+            limits::save(&state.pool, CODEX, &key, window.used_pct, window.resets_at, now).await?;
+            if let (WEEK_MINUTES, Some(end)) = (window.minutes, window.resets_at) {
+                limits::step(&state.pool, CODEX, end, window.used_pct, now).await?;
+            }
+            Ok::<(), crate::db::DbError>(())
+        };
+        if let Err(e) = kept.await {
+            tracing::warn!(error = %e, "Codex's limits were not saved");
+        }
+    }
+}
+
 pub(super) async fn handle_event(state: &AppState, running: &Running, event: EngineEvent) {
     let now = now_ms();
     match &event.kind {
@@ -194,11 +227,15 @@ pub(super) async fn handle_event(state: &AppState, running: &Running, event: Eng
         EngineEventKind::Followed { offset } => return followed(state, running, *offset).await,
         EngineEventKind::CaughtUp => return end_catch_up(state, running).await,
         _ if running.read(|s| s.restoring()) => return restore_event(state, running, &event, now).await,
+        EngineEventKind::Limits { plan, windows } => return keep_meter(state, plan.as_deref(), windows, now).await,
         _ => {}
     }
     let catching_up = running.read(|s| s.catching_up());
     let observed = running.apply(WorkerEvent::Engine { kind: &event.kind, ts: event.ts }, now);
     let estimate = observed.estimate;
+    if !observed.internal {
+        note_turn(state, running);
+    }
     let thread_id = running.thread_id;
     let appended = to_append(state, running, &event, observed.internal, now).await;
     if let Some(a) = appended {
@@ -251,6 +288,7 @@ pub(super) async fn handle_event(state: &AppState, running: &Running, event: Eng
         if matches!(event.kind, EngineEventKind::TurnEnd) && !observed.internal {
             let reply = running.apply(WorkerEvent::ReplyTaken, now).reply.unwrap_or_default();
             if !catching_up {
+                crate::services::chat_guard::after_turn(state, thread_id, &running.engine, reply.started).await;
                 crate::services::ports::TurnHooks::after_turn(state, thread_id, reply);
             }
         }

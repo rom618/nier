@@ -35,7 +35,7 @@ export function Header() {
           <IconStats />
         </IconBtn>
       )}
-      <IconBtn id="gear" aria-label="Settings" aria-pressed={view === "settings"} onClick={() => showSettings(view !== "settings")}>
+      <IconBtn id="gear" aria-label="Settings" aria-pressed={view === "settings" || view === "rules"} onClick={() => showSettings(view !== "settings")}>
         <IconGear />
       </IconBtn>
     </header>

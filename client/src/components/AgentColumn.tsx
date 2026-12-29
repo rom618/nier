@@ -2,11 +2,13 @@ import { useEffect, useState } from "react";
 import { getSubAgentTranscript } from "../api/client";
 import type { SubAgent, SubAgentStep } from "../api/types";
 import { agentTimeTitle, buildTree, findNode, runs, type AgentNode } from "../logic/agentTree";
+import { engineLabel } from "../logic/engines";
 import { useCurrentAgents } from "../store/selectors";
 import { set, useStore } from "../store/store";
 import { useCurrent, useSideView } from "../store/selectors";
 import { showSide } from "../store/actions";
 import { AgentEntry, AgentMeta, AgentTable, markOf, openAgent } from "./AgentRows";
+import { RunHead } from "./AgentRun";
 import { FilesPanel } from "./FilesPanel";
 import { IconLeft } from "./Icon";
 import { IconBtn, Ind, useMobile, useNow } from "./Primitives";
@@ -91,6 +93,7 @@ export function AgentColumn() {
 export function AgentView() {
   const sel = useStore((s) => s.agSel);
   const agents = useThreadAgents();
+  const engines = useStore((s) => s.engines);
   const a = agents.find((x) => x.id === sel);
   const now = useNow(1000);
   const [steps, setSteps] = useState<SubAgentStep[]>([]);
@@ -124,10 +127,14 @@ export function AgentView() {
   return (
     <div className="agview" id="agview">
       <div className="agvin">
-        <div className="agmeta" title={agentTimeTitle(a, now)}>
-          <Ind mark={markOf(a)} />
-          {a.type} {"\u00b7"} <AgentMeta a={a} now={now} />
-        </div>
+        {a.access ? (
+          <RunHead a={a} now={now} engine={engineLabel(engines, a.engine!)} />
+        ) : (
+          <div className="agmeta" title={agentTimeTitle(a, now)}>
+            <Ind mark={markOf(a)} />
+            {a.type} {"\u00b7"} <AgentMeta a={a} now={now} />
+          </div>
+        )}
         {parent && (
           <div className="agfrom">
             Launched by{" "}
@@ -161,8 +168,8 @@ export function AgentView() {
               </div>
             ),
           )}
-          {a.state === "failed" && <p className="atx bad">Failed.</p>}
-          {a.state === "stopped" && <p className="atx halt">Stopped.</p>}
+          {!a.access && a.state === "failed" && <p className="atx bad">Failed.</p>}
+          {!a.access && a.state === "stopped" && <p className="atx halt">Stopped.</p>}
         </div>
       </div>
     </div>

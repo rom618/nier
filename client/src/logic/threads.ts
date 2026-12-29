@@ -1,4 +1,5 @@
 import type { ConversationEvent, Item, Thread, ThreadState, Topic, WorkerState } from "../api/types";
+import { waitingToSend } from "./outbox";
 
 export interface FlatThread {
   thread: Thread;
@@ -181,7 +182,7 @@ export interface WaitTarget {
 
 /** What waits on the person in a topic, oldest first: open blocking items not answered yet, then threads marked needs-you without one. */
 export function waitTargets(topic: Topic, items: Item[], picks: Record<number, unknown>): WaitTarget[] {
-  const open = items.filter((i) => i.topic_id === topic.id && !i.closed && i.blocking && !picks[i.id]).sort((a, b) => a.created - b.created || a.id - b.id);
+  const open = items.filter((i) => i.topic_id === topic.id && !i.closed && i.blocking && !waitingToSend(i) && !picks[i.id]).sort((a, b) => a.created - b.created || a.id - b.id);
   const out: WaitTarget[] = open.map((i) => ({ key: `i${i.id}`, topic: topic.id, thread: i.thread_id, item: i.id, created: i.created }));
   const covered = new Set(open.map((i) => i.thread_id));
   const rest = topic.threads.filter((t) => t.state === "needs-you" && !covered.has(t.id)).sort((a, b) => a.last_activity - b.last_activity || a.id - b.id);

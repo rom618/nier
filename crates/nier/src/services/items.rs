@@ -1,7 +1,8 @@
 use crate::AppState;
 use crate::db::items::{self as q, By, ItemRow, NewItem};
-use crate::db::{now_ms, topics as topics_q};
+use crate::db::{answers as answers_q, events as events_q, now_ms, topics as topics_q};
 use crate::error::{ServiceError, ServiceResult};
+use crate::services::bugs::{self, BugContext, BugKind};
 use crate::services::conversation::Append;
 use crate::services::message::with_also;
 use crate::services::model::item::{Choice, SimilarTopic, choice_label};
@@ -9,6 +10,7 @@ use crate::services::model::task::TaskState;
 use crate::services::stream::StreamMsg;
 use serde::{Deserialize, Serialize};
 use serde_json::json;
+use std::collections::HashSet;
 use std::path::Path;
 use utoipa::ToSchema;
 use crate::services::ports::WorkerControl;
@@ -29,11 +31,7 @@ pub struct ItemAnswer {
     pub text: Option<String>,
 }
 
-pub fn short_of(text: &str) -> String {
-    let first = text.lines().next().unwrap_or("").trim();
-    let cut: String = first.chars().take(80).collect();
-    if first.chars().count() > 80 { format!("{cut}...") } else { cut }
-}
+pub use crate::util::text::short_of;
 
 pub fn normalized_text(text: &str) -> String {
     text.split_whitespace().collect::<Vec<_>>().join(" ").to_lowercase()
@@ -327,7 +325,11 @@ fn person_line(r: &ItemRow) -> Option<String> {
         (true, Some(n)) => n.to_string(),
         (false, Some(n)) => format!("{said} (note: {n})"),
     };
-    Some(format!("Item #{}: {tail}", r.id))
+    Some(format!("Item #{}: {tail}{}", r.id, answered_on(r)))
+}
+
+fn answered_on(r: &ItemRow) -> String {
+    r.answered_on.as_ref().map(|when| format!(" (answered on {when})")).unwrap_or_default()
 }
 
 fn context_line(r: &ItemRow) -> String {
@@ -338,39 +340,46 @@ fn context_line(r: &ItemRow) -> String {
 /// The person's own choices, written as their answer, and what Nier itself says (script runs, what the item numbers are).
 pub fn results_parts(rows: &[ItemRow]) -> (Option<String>, Option<String>) {
     let mine: Vec<String> = rows.iter().filter_map(person_line).collect();
-    let ran: Vec<String> = rows.iter().filter(|r| person_line(r).is_none()).map(result_line).collect();
+    let ran: Vec<String> = rows.iter().filter(|r| person_line(r).is_none()).map(|r| format!("{}{}", result_line(r), answered_on(r))).collect();
     let refs: Vec<String> = rows.iter().filter(|r| person_line(r).is_some()).map(context_line).collect();
     let list = |head: &str, lines: Vec<String>| (!lines.is_empty()).then(|| format!("{head}\n- {}", lines.join("\n- ")));
     let app: Vec<String> = [list("Scripts the user ran from Nier:", ran), list("The items the person's answers refer to:", refs)].into_iter().flatten().collect();
-    (list("My answers in Nier:", mine), (!app.is_empty()).then(|| app.join("\n\n")))
+    let mine = list("My answers in Nier:", mine).map(|m| with_also(m, also_of(rows).as_deref()));
+    (mine, (!app.is_empty()).then(|| app.join("\n\n")))
 }
 
-fn parts_with(rows: &[ItemRow], also: Option<&str>) -> (Option<String>, Option<String>) {
+/// Every extra line of these answers, once each, in the order they were given.
+fn also_of(rows: &[ItemRow]) -> Option<String> {
+    let mut given: Vec<(i64, &str)> = rows.iter().filter_map(|r| Some((r.updated, r.also.as_deref()?))).collect();
+    given.sort_by_key(|(at, _)| *at);
+    let mut seen = HashSet::new();
+    let lines: Vec<&str> = given.into_iter().map(|(_, line)| line).filter(|line| seen.insert(*line)).collect();
+    (!lines.is_empty()).then(|| lines.join("\nAlso: "))
+}
+
+pub fn results_block(rows: &[ItemRow]) -> String {
     let (mine, app) = results_parts(rows);
-    (mine.map(|m| with_also(m, also)), app)
-}
-
-pub fn results_block(rows: &[ItemRow], also: Option<&str>) -> String {
-    let (mine, app) = parts_with(rows, also);
     [mine, app].into_iter().flatten().collect::<Vec<_>>().join("\n\n")
 }
 
 /// What Nier sends, as one message: the person's answers as their own words, then Nier's part under the app label.
-pub fn results_sent(rows: &[ItemRow], also: Option<&str>) -> String {
-    let (mine, app) = parts_with(rows, also);
+pub fn results_sent(rows: &[ItemRow]) -> String {
+    let (mine, app) = results_parts(rows);
     match mine {
         Some(m) => crate::services::message::message_parts(&m, None, app.as_deref().into_iter().collect::<Vec<_>>().as_slice()),
         None => app.map(|a| crate::engine::from_app(&a)).unwrap_or_default(),
     }
 }
 
-pub async fn take_outbox_block(state: &AppState, topic_id: i64) -> ServiceResult<Option<(String, Vec<ItemRow>)>> {
-    let rows: Vec<ItemRow> = q::outbox(&state.pool, topic_id).await?.into_iter().filter(|r| !r.blocking).collect();
-    let rows = state.lanes.claim_free(rows);
-    if rows.is_empty() {
+pub async fn take_outbox_block(state: &AppState, topic_id: i64, thread_id: i64) -> ServiceResult<Option<(String, Vec<ItemRow>)>> {
+    let rows = q::outbox(&state.pool, topic_id).await?.into_iter().filter(|r| !r.blocking || (is_answer(r) && r.thread_id == Some(thread_id))).collect();
+    let mut claimed = claim(state, rows).await?;
+    if claimed.rows.is_empty() {
         return Ok(None);
     }
-    Ok(Some((results_block(&rows, None), rows)))
+    dated(state, thread_id, &mut claimed.rows).await?;
+    let rows = std::mem::take(&mut claimed.rows);
+    Ok(Some((results_block(&rows), rows)))
 }
 
 pub fn results_event(thread_id: i64, block: &str, rows: &[ItemRow], sent_text: Option<&str>) -> Append {
@@ -388,6 +397,9 @@ pub fn results_event(thread_id: i64, block: &str, rows: &[ItemRow], sent_text: O
     let mut body = json!({"text": block.trim_end(), "items": items});
     if let Some(sent) = sent_text {
         body["sent_text"] = json!(sent);
+    }
+    if let Some(also) = also_of(rows) {
+        body["also"] = json!(also);
     }
     Append { thread_id, kind: "results", role: "system", body, internal: false, source_uuid: None, ts: None }
 }
@@ -411,23 +423,35 @@ async fn thread_for(state: &AppState, topic_id: i64, rows: &[ItemRow]) -> Servic
     threads.iter().find(|t| t.state == "active" && !t.archived).or(threads.first()).map(|t| t.id).ok_or(ServiceError::NotFound)
 }
 
+/// Sends in a task of its own: the request that asked can be given up at any moment.
 pub async fn deliver_now(state: &AppState, topic_id: i64, rows: Vec<ItemRow>) -> ServiceResult<usize> {
-    deliver_with(state, topic_id, rows, None).await
+    let state = state.clone();
+    let sending = tokio::spawn(async move {
+        let sent = send_claimed(&state, topic_id, rows).await;
+        if let Err(e) = &sent {
+            not_sent(&state, topic_id, e).await;
+        }
+        sent
+    });
+    sending.await.map_err(|e| ServiceError::Internal(e.to_string()))?
 }
 
-pub async fn deliver_with(state: &AppState, topic_id: i64, rows: Vec<ItemRow>, also: Option<&str>) -> ServiceResult<usize> {
-    // A message being accepted may already carry one of these rows.
-    let claimed = Claimed { state, rows: state.lanes.claim_free(rows) };
-    if claimed.rows.is_empty() {
-        return Ok(0);
+async fn not_sent(state: &AppState, topic_id: i64, e: &ServiceError) {
+    tracing::warn!(error = %e, topic_id, "answers not sent, they stay waiting");
+    if !matches!(e, ServiceError::Conflict(_) | ServiceError::DiskFull(_)) {
+        bugs::report_with(state, BugKind::DeliveryFailed, None, &format!("answers of topic {topic_id} were not delivered: {e}"), BugContext::default().with("topic_id", topic_id)).await;
     }
-    send_results(state, topic_id, &claimed.rows, also).await
 }
 
-/// Released when dropped: the request that sends the rows can be given up at any moment.
-struct Claimed<'a> {
+/// An answer the agent gets as a message of its own: nobody is stopped on it.
+pub(crate) fn is_answer(r: &ItemRow) -> bool {
+    r.blocking && r.pending_id.is_none()
+}
+
+/// Released when dropped.
+pub(crate) struct Claimed<'a> {
     state: &'a AppState,
-    rows: Vec<ItemRow>,
+    pub(crate) rows: Vec<ItemRow>,
 }
 
 impl Drop for Claimed<'_> {
@@ -436,17 +460,69 @@ impl Drop for Claimed<'_> {
     }
 }
 
-async fn send_results(state: &AppState, topic_id: i64, rows: &[ItemRow], also: Option<&str>) -> ServiceResult<usize> {
-    let thread_id = thread_for(state, topic_id, rows).await?;
-    let block = results_block(rows, also);
-    let sent = results_sent(rows, also);
-    let mut event = results_event(thread_id, &block, rows, Some(&sent));
-    if let Some(also) = also {
-        event.body["also"] = json!(also);
+/// The rows no other delivery holds and none has sent since they were read.
+pub(crate) async fn claim(state: &AppState, rows: Vec<ItemRow>) -> ServiceResult<Claimed<'_>> {
+    let mut claimed = Claimed { state, rows: state.lanes.claim_free(rows) };
+    let mut waiting = Vec::new();
+    for r in &claimed.rows {
+        match q::get(&state.pool, r.id).await?.filter(|r| r.state == "selected") {
+            Some(row) => waiting.push(row),
+            None => state.lanes.release(std::slice::from_ref(r)),
+        }
     }
-    state.send_raw(thread_id, &sent, event).await?;
-    finalize_sent(state, rows).await?;
-    Ok(rows.len())
+    claimed.rows = waiting;
+    Ok(claimed)
+}
+
+async fn dated(state: &AppState, thread_id: i64, rows: &mut [ItemRow]) -> ServiceResult<()> {
+    let ids: Vec<i64> = rows.iter().map(|r| r.id).collect();
+    let Some(last) = answers_q::last_given_ts(&state.pool, thread_id, &ids).await? else { return Ok(()) };
+    for r in rows.iter_mut().filter(|r| r.blocking && r.updated < last) {
+        r.answered_on = Some(q::answered_label(&state.pool, r.updated).await?);
+    }
+    Ok(())
+}
+
+async fn send_claimed(state: &AppState, topic_id: i64, rows: Vec<ItemRow>) -> ServiceResult<usize> {
+    let claimed = claim(state, rows).await?;
+    if claimed.rows.is_empty() {
+        return Ok(0);
+    }
+    send_results(state, topic_id, &claimed.rows).await
+}
+
+async fn send_results(state: &AppState, topic_id: i64, rows: &[ItemRow]) -> ServiceResult<usize> {
+    let thread_id = thread_for(state, topic_id, rows).await?;
+    // An earlier try may have written its entry, or even reached the agent before the items were closed.
+    let (mut reached, mut waiting, mut entries) = (Vec::new(), Vec::new(), Vec::new());
+    for row in rows {
+        match answers_q::answer_entry(&state.pool, thread_id, row.id, row.updated).await? {
+            Some(entry) if entry.echoed => reached.push(row.clone()),
+            entry => {
+                entries.push(entry);
+                waiting.push(row.clone());
+            }
+        }
+    }
+    finalize_sent(state, &reached).await?;
+    if waiting.is_empty() {
+        return Ok(reached.len());
+    }
+    dated(state, thread_id, &mut waiting).await?;
+    let sent = results_sent(&waiting);
+    let written = entries[0].as_ref().filter(|first| first.alone && first.items as usize == waiting.len() && entries.iter().all(|e| e.as_ref().is_some_and(|e| e.id == first.id)));
+    match written {
+        Some(entry) => {
+            events_q::set_sent_text(&state.pool, entry.id, &sent).await?;
+            state.deliver_text(thread_id, &sent).await?;
+        }
+        None => {
+            let event = results_event(thread_id, &results_block(&waiting), &waiting, Some(&sent));
+            state.send_raw(thread_id, &sent, event).await?;
+        }
+    }
+    finalize_sent(state, &waiting).await?;
+    Ok(reached.len() + waiting.len())
 }
 
 pub async fn send_topic(state: &AppState, topic_id: i64) -> ServiceResult<usize> {

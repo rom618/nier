@@ -1,5 +1,5 @@
 import { expect, test } from "@playwright/test";
-import { post, sendMessage, start } from "./helpers";
+import { post, sendMessage, start, isPhone } from "./helpers";
 
 test.describe("chat", () => {
   test("UC-chat-3: Alt+C opens Chat, again returns, also from the box", async ({ page, isMobile }) => {
@@ -78,5 +78,38 @@ test.describe("chat", () => {
     await expect(page.locator("#routecards")).toHaveCount(0);
     const list = (await (await page.request.get("/api/threads/9/events")).json()) as { body: { text?: string } }[];
     expect(list.filter((e) => e.body.text === "import the new albums")).toHaveLength(0);
+  });
+
+  test("UC-chat-14: Send all sends every card of the reply, and one that fails stays open and says why", async ({ page }) => {
+    await start(page);
+    await page.locator("#chatBtn").click();
+    await expect(page.locator("#crumb .area").first()).toHaveText("Chat");
+    await post(page, "/dev/route", { topic: "camera", text: "import the new albums" });
+    const all = page.locator('#routecards [data-act="route-send-all"]');
+    await expect(page.locator("#routecards .routecard")).toHaveCount(1);
+    await expect(all).toHaveCount(0);
+    await post(page, "/dev/route", { topic: "music", text: "rescan the playlists" });
+    await post(page, "/dev/route", { topic: "editor", text: "check the fallback fonts", gone: true });
+    await expect(page.locator("#routecards .routecard")).toHaveCount(3);
+    await expect(all).toBeInViewport();
+    await page.locator("#thread").evaluate((e) => e.scrollTo(0, 0));
+    if (isPhone(page)) await expect(all).toBeInViewport();
+    await page.locator("#thread").evaluate((e) => e.scrollTo(0, e.scrollHeight));
+    const last = (await page.locator("#routecards .routecard").last().boundingBox())!;
+    const button = (await all.boundingBox())!;
+    expect(button.y > last.y).toBe(isPhone(page));
+    const camera = page.locator("#routecards .routecard", { hasText: "camera" });
+    await camera.locator('[data-act="route-edit"]').click();
+    await camera.locator(".rcedit").fill("import the two new albums");
+    await all.click();
+    await expect(page.locator("#toastT")).toHaveText("Sent to camera, music");
+    const left = page.locator("#routecards .routecard");
+    await expect(left).toHaveCount(1);
+    await expect(left.locator(".rcfail")).toHaveText("Not sent: topic is gone");
+    await expect(all).toHaveCount(0);
+    const texts = async (thread: number) => ((await (await page.request.get(`/api/threads/${thread}/events`)).json()) as { body: { text?: string } }[]).map((e) => e.body.text);
+    expect(await texts(9)).toContain("import the two new albums");
+    expect(await texts(10)).toContain("rescan the playlists");
+    expect(await texts(11)).not.toContain("check the fallback fonts");
   });
 });

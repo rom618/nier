@@ -37,6 +37,8 @@ pub struct ItemResult {
     pub topic_id: Option<i64>,
     pub thread_id: Option<i64>,
     pub created: bool,
+    /// The message a route card sent.
+    pub event_id: Option<i64>,
 }
 
 #[derive(Clone, Debug, Serialize, ToSchema)]

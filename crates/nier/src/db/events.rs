@@ -525,6 +525,13 @@ pub async fn failed_with(pool: &Pool, ids: &[i64], errors: Option<[&str; 2]>) ->
     Ok(found)
 }
 
+/// The newest answers of a topic's conversations, oldest first.
+pub async fn last_answers(pool: &Pool, topic_id: i64, limit: i64) -> Result<Vec<EventRow>, DbError> {
+    let mut rows: Vec<EventRow> = sqlx::query_as(event_select!("WHERE thread_id IN (SELECT id FROM threads WHERE topic_id = ?) AND kind = 'assistant_text' AND internal = 0 AND rewound_at IS NULL ORDER BY ts DESC, id DESC LIMIT ?")).bind(topic_id).bind(limit).fetch_all(pool).await?;
+    rows.reverse();
+    Ok(rows)
+}
+
 pub async fn unread_reply(pool: &Pool, thread_id: i64) -> Result<bool, DbError> {
     let last: Option<(String, i64)> = sqlx::query_as("SELECT kind, seq FROM events WHERE thread_id = ? AND transcript_id IS NULL AND internal = 0 AND rewound_at IS NULL AND kind IN ('user_text', 'assistant_text') ORDER BY seq DESC LIMIT 1")
         .bind(thread_id)
@@ -538,10 +545,11 @@ pub async fn unread_reply(pool: &Pool, thread_id: i64) -> Result<bool, DbError> 
     Ok(seq > read)
 }
 
-pub async fn mark_read(pool: &Pool, thread_id: i64, seq: Option<i64>) -> Result<i64, DbError> {
-    sqlx::query_scalar("UPDATE threads SET read_seq = MAX(read_seq, COALESCE(?2, (SELECT COALESCE(MAX(seq), 0) FROM events WHERE thread_id = ?1))) WHERE id = ?1 RETURNING read_seq")
+pub async fn mark_read(pool: &Pool, thread_id: i64, seq: Option<i64>, now: i64) -> Result<i64, DbError> {
+    sqlx::query_scalar("UPDATE threads SET read_seq = MAX(read_seq, COALESCE(?2, (SELECT COALESCE(MAX(seq), 0) FROM events WHERE thread_id = ?1))), read_at = ?3 WHERE id = ?1 RETURNING read_seq")
         .bind(thread_id)
         .bind(seq)
+        .bind(now)
         .fetch_optional(pool)
         .await
         .map(|v| v.unwrap_or(0))

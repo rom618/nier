@@ -1,6 +1,7 @@
 import { type Item } from "../../api/types";
 import { type Picks, type Pick, clearPick, planSendBlocking, rowChoices, setPick } from "../../logic/outbox";
 import { findThread } from "../../logic/threads";
+import { routeAnswer } from "../../logic/route";
 import * as api from "../../api/client";
 import { getState, set } from "../store";
 import { fail, openThread, openTopic, toast } from "./nav";
@@ -21,7 +22,7 @@ export function resultToast(item: Item) {
   const r = item.result;
   if (!r || item.closed?.fail) return;
   const name = r.name ?? "";
-  const text = item.kind === "route" ? `Sent to ${name}` : r.created ? `Created ${name}` : r.summary;
+  const text = item.what === "note" ? `Note kept for ${name}` : item.kind === "route" ? `Sent to ${name}` : r.created ? `Created ${name}` : r.summary;
   const thread = r.thread_id ?? null;
   const topic = r.topic_id ?? null;
   void refresh();
@@ -51,6 +52,29 @@ export async function pickItem(item: Item, choiceIndex: number, note: string) {
     set((s) => ({ picks: clearPick(s.picks, item.id) }));
     toast(`Answer not saved: ${fail(e)}`);
   }
+}
+
+/** Sends each card as it stands, oldest first; one that fails stays open and its reason is returned. */
+export async function sendAll(cards: { item: Item; text?: string }[]): Promise<Record<number, string>> {
+  set((s) => ({ picks: cards.reduce((p, c) => setPick(p, c.item.id, { ans: "send", label: "Send", note: "", pending: true }), s.picks) }));
+  const failed: Record<number, string> = {};
+  const sent: string[] = [];
+  const noted: string[] = [];
+  for (const { item, text } of [...cards].sort((a, b) => a.item.id - b.item.id)) {
+    try {
+      const done = await api.answerItem(item.id, routeAnswer(undefined, text));
+      applyItem(done);
+      (item.what === "note" ? noted : sent).push(done.result?.name ?? "");
+    } catch (e) {
+      set((s) => ({ picks: clearPick(s.picks, item.id) }));
+      failed[item.id] = fail(e);
+    }
+  }
+  if (sent.length || noted.length) {
+    void refresh();
+    toast([sent.length ? `Sent to ${sent.join(", ")}` : "", noted.length ? `Note kept for ${noted.join(", ")}` : ""].filter(Boolean).join(". "));
+  }
+  return failed;
 }
 
 export async function unpick(id: number) {

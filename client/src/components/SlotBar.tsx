@@ -1,6 +1,7 @@
 import { useRef } from "react";
 import { ageStr, minutesSince } from "../logic/format";
 import { markLabel, markOf, topicState, topicSubtitle, waitingSince } from "../logic/threads";
+import { waitingToSend } from "../logic/outbox";
 import { closeSlot, openSlot, setModal, setRail, swapSlots, toggleChat } from "../store/actions";
 import { CHAT_NOT_READY, chatMissing, isChatTopic } from "../logic/topics";
 import { useStore } from "../store/store";
@@ -31,7 +32,7 @@ export function SlotBar() {
   const chatState = chat ? markOf(topicState(chat, items)) : "none";
   const chatDot = chatState === "needs" || chatState === "turn";
   const chatLabel = noChat ? CHAT_NOT_READY : chatDot ? `Chat (Alt C): ${markLabel(chatState, 0)}` : "Chat (Alt C)";
-  const nb = items.filter((t) => !t.closed && t.blocking && t.topic_id !== curTopic && !picks[t.id]).length;
+  const nb = items.filter((t) => !t.closed && t.blocking && t.topic_id !== curTopic && !picks[t.id] && !waitingToSend(t)).length;
 
   return (
     <div className="slotwrap" id="slotwrap">

@@ -74,6 +74,11 @@ pub async fn find(pool: &Pool, engine: &str, session_id: &str, agent_id: &str) -
     sqlx::query_as(transcript_select!("WHERE engine = ? AND session_id = ? AND agent_id = ?")).bind(engine).bind(session_id).bind(agent_id).fetch_optional(pool).await
 }
 
+pub async fn refile(pool: &Pool, id: i64, session_id: &str, agent_id: &str) -> Result<(), DbError> {
+    sqlx::query("UPDATE transcripts SET session_id = ?, agent_id = ? WHERE id = ?").bind(session_id).bind(agent_id).bind(id).execute(pool).await?;
+    Ok(())
+}
+
 pub async fn upsert(pool: &Pool, n: &NewTranscript) -> Result<TranscriptRow, DbError> {
     sqlx::query(
         "INSERT INTO transcripts (engine, session_id, agent_id, parent_id, path, start_cwd, origin, state, cull_reason, topic_id, thread_id, started, ended, title, user_msgs, bytes, first_user, scanned, culled_at)

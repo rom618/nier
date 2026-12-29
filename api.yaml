@@ -5,7 +5,7 @@ info:
   license:
     name: MIT
     identifier: MIT
-  version: 0.2.0
+  version: 0.3.0
 paths:
   /api/accounts/threads:
     get:
@@ -1207,6 +1207,20 @@ paths:
                 $ref: '#/components/schemas/ChatOut'
         '404':
           description: no Chat topic yet
+  /api/chat/sent:
+    get:
+      tags:
+      - http::chat
+      operationId: sent
+      responses:
+        '200':
+          description: what Chat sent to topics by its route cards, newest first, with where each message stands now
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: '#/components/schemas/Dispatch'
   /api/dev/root-test:
     post:
       tags:
@@ -1538,9 +1552,7 @@ paths:
           content:
             application/json:
               schema:
-                type: array
-                items:
-                  $ref: '#/components/schemas/PhoneRow'
+                $ref: '#/components/schemas/PhonesView'
         '403':
           description: not the computer's own key
   /api/phones/pair:
@@ -1576,6 +1588,50 @@ paths:
         '403':
           description: not the computer's own key
         '404': {}
+  /api/plan-prices:
+    get:
+      tags:
+      - http::plan_prices
+      operationId: list
+      responses:
+        '200':
+          description: the monthly price typed for each engine's plan
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: '#/components/schemas/PlanPrice'
+  /api/plan-prices/{engine}:
+    put:
+      tags:
+      - http::plan_prices
+      operationId: save
+      parameters:
+      - name: engine
+        in: path
+        required: true
+        schema:
+          type: string
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/PlanPriceIn'
+        required: true
+      responses:
+        '200':
+          description: a null price deletes it
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: '#/components/schemas/PlanPrice'
+        '400':
+          description: a price of 0 or less or above 10000, or another currency
+        '404':
+          description: an engine without a plan
   /api/reader/repos:
     get:
       tags:
@@ -1727,6 +1783,44 @@ paths:
               schema:
                 $ref: '#/components/schemas/Roadmap'
         '404': {}
+  /api/rules:
+    get:
+      tags:
+      - http::rules
+      operationId: list
+      responses:
+        '200':
+          description: every rule agents are told, with its text and whether it is sent
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ToldRules'
+  /api/rules/{id}:
+    put:
+      tags:
+      - http::rules
+      operationId: save
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: string
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ToldIn'
+        required: true
+      responses:
+        '200':
+          description: applies to new conversations, running ones go on
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ToldRules'
+        '404':
+          description: no rule of this name can be switched
   /api/search:
     get:
       tags:
@@ -2049,6 +2143,22 @@ paths:
           description: 'SSE: events named hello (first, build and api), event, worker, pending, button; data is the JSON of StreamMsg'
           content:
             text/event-stream: {}
+  /api/subagents/{id}/stop:
+    post:
+      tags:
+      - http::agent_runs
+      operationId: stop
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: string
+      responses:
+        '204': {}
+        '404': {}
+        '409':
+          description: not a sub-agent Nier started, or already over
   /api/subagents/{id}/transcript:
     get:
       tags:
@@ -3622,6 +3732,14 @@ components:
             - not_given
       - type: object
         required:
+        - kind
+        properties:
+          kind:
+            type: string
+            enum:
+            - not_serving
+      - type: object
+        required:
         - message
         - kind
         properties:
@@ -4582,6 +4700,57 @@ components:
           type: boolean
         path:
           type: string
+    Dispatch:
+      type: object
+      required:
+      - topic_id
+      - topic
+      - thread_id
+      - event_id
+      - message
+      - sent_at
+      - private
+      - state
+      - seen
+      properties:
+        answer:
+          type:
+          - string
+          - 'null'
+          description: The first line of the last answer of the turn that got the message, once it is finished or answered.
+        event_id:
+          type: integer
+          format: int64
+        message:
+          type: string
+          description: The first line of the message sent.
+        private:
+          type: boolean
+        seen:
+          type: boolean
+          description: 'The person had the topic in front of them after the latest of this: the screen leaves it out.'
+        sent_at:
+          type: integer
+          format: int64
+        state:
+          $ref: '#/components/schemas/DispatchState'
+        thread_id:
+          type: integer
+          format: int64
+        topic:
+          type: string
+        topic_id:
+          type: integer
+          format: int64
+    DispatchState:
+      type: string
+      enum:
+      - not_delivered
+      - waiting
+      - working
+      - finished
+      - answered
+      - no_answer
     DryRunIn:
       type: object
       properties:
@@ -4627,6 +4796,8 @@ components:
       - from
       - status
       - accounts
+      - none_available
+      - out
       properties:
         accounts:
           type: array
@@ -4643,6 +4814,13 @@ components:
           - number
           - 'null'
           format: double
+        none_available:
+          type: boolean
+          description: No account of this engine can answer, as far as the last reading says.
+        out:
+          type: array
+          items:
+            $ref: '#/components/schemas/OutAccount'
         pool:
           oneOf:
           - $ref: '#/components/schemas/PoolFamily'
@@ -5110,6 +5288,12 @@ components:
       properties:
         created:
           type: boolean
+        event_id:
+          type:
+          - integer
+          - 'null'
+          format: int64
+          description: The message a route card sent.
         name:
           type:
           - string
@@ -5679,6 +5863,57 @@ components:
           type: array
           items:
             $ref: '#/components/schemas/OptionView'
+    OutAccount:
+      type: object
+      description: 'An account that cannot answer now: it is shown, and it counts for nothing in `left_pct`.'
+      required:
+      - reason
+      properties:
+        name:
+          type:
+          - string
+          - 'null'
+        reason:
+          $ref: '#/components/schemas/OutReason'
+        until:
+          type:
+          - integer
+          - 'null'
+          format: int64
+          description: When its limit resets; None when it does not come back by itself.
+    OutReason:
+      oneOf:
+      - type: object
+        required:
+        - how
+        - kind
+        properties:
+          how:
+            type: string
+          kind:
+            type: string
+            enum:
+            - signed_out
+      - type: object
+        description: The usage service knows the account but does not list it among those it serves from.
+        required:
+        - kind
+        properties:
+          kind:
+            type: string
+            enum:
+            - not_serving
+      - type: object
+        required:
+        - window
+        - kind
+        properties:
+          kind:
+            type: string
+            enum:
+            - limit
+          window:
+            type: string
     Owner:
       type: string
       description: 'Who an item is for: the person (Later, needs you) or the agent sessions of its topic (their own to-do).'
@@ -5820,6 +6055,21 @@ components:
           type:
           - string
           - 'null'
+    PhonesView:
+      type: object
+      required:
+      - on
+      - os
+      - phones
+      properties:
+        on:
+          type: boolean
+        os:
+          type: string
+        phones:
+          type: array
+          items:
+            $ref: '#/components/schemas/PhoneRow'
     PinIn:
       type: object
       required:
@@ -5854,6 +6104,32 @@ components:
           $ref: '#/components/schemas/Target'
         text:
           type: string
+    PlanPrice:
+      type: object
+      required:
+      - engine
+      - price
+      - currency
+      properties:
+        currency:
+          type: string
+        engine:
+          type: string
+        price:
+          type: number
+          format: double
+    PlanPriceIn:
+      type: object
+      required:
+      - currency
+      properties:
+        currency:
+          type: string
+        price:
+          type:
+          - number
+          - 'null'
+          format: double
     PoolCap:
       type: object
       required:
@@ -6623,6 +6899,11 @@ components:
       properties:
         started:
           type: boolean
+    StatsAbout:
+      type: string
+      enum:
+      - topics
+      - money
     StatsAccountUse:
       type: object
       properties:
@@ -6720,6 +7001,11 @@ components:
       - outside
       - accounts
       properties:
+        about:
+          oneOf:
+          - $ref: '#/components/schemas/StatsAbout'
+            description: What of a plain sign-in's figures is an estimate; absent with a usage service.
+          - type: 'null'
         accounts:
           type: array
           items:
@@ -6788,6 +7074,11 @@ components:
           - number
           - 'null'
           format: double
+        warms:
+          type:
+          - boolean
+          - 'null'
+          description: False when Nier keeps nothing warm with this sign-in.
         week_eur:
           type:
           - number
@@ -7297,6 +7588,23 @@ components:
             enum:
             - topics
       - type: object
+        description: The person had a conversation in front of them, in this window or another.
+        required:
+        - thread_id
+        - read_at
+        - type
+        properties:
+          read_at:
+            type: integer
+            format: int64
+          thread_id:
+            type: integer
+            format: int64
+          type:
+            type: string
+            enum:
+            - visit
+      - type: object
         required:
         - name
         - type
@@ -7373,6 +7681,10 @@ components:
       - background
       - now
       properties:
+        access:
+          type:
+          - string
+          - 'null'
         active_ms:
           type: integer
           format: int64
@@ -7381,6 +7693,14 @@ components:
           - integer
           - 'null'
           format: int64
+        agreed_words:
+          type:
+          - string
+          - 'null'
+        answered_by:
+          type:
+          - string
+          - 'null'
         background:
           type: boolean
         cache_read_tokens:
@@ -7389,6 +7709,8 @@ components:
         cache_write_tokens:
           type: integer
           format: int64
+        can_stop:
+          type: boolean
         depth:
           type: integer
           format: int64
@@ -7401,6 +7723,12 @@ components:
           - integer
           - 'null'
           format: int64
+        engine:
+          type: string
+        folder:
+          type:
+          - string
+          - 'null'
         id:
           type: string
         input_tokens:
@@ -7411,8 +7739,16 @@ components:
         last_active:
           type: integer
           format: int64
+        managed_profile:
+          type:
+          - string
+          - 'null'
         model:
           type: string
+        network:
+          type:
+          - boolean
+          - 'null'
         now:
           type: string
         output_tokens:
@@ -7424,6 +7760,10 @@ components:
           - 'null'
         prompt:
           type: string
+        reason:
+          type:
+          - string
+          - 'null'
         started:
           type: integer
           format: int64
@@ -7734,6 +8074,12 @@ components:
           - integer
           - 'null'
           format: int64
+        read_at:
+          type:
+          - integer
+          - 'null'
+          format: int64
+          description: When the person last had this conversation in front of them.
         state:
           type: string
         title:
@@ -7778,6 +8124,88 @@ components:
             type: string
           propertyNames:
             type: string
+    ToldIn:
+      type: object
+      required:
+      - on
+      properties:
+        on:
+          type: boolean
+    ToldKind:
+      type: string
+      enum:
+      - topic
+      - needed
+      - habit
+      - coding
+    ToldRule:
+      type: object
+      required:
+      - id
+      - kind
+      - title
+      - order
+      - from
+      - always
+      - on
+      - text
+      - bytes
+      - why
+      - tick
+      - depends
+      properties:
+        always:
+          type: boolean
+          description: 'Sent whatever the person does: it has no box.'
+        bytes:
+          type: integer
+          minimum: 0
+        depends:
+          type: array
+          items:
+            type: string
+        from:
+          type: string
+        id:
+          type: string
+        kind:
+          $ref: '#/components/schemas/ToldKind'
+        new_text:
+          type:
+          - string
+          - 'null'
+          description: The shipped wording, when it is no longer the one the person accepted.
+        on:
+          type: boolean
+        order:
+          type: integer
+          format: int32
+          description: The lower number wins.
+          minimum: 0
+        text:
+          type: string
+          description: What a new conversation receives.
+        tick:
+          type: boolean
+          description: How the box of a coding rule starts in the list.
+        title:
+          type: string
+        unavailable:
+          oneOf:
+          - $ref: '#/components/schemas/Unavailable'
+          - type: 'null'
+        why:
+          type: string
+          description: The one line beside the box of a coding rule.
+    ToldRules:
+      type: object
+      required:
+      - rules
+      properties:
+        rules:
+          type: array
+          items:
+            $ref: '#/components/schemas/ToldRule'
     ToolView:
       type: object
       required:
@@ -7949,6 +8377,17 @@ components:
           items:
             type: integer
             format: int64
+    Unavailable:
+      type: object
+      description: Why this computer cannot follow a rule.
+      required:
+      - tag
+      - why
+      properties:
+        tag:
+          type: string
+        why:
+          type: string
     UndoBody:
       type: object
       properties:

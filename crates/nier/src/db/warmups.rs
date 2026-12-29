@@ -86,14 +86,19 @@ pub struct TokenSums {
 
 pub async fn real_usage_by_session(pool: &Pool) -> Result<Vec<TokenSums>, DbError> {
     sqlx::query_as(
-        "SELECT json_extract(e.body_json, '$.session_id') AS session_id, t.topic_id AS topic_id,
-                COALESCE(SUM(json_extract(e.body_json, '$.input')), 0) AS input,
-                COALESCE(SUM(json_extract(e.body_json, '$.cache_write')), 0) AS cache_write,
-                COALESCE(SUM(json_extract(e.body_json, '$.cache_read')), 0) AS cache_read,
-                COALESCE(SUM(json_extract(e.body_json, '$.output')), 0) AS output
-         FROM events e JOIN threads t ON t.id = e.thread_id
-         WHERE e.kind = 'usage' AND json_extract(e.body_json, '$.session_id') IS NOT NULL
-         GROUP BY session_id, t.topic_id",
+        "WITH used(session_id, topic_id, input, cache_write, cache_read, output) AS (
+           SELECT json_extract(e.body_json, '$.session_id'), t.topic_id, json_extract(e.body_json, '$.input'), json_extract(e.body_json, '$.cache_write'),
+                  json_extract(e.body_json, '$.cache_read'), json_extract(e.body_json, '$.output')
+           FROM events e JOIN threads t ON t.id = e.thread_id
+           WHERE e.kind = 'usage' AND json_extract(e.body_json, '$.session_id') IS NOT NULL
+           UNION ALL
+           SELECT r.session_id, t.topic_id, json_extract(e.kind_json, '$.Usage.input'), json_extract(e.kind_json, '$.Usage.cache_write'),
+                  json_extract(e.kind_json, '$.Usage.cache_read'), json_extract(e.kind_json, '$.Usage.output')
+           FROM agent_runs r JOIN agent_run_events e ON e.run_id = r.id JOIN threads t ON t.id = r.thread_id
+           WHERE r.session_id IS NOT NULL AND json_type(e.kind_json, '$.Usage') IS NOT NULL)
+         SELECT session_id, topic_id, COALESCE(SUM(input), 0) AS input, COALESCE(SUM(cache_write), 0) AS cache_write,
+                COALESCE(SUM(cache_read), 0) AS cache_read, COALESCE(SUM(output), 0) AS output
+         FROM used GROUP BY session_id, topic_id",
     )
     .fetch_all(pool)
     .await
@@ -123,7 +128,17 @@ used AS (\
          COALESCE(json_extract(e.body_json, '$.cache_read'), 0) AS cache_read \
   FROM events e JOIN threads th ON th.id = e.thread_id JOIN topics tp ON tp.id = th.topic_id \
   LEFT JOIN ran ON ran.session_id = json_extract(e.body_json, '$.session_id') \
-  WHERE e.kind = 'usage' AND e.ts >= ?1 AND (?2 IS NULL OR th.topic_id = ?2)) \
+  WHERE e.kind = 'usage' AND e.ts >= ?1 AND (?2 IS NULL OR th.topic_id = ?2) \
+  UNION ALL \
+  SELECT tp.name, r.engine, json_extract(e.kind_json, '$.Usage.model'), e.ts, \
+         json_extract(e.kind_json, '$.Usage.input') + json_extract(e.kind_json, '$.Usage.cache_write') + json_extract(e.kind_json, '$.Usage.output'), \
+         json_extract(e.kind_json, '$.Usage.cache_read') \
+  FROM agent_runs r JOIN agent_run_events e ON e.run_id = r.id JOIN threads th ON th.id = r.thread_id JOIN topics tp ON tp.id = th.topic_id \
+  WHERE (r.ended IS NULL OR r.ended >= ?1) AND e.ts >= ?1 AND (?2 IS NULL OR th.topic_id = ?2) AND json_type(e.kind_json, '$.Usage') IS NOT NULL \
+  UNION ALL \
+  SELECT tp.name, x.engine, f.model, f.slot, f.input + f.cache_write + f.output, f.cache_read \
+  FROM file_usage f CROSS JOIN transcripts x ON x.id = f.transcript_id CROSS JOIN topics tp ON tp.id = x.topic_id \
+  WHERE f.slot >= ?1 AND x.agent_id <> '' AND x.origin = 'nier' AND (?2 IS NULL OR x.topic_id = ?2)) \
 SELECT topic, engine, model, CAST(strftime('%s', ts / 1000, 'unixepoch', 'localtime', 'start of day', 'utc') AS INTEGER) * 1000 AS day, \
        ts >= CASE engine WHEN 'claude-code' THEN ?3 ELSE ?4 END AS in_week, SUM(tokens) AS tokens, SUM(cache_read) AS cache_read \
 FROM used GROUP BY topic, engine, model, day, in_week";
@@ -136,8 +151,10 @@ pub async fn sessions_by_topic(pool: &Pool, since_ms: i64) -> Result<Vec<(i64, S
     sqlx::query_as(
         "SELECT t.topic_id, w.session_id FROM workers w JOIN threads t ON t.id = w.thread_id WHERE w.session_id IS NOT NULL AND w.last_activity >= ? \
          UNION SELECT topic_id, session_id FROM warmups WHERE ts >= ? \
+         UNION SELECT t.topic_id, r.session_id FROM agent_runs r JOIN threads t ON t.id = r.thread_id WHERE r.session_id IS NOT NULL AND COALESCE(r.ended, r.started) >= ? \
          UNION SELECT topic_id, session_id FROM transcripts WHERE topic_id IS NOT NULL AND state = 'linked' AND agent_id = '' AND (ended IS NULL OR ended >= ?)",
     )
+    .bind(since_ms)
     .bind(since_ms)
     .bind(since_ms)
     .bind(since_ms)

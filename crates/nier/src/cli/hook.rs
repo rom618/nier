@@ -82,6 +82,9 @@ pub fn status_meta(stdin: &str) -> Option<Value> {
         "cache_expires_at": expires,
         "cache_ttl_ms": ttl,
     });
+    if let Some(usd) = num("/cost/total_cost_usd") {
+        meta["cost_usd"] = json!(usd);
+    }
     if let Some(limits) = v.get("rate_limits") {
         meta["rate_limits"] = limits.clone();
     }
@@ -125,12 +128,13 @@ mod tests {
             "effort": {"level": "medium"},
             "context_window": {"context_window_size": 1000000, "used_percentage": 4, "total_input_tokens": 36681, "current_usage": {"input_tokens": 2, "output_tokens": 45, "cache_creation_input_tokens": 100, "cache_read_input_tokens": 36000}},
             "prompt_cache": {"warm": true, "ttl": "5m", "expires_at": 1796000000},
-            "rate_limits": {"five_hour": {"used_percentage": 23.5, "resets_at": 1796001000}}
+            "rate_limits": {"five_hour": {"used_percentage": 23.5, "resets_at": 1796001000}},
+            "cost": {"total_cost_usd": 1.25}
         })
         .to_string();
         assert_eq!(
             status_meta(&stdin).unwrap(),
-            json!({"model_id": "claude-haiku-5-5", "model_name": "Haiku 5.5", "effort": "medium", "ctx_used": 36102, "ctx_size": 1000000, "ctx_pct": 4.0, "cache_warm": true, "cache_expires_at": 1796000000000_i64, "cache_ttl_ms": 300000, "rate_limits": {"five_hour": {"used_percentage": 23.5, "resets_at": 1796001000}}, "answered": true})
+            json!({"model_id": "claude-haiku-5-5", "model_name": "Haiku 5.5", "effort": "medium", "ctx_used": 36102, "ctx_size": 1000000, "ctx_pct": 4.0, "cache_warm": true, "cache_expires_at": 1796000000000_i64, "cache_ttl_ms": 300000, "cost_usd": 1.25, "rate_limits": {"five_hour": {"used_percentage": 23.5, "resets_at": 1796001000}}, "answered": true})
         );
         let empty = |usage: Value| {
             let stdin = json!({"model": {"id": "claude-haiku-5-5"}, "context_window": {"context_window_size": 1000000, "used_percentage": 0, "current_usage": usage}}).to_string();

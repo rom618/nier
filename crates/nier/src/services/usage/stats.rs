@@ -44,8 +44,14 @@ impl UsageSource for Meter {
     }
     async fn limits(&self, now_ms: i64) -> Result<Limits, String> {
         let body = self.api.get("/api/statusline").await?;
-        let doc = crate::services::warming::limits_from_statusline(&body, now_ms).ok_or("no pool limits in the answer")?;
-        Ok(Limits { refuse: (!crate::services::warming::guards_allow(&doc.to_string(), now_ms / 1000)).then(|| "a pool window of the meter is at 90% or more".to_string()), exhausted: body.pointer("/pool/live").and_then(Value::as_i64) == Some(0) && f(&body, "/pool/total") > 0.0 })
+        let Some(doc) = crate::services::warming::limits_from_statusline(&body, now_ms) else {
+            let accounts = accounts(self.api.as_ref(), now_ms).await.map_err(|e| e.to_string())?;
+            if EngineUsage::of_accounts("claude", UsageFrom::Proxy, accounts, now_ms).none_available {
+                return Ok(Limits { refuse: Some("no account of the meter is available".into()), exhausted: true });
+            }
+            return Err("no pool limits in the answer".into());
+        };
+        Ok(Limits { refuse: (!crate::services::warming::guards_allow(&doc.to_string(), now_ms / 1000)).then(|| "a pool window of the meter is at 90% or more".to_string()), exhausted: body.pointer("/pool/live").and_then(Value::as_i64) == Some(0) })
     }
     fn limits_file_fallback(&self) -> bool {
         true
@@ -80,21 +86,36 @@ fn time_at(v: &Value, path: &str) -> Option<i64> {
 pub async fn accounts(api: &dyn JsonApi, now_ms: i64) -> ServiceResult<Vec<AccountUsage>> {
     let ledger = ledger(api).await?;
     let statusline = api.get("/api/statusline").await.ok();
-    let live: Vec<Value> = statusline.as_ref().and_then(|s| s.pointer("/pool/accounts")).and_then(Value::as_array).cloned().unwrap_or_default();
+    let listed = statusline.as_ref().and_then(|s| s.pointer("/pool/accounts")).and_then(Value::as_array);
+    let live: Vec<Value> = listed.cloned().unwrap_or_default();
+    let name_in = |v: &Value, key: &str| v.get(key).and_then(Value::as_str).unwrap_or("").to_string();
     let mut out = Vec::new();
-    for a in ledger.get("accounts").and_then(Value::as_array).cloned().unwrap_or_default() {
-        let name = a.get("account").and_then(Value::as_str).unwrap_or("").to_string();
-        let live_acc = live.iter().find(|l| l.get("name").and_then(Value::as_str) == Some(name.as_str()));
+    let held = ledger.get("accounts").and_then(Value::as_array).cloned().unwrap_or_default();
+    for a in &held {
+        let name = name_in(a, "account");
+        let live_acc = live.iter().find(|l| name_in(l, "name") == name);
+        if listed.is_some() && live_acc.is_none() {
+            out.push(AccountUsage { name: Some(name), state: AccountState::NotServing, windows: Vec::new(), read_at: Some(now_ms) });
+            continue;
+        }
         let mut windows = Vec::new();
         windows.extend(window("5h", live_acc.and_then(|l| l.get("fiveHour"))));
         match window("7d", live_acc.and_then(|l| l.get("sevenDay"))) {
             Some(w) => windows.push(w),
-            None => windows.push(LimitWindow { key: "7d".into(), used_pct: f(&a, "/runningWindow/usedPct"), resets_at: time_at(&a, "/runningWindow/resetAt") }),
+            None => windows.push(LimitWindow { key: "7d".into(), used_pct: f(a, "/runningWindow/usedPct"), resets_at: time_at(a, "/runningWindow/resetAt") }),
         }
-        let capacity = f(&a, "/month/capacityPoints");
+        let capacity = f(a, "/month/capacityPoints");
         if capacity > 0.0 {
-            windows.push(LimitWindow { key: "month".into(), used_pct: (f(&a, "/month/usedPoints") / capacity * 1000.0).round() / 10.0, resets_at: time_at(&a, "/month/end") });
+            windows.push(LimitWindow { key: "month".into(), used_pct: (f(a, "/month/usedPoints") / capacity * 1000.0).round() / 10.0, resets_at: time_at(a, "/month/end") });
         }
+        out.push(AccountUsage { name: Some(name), state: AccountState::Read, windows, read_at: Some(now_ms) });
+    }
+    for l in &live {
+        let name = name_in(l, "name");
+        if held.iter().any(|a| name_in(a, "account") == name) {
+            continue;
+        }
+        let windows = [window("5h", l.get("fiveHour")), window("7d", l.get("sevenDay"))].into_iter().flatten().collect();
         out.push(AccountUsage { name: Some(name), state: AccountState::Read, windows, read_at: Some(now_ms) });
     }
     Ok(out)
@@ -115,6 +136,10 @@ pub struct AccountCache {
     pub offline_at: std::sync::atomic::AtomicI64,
     /// A Claude Code answer came with a status line that had no limits.
     pub status_without_limits: std::sync::atomic::AtomicBool,
+    /// The last check of Claude's sign-in found an API key.
+    pub api_key: std::sync::atomic::AtomicBool,
+    /// The plan the last Codex conversation was told, `apiKey` for a key.
+    pub codex_plan: std::sync::Mutex<Option<String>>,
 }
 
 impl AccountCache {

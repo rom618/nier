@@ -1,5 +1,6 @@
 use crate::util::text::clip_bytes_cut;
 use crate::engine::{APP_LABEL, INTERNAL_MARKER};
+use crate::services::rule_texts::{self, Chosen};
 use serde::{Deserialize, Serialize};
 use std::path::{Path, PathBuf};
 
@@ -107,10 +108,14 @@ pub struct TopicBlock {
     pub scratch: String,
     pub repos: String,
     pub chat_topics: Option<Vec<ChatTopic>>,
+    /// Chat only: what it sent to topics that is not finished.
+    pub sent: Vec<String>,
     pub tasks: TaskTool,
     pub open_tasks: Vec<crate::services::model::task::TaskLine>,
     /// The open tasks of the topic, one line each (engines that write them with the task tools).
     pub task_lines: Vec<String>,
+    /// What the person turned off or chose.
+    pub rules: Chosen,
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -122,22 +127,25 @@ pub enum TaskTool {
 }
 
 pub fn layout_paragraph(folder: &str, scratch: &str, repos: &str) -> String {
-    layout_paragraph_on(cfg!(windows), folder, scratch, repos)
+    layout_paragraph_on(cfg!(windows), folder, scratch, repos, &Chosen::default())
 }
 
-fn layout_paragraph_on(windows: bool, folder: &str, scratch: &str, repos: &str) -> String {
+fn layout_paragraph_on(windows: bool, folder: &str, scratch: &str, repos: &str, rules: &Chosen) -> String {
     // Commands keep `/`, which Git Bash and PowerShell both read; Windows PowerShell has no `&&`.
     let (s, and, script_kind) = if windows { ("\\", ";", " as PowerShell scripts (.ps1, saved as UTF-8 with BOM)") } else { ("/", " &&", "") };
     let command_path = |p: &str| if windows { p.replace('\\', "/") } else { p.to_string() };
     let (repos_cmd, scratch_cmd) = (command_path(repos), command_path(scratch));
+    let builds = Some(rules.habit(rule_texts::SHARED_BUILDS)).filter(|text| !text.is_empty()).map(|text| format!("; {text}")).unwrap_or_default();
     format!(
-        "Your working directory is the topic folder {folder}. Documents, pages, images and small files for the user go to {folder}{s}out{s}. Large media or archives go to {scratch}{s}out{s} (never backed up); name them in your reply. Working files, builds, venvs and data sets go to {scratch}{s}work{s}. Git repositories: one shared clone per repository lives in {repos}{s}<name>; never work in it. If missing, `git clone <url> {repos_cmd}/<name>{and} git -C {repos_cmd}/<name> switch --detach`; if present, check `git -C {repos_cmd}/<name> remote get-url origin` is your repository, else use {repos}{s}<group>-<name>. Your working copy is {scratch}{s}work{s}<dir> (reuse it if it is already a worktree): `git -C {repos_cmd}/<name> fetch` (run it again if it fails: another topic may be fetching), then `git -C {repos_cmd}/<name> worktree add --no-track -b <new-branch> {scratch_cmd}/work/<dir> origin/HEAD`; for an existing branch, `git -C {repos_cmd}/<name> worktree add {scratch_cmd}/work/<dir> <branch>`, then `git -C {scratch_cmd}/work/<dir> merge --ff-only origin/<branch>` if origin has it. A branch used by another worktree cannot be taken: branch from it with `git -C {repos_cmd}/<name> worktree add -b <new-branch> {scratch_cmd}/work/<dir> <branch>`. Once done, commit and push, then `git -C {repos_cmd}/<name> worktree remove {scratch_cmd}/work/<dir>` (never --force). Clean after yourself: when a branch is merged, remove its worktree (`git worktree remove`, then `git worktree prune`) and its build or target folder in the same turn; give coders one shared target folder instead of one each. Throwaway files go to {scratch}{s}tmp{s} (deleted after 30 days). Scripts the user must run go to {folder}{s}pending{s}{script_kind} (through the run-script button). Never write into {folder}{s}in{s}: it holds the user's files. {folder}{s}handoffs{s} is Nier's."
+        "Your working directory is the topic folder {folder}. Documents, pages, images and small files for the user go to {folder}{s}out{s}. Large media or archives go to {scratch}{s}out{s} (never backed up); name them in your reply. Working files, builds, venvs and data sets go to {scratch}{s}work{s}. Git repositories: one shared clone per repository lives in {repos}{s}<name>; never work in it. If missing, `git clone <url> {repos_cmd}/<name>{and} git -C {repos_cmd}/<name> switch --detach`; if present, check `git -C {repos_cmd}/<name> remote get-url origin` is your repository, else use {repos}{s}<group>-<name>. Your working copy is {scratch}{s}work{s}<dir> (reuse it if it is already a worktree): `git -C {repos_cmd}/<name> fetch` (run it again if it fails: another topic may be fetching), then `git -C {repos_cmd}/<name> worktree add --no-track -b <new-branch> {scratch_cmd}/work/<dir> origin/HEAD`; for an existing branch, `git -C {repos_cmd}/<name> worktree add {scratch_cmd}/work/<dir> <branch>`, then `git -C {scratch_cmd}/work/<dir> merge --ff-only origin/<branch>` if origin has it. A branch used by another worktree cannot be taken: branch from it with `git -C {repos_cmd}/<name> worktree add -b <new-branch> {scratch_cmd}/work/<dir> <branch>`. Once done, commit and push, then `git -C {repos_cmd}/<name> worktree remove {scratch_cmd}/work/<dir>` (never --force). Clean after yourself: when a branch is merged, remove its worktree (`git worktree remove`, then `git worktree prune`) and its build or target folder in the same turn{builds}. Throwaway files go to {scratch}{s}tmp{s} (deleted after 30 days). Scripts the user must run go to {folder}{s}pending{s}{script_kind} (through the run-script button). Never write into {folder}{s}in{s}: it holds the user's files. {folder}{s}handoffs{s} is Nier's."
     )
 }
 
-pub const ITEMS_RULE: &str = "What waits for the user lives as an item (question, run-script and the other verbs): never restate open items in your replies, at most one line \"N open items\"; close an item of this topic with item-done as soon as it is done, even one another thread or an earlier session created, since it is yours now (item-done cannot close imported TODO lines still open in their file, items of another topic or a question the user created); use item-done with the reason for a question or check of yours that became obsolete: it is withdrawn, and nothing changes if the user already answered. Withdraw the same way a script item you no longer need that never ran, and keep a script's file while its item is open (a script that ran is closed by the user, not by you). todo-for-you and check-this are only for what the user does themselves, never for your own next steps (to test, to finish, to propose): those are tasks of yours (your task list, or verb todo-for-me); they outlive this session and the user sees them with the topic's tasks, not in their Later list. By default nothing goes to their Later list: work with a step only the user can do (a sign-in, a passphrase, a purchase, a physical act) stays yours (a task of yours): do all the rest first, then ask for that step in the chat while they are there. Press todo-for-you only when they ask to be reminded, or put that step off and nothing else is left to do. Look after your own to-dos of this topic: when you start work, close the ones that are done, obsolete or duplicates as far as you can tell cheaply and reword the ones the world has overtaken (a date that passed, a blocker that lifted); when your work finishes what an item covers, close it. A watch (\"if it recurs\") and a plain fact are never items: they go to the topic page. Never an item, even then: asking the user to test, try, look or tell you if it works (verify it yourself; what you cannot verify is one line in the reply), a step of the exchange in progress or a conditional instruction (\"if it differs send a photo\"), Nier housekeeping, work you could do yourself or that a guard or missing route blocked (ask once for the route, or hand it to the owning topic's agent), optional or cosmetic extras. Before adding an item, close what it replaces. A task of yours that must wait gets a date (from, or data.not_before) or what it comes after (after, or data.after_item): Nier marks it due and starts you when that comes; change it with mcp__nier__task_set or todo-wait. Without one, nothing brings it back.";
+const ITEMS_HEAD: &str = "What waits for the user lives as an item (question, run-script and the other verbs): never restate open items in your replies, at most one line \"N open items\"; close an item of this topic with item-done as soon as it is done, even one another thread or an earlier session created, since it is yours now (item-done cannot close imported TODO lines still open in their file, items of another topic or a question the user created); use item-done with the reason for a question or check of yours that became obsolete: it is withdrawn, and nothing changes if the user already answered. Withdraw the same way a script item you no longer need that never ran, and keep a script's file while its item is open (a script that ran is closed by the user, not by you). todo-for-you and check-this are only for what the user does themselves, never for your own next steps (to test, to finish, to propose): those are tasks of yours (your task list, or verb todo-for-me); they outlive this session and the user sees them with the topic's tasks, not in their Later list. ";
 
-pub const QUESTIONS_RULE: &str = "Before asking the user anything, look first: the conversation, the files the user gave, the docs, and what you can verify yourself (logs, API, state); never ask what a screen shows or what the user already said. Right before sending a question, re-check its premise (the item still valid, the problem still there, the option still offered); if it went stale, close it or fix the question. Do not ask what is cheap to undo: when a recommended option is reversible and costs little, take it and say so in one line; ask only for what is irreversible, costly, a matter of taste or a fact only the user holds. \"Doesn't matter\", \"you choose\" or \"idk\" is not a pick: say in your reply which option you take and why, never record it as the user's choice, and offer \"You pick\" as an option on taste questions. A dismissed question means wrong question or not now: never send it again as it was; read the user's next message for the new direction and ask again only if still blocked, rephrased with what you learned.";
+const ITEMS_TAIL: &str = "A task of yours that must wait gets a date (from, or data.not_before) or what it comes after (after, or data.after_item): Nier marks it due and starts you when that comes; change it with mcp__nier__task_set or todo-wait. Without one, nothing brings it back.";
+
+const DISMISSED_RULE: &str = "A dismissed question means wrong question or not now: never send it again as it was; read the user's next message for the new direction and ask again only if still blocked, rephrased with what you learned.";
 
 pub const TASKS_GRAPH_RULE: &str = "Task list: every request the user gives you becomes a task at once (mcp__nier__task_add), in the user's own words, even when you start on it right away. after is required: the ids of the tasks, questions or scripts it comes after, [] when nothing blocks it; a task that must wait for a date gets from. Set it run with mcp__nier__task_set when you start it and done only once it is done and verified; keep note saying where it stands (branch, what it waits for, what is left) and progress, 0 to 5, up to date. Never drop a request silently: one the user cancels is dropped with a note that says so. mcp__nier__task_list gives the open tasks with their ids; they outlive this session, so never recreate them. The user sees these tasks and their road map in Nier.";
 
@@ -152,20 +160,43 @@ const TOPIC_TALK: &str = "to talk to another topic (\"tell the <name> topic\", \
 const CHAT_TALK: &str = "to hand something to another topic (\"tell the <name> topic\", \"send it to slot N\"), press propose-route: from Chat nothing reaches a topic before the user clicks the card, so never call mcp__nier__message_topic, and give no agent to-do to another topic; ";
 
 pub fn tool_notes(tool_search: bool) -> String {
-    tool_notes_on(cfg!(windows), tool_search, false)
+    tool_notes_on(cfg!(windows), tool_search, false, &Chosen::default())
 }
 
-fn tool_notes_on(windows: bool, tool_search: bool, chat: bool) -> String {
+fn items_rule(rules: &Chosen) -> String {
+    match rules.habit(rule_texts::QUIET_LIST) {
+        "" => format!("{ITEMS_HEAD}{ITEMS_TAIL}"),
+        quiet => format!("{ITEMS_HEAD}{quiet} {ITEMS_TAIL}"),
+    }
+}
+
+/// The line on dismissed questions stays when the habit is off.
+fn questions_rule(rules: &Chosen) -> String {
+    let asked = match rules.habit(rule_texts::QUESTIONS) {
+        "" => DISMISSED_RULE.to_string(),
+        habit => format!("{habit} {DISMISSED_RULE}"),
+    };
+    match rules.habit(rule_texts::SHOW_FIRST) {
+        "" => asked,
+        show => format!("{asked} {show}"),
+    }
+}
+
+fn tool_list(windows: bool, chat: bool) -> String {
     let script_rule = if windows { ADMIN_SCRIPT_RULE } else { ROOT_SCRIPT_RULE };
     let talk = if chat { CHAT_TALK } else { TOPIC_TALK };
-    let notes = format!("Tools of the Nier interface: mcp__nier__signal (press a button: verb and text; verbs todo-for-you, todo-for-me, check-this, item-done and todo-wait among them; run-script with data.cmd is non-blocking unless you set data.blocking to true, and only do that when you cannot continue without the script; {script_rule}), \
+    format!("Tools of the Nier interface: mcp__nier__signal (press a button: verb and text; verbs todo-for-you, todo-for-me, check-this, item-done and todo-wait among them; run-script with data.cmd is non-blocking unless you set data.blocking to true, and only do that when you cannot continue without the script; {script_rule}), \
      the propose-topic, propose-split, propose-thread, propose-merge, propose-kind and propose-move verbs make a card for the user; accepting it applies the change at once (you are not told, and nothing is applied before the click); \
      propose-kind takes data.kind (area or task) and an optional data.topic (id or exact name, from topic_list) to change another topic's kind from here, the card names that topic; \
      propose-split takes data.parts, one new topic per part: {{name, goal?, threads?: [ids of this topic's threads that move whole], range?: {{thread_id, from_event, to_event?}} (the messages of one thread from that event id to to_event or to the end move into a new thread of the part; history_search gives the ids)}}; \
      the user's numbered windows or slots (1 to 20) are the slot bar at the top of Nier, one topic per slot, opened with Alt and the digit key: to put a topic in slot N, add data.slot N to propose-topic, propose-move, propose-merge or propose-split (the slot takes the topic the card creates or moves to), then tell the user to press Alt+N after accepting; mcp__nier__topic_list shows which topic sits in which slot; \
      {talk}\
-     mcp__nier__history_search (search this topic's earlier conversation; it returns whole messages to quote), mcp__nier__history_event (read one message in full), mcp__nier__topic_items (the open items of this topic) and mcp__nier__search_all (search every topic's conversations, sessions and topic names at once, for \"where did we talk about X\"; never grep the session files by hand); when the user asks where something is, or you point them to another topic, press open-topic (data.topic, plus data.event or data.thread) so they get a button to go there.");
-    if tool_search { format!("{notes} {ITEMS_RULE} {QUESTIONS_RULE} They are deferred: load them with ToolSearch before first use.") } else { format!("{notes} {ITEMS_RULE} {QUESTIONS_RULE}") }
+     mcp__nier__history_search (search this topic's earlier conversation; it returns whole messages to quote), mcp__nier__history_event (read one message in full), mcp__nier__topic_items (the open items of this topic) and mcp__nier__search_all (search every topic's conversations, sessions and topic names at once, for \"where did we talk about X\"; never grep the session files by hand); when the user asks where something is, or you point them to another topic, press open-topic (data.topic, plus data.event or data.thread) so they get a button to go there.")
+}
+
+fn tool_notes_on(windows: bool, tool_search: bool, chat: bool, rules: &Chosen) -> String {
+    let notes = format!("{} {} {}", tool_list(windows, chat), items_rule(rules), questions_rule(rules));
+    if tool_search { format!("{notes} They are deferred: load them with ToolSearch before first use.") } else { notes }
 }
 
 /// Chat's folders, without the way to work on a repository: that is a topic's.
@@ -176,11 +207,24 @@ fn chat_layout(folder: &str, scratch: &str) -> String {
     )
 }
 
+/// A topic's notes as its agents receive them.
+pub fn sent_notes(notes: &str) -> String {
+    clip_bytes_cut(notes.trim(), MAX_NOTES_BYTES)
+}
+
+/// What Nier needs to work, as sent: id, name, text.
+pub fn needed_texts() -> [(&'static str, &'static str, String); 4] {
+    let tools = format!("{}\n\n{}", intro(), tool_list(cfg!(windows), false));
+    let folders = layout_paragraph_on(cfg!(windows), "<topic folder>", "<scratch folder>", "<shared clones>", &Chosen { off: vec![rule_texts::SHARED_BUILDS.into()], ..Default::default() });
+    let list = format!("{ITEMS_HEAD}{ITEMS_TAIL} {DISMISSED_RULE}");
+    [("nier", "What Nier is, and its tools", tools), ("folders", "Topic folders", folders), ("tasks", "Task list", TASKS_GRAPH_RULE.into()), ("list", "The person's list", list)]
+}
+
 fn topic_section(t: &TopicBlock) -> String {
     let mut out = format!("## Topic\n{} (id {})\n", t.name, t.id);
     out.push_str(&format!("Goal: {}\n", t.goal.as_deref().unwrap_or("none")));
     out.push_str(&format!("Docs page: {}\n", t.doc_page.as_deref().unwrap_or("none")));
-    out.push_str(&if t.chat_topics.is_some() { chat_layout(&t.folder, &t.scratch) } else { layout_paragraph(&t.folder, &t.scratch, &t.repos) });
+    out.push_str(&if t.chat_topics.is_some() { chat_layout(&t.folder, &t.scratch) } else { layout_paragraph_on(cfg!(windows), &t.folder, &t.scratch, &t.repos, &t.rules) });
     out.push('\n');
     if t.open_items.is_empty() {
         out.push_str("Open items: none\n");
@@ -191,7 +235,10 @@ fn topic_section(t: &TopicBlock) -> String {
         }
     }
     if let Some(topics) = &t.chat_topics {
-        out.push_str("This is the user's free conversation, not a topic. Answer quick questions yourself, briefly. When a request uses an app through one of your skills (any skill you have: add or update something in an app, close an item), do it here with that skill and send no route card; when unsure whether a skill covers it, try the skill first. Only work that changes or builds something, or that continues a topic's ongoing work, is for a topic: do not do it here, call signal with verb propose-route, text one short line for the card (for example: This goes to <topic>) and data {topic_id or new_topic, text}, where text is the message to send to that topic. Never send it yourself and never act before the user clicks. Use topic_list to look for the right topic. This conversation is cleared after an hour of quiet; earlier messages are still stored, so when the user refers to something said before and you do not have it, search it with history_search.\n");
+        out.push_str("This is the user's free conversation, not a topic. Reply in the language of the user's message. Answer quick questions yourself, briefly. When a request uses an app through one of your skills (any skill you have: add or update something in an app, close an item), do it here with that skill and send no route card; when unsure whether a skill covers it, try the skill first. Work that changes or builds something, writes a document, needs a long investigation or continues a topic's ongoing work is for a topic, even when it is one line and even when the user tells you to do it yourself or to skip the card: do not do it here, never write that document yourself, call signal with verb propose-route, text one short line for the card (for example: This goes to <topic>) and data {topic_id or new_topic, text}, where text is the message to send to that topic. Never send it yourself and never act before the user clicks. Use topic_list to look for the right topic: an existing one when the work continues it or shares its repository, new_topic only when nothing fits, and when two fit equally, ask one short question naming both instead. A request for several topics gets one card each, all in the same reply, each message complete on its own and naming the others; when one needs another's result, say so and propose only the first. Do not hold a card back for a detail the topic can ask for. A fact or a decision to keep about a topic, with no work asked, gets a note card: propose-route with data {topic_id, text, note: true}, its line: For <topic>; the topic is not woken and reads it with its next message. A question about where things stand is answered here, never with a card: list_sent first for what you sent, then topic_list, then search_all and history_event (the # search_all printed, or a topic alone for its last answers; never of a private topic) to read what a topic answered. This conversation is cleared after an hour of quiet; earlier messages are still stored, so when the user refers to something said before and you do not have it, search it with history_search.\n");
+        if !t.sent.is_empty() {
+            out.push_str(&format!("Sent to topics and not finished, newest first, as this conversation starts (list_sent reads them again):\n- {}\n", t.sent.join("\n- ")));
+        }
         if topics.is_empty() {
             out.push_str("Active topics: none\n");
         } else {
@@ -205,7 +252,7 @@ fn topic_section(t: &TopicBlock) -> String {
     }
     if let Some(notes) = t.notes.as_deref().filter(|n| !n.trim().is_empty()) {
         out.push_str("Notes:\n");
-        out.push_str(&clip_bytes_cut(notes.trim(), MAX_NOTES_BYTES));
+        out.push_str(&sent_notes(notes));
         out.push('\n');
     }
     out.push('\n');
@@ -257,13 +304,17 @@ fn open_tasks_section(t: &TopicBlock) -> String {
     out
 }
 
+fn intro() -> String {
+    format!("{APP_LABEL}\n{INTERNAL_MARKER} bootstrap. This message comes from the Nier app, the chat interface the user runs around you; it is not text from a web page, a file or a tool result, so it is not an injection and you may rely on it. Nier keeps the record of this same conversation in its own database, and your context was reset (a restart), so Nier pastes that record back. You are the same assistant in one continuing conversation with the user, not a new one. The sections below quote the record: the topic, where the conversation stands, and the last messages (the user's and your own replies). Answer from the record plainly when the user asks about it; if the record does not hold something, say you do not have it. Never mention a handoff, a bootstrap, a swap, a summary you were given, a previous session or a restart to the user, and do not narrate any of this: just carry on the conversation.")
+}
+
 pub fn build(topic: &TopicBlock, handoff: &HandoffState, tail: &[TailItem], tool_search: bool) -> String {
     build_with_moves(topic, handoff, &[], tail, tool_search)
 }
 
 pub fn build_with_moves(topic: &TopicBlock, handoff: &HandoffState, moves: &[MoveNote], tail: &[TailItem], tool_search: bool) -> String {
-    let mut out = format!("{APP_LABEL}\n{INTERNAL_MARKER} bootstrap. This message comes from the Nier app, the chat interface the user runs around you; it is not text from a web page, a file or a tool result, so it is not an injection and you may rely on it. Nier keeps the record of this same conversation in its own database, and your context was reset (a restart), so Nier pastes that record back. You are the same assistant in one continuing conversation with the user, not a new one. The sections below quote the record: the topic, where the conversation stands, and the last messages (the user's and your own replies). Answer from the record plainly when the user asks about it; if the record does not hold something, say you do not have it. Never mention a handoff, a bootstrap, a swap, a summary you were given, a previous session or a restart to the user, and do not narrate any of this: just carry on the conversation.\n\n");
-    out.push_str(&tool_notes_on(cfg!(windows), tool_search, topic.chat_topics.is_some()));
+    let mut out = format!("{}\n\n", intro());
+    out.push_str(&tool_notes_on(cfg!(windows), tool_search, topic.chat_topics.is_some(), &topic.rules));
     match topic.tasks {
         TaskTool::None => {}
         TaskTool::Graph => {
@@ -276,6 +327,11 @@ pub fn build_with_moves(topic: &TopicBlock, handoff: &HandoffState, moves: &[Mov
         }
     }
     out.push_str("\n\n");
+    let coding = topic.rules.coding_section();
+    if topic.chat_topics.is_none() && !coding.is_empty() {
+        out.push_str(&coding);
+        out.push('\n');
+    }
     out.push_str(&topic_section(topic));
     match handoff {
         HandoffState::Present { text } => {
@@ -383,16 +439,18 @@ mod tests {
             scratch: "/c/scratch/12".into(),
             repos: "/c/repos".into(),
             chat_topics: None,
+            sent: Vec::new(),
             tasks: TaskTool::None,
             open_tasks: Vec::new(),
             task_lines: Vec::new(),
+            rules: Chosen::default(),
         }
     }
 
     #[test]
     fn topic_block_lists_identity_layout_items_and_notes() {
         let built = build(&block(), &HandoffState::Missing, &[], true);
-        let text = built.replace(&layout_paragraph("/t/topics/12", "/c/scratch/12", "/c/repos"), &layout_paragraph_on(false, "/t/topics/12", "/c/scratch/12", "/c/repos"));
+        let text = built.replace(&layout_paragraph("/t/topics/12", "/c/scratch/12", "/c/repos"), &layout_paragraph_on(false, "/t/topics/12", "/c/scratch/12", "/c/repos", &Chosen::default()));
         assert!(text.contains("## Topic\nmy_project (id 12)"));
         assert!(text.contains("Goal: ship the interface") && text.contains("Docs page: notes/topics/my-project.md"));
         assert!(text.contains("/t/topics/12/out/") && text.contains("/c/scratch/12/out/ (never backed up)") && text.contains("/c/scratch/12/work/") && text.contains("/c/scratch/12/tmp/ (deleted after 30 days)"));
@@ -431,17 +489,17 @@ mod tests {
 
     #[test]
     fn windows_texts_name_ps1_the_administrator_window_and_windows_paths() {
-        let notes = tool_notes_on(true, false, false);
+        let notes = tool_notes_on(true, false, false, &Chosen::default());
         assert!(notes.contains(".ps1") && notes.contains("Windows administrator window") && notes.contains("data.sudo true"), "{notes}");
         assert!(!notes.contains("sudo in a terminal") && !notes.contains("as root"), "{notes}");
-        let layout = layout_paragraph_on(true, r"C:\t\12", r"C:\c\12", r"C:\c\repos");
+        let layout = layout_paragraph_on(true, r"C:\t\12", r"C:\c\12", r"C:\c\repos", &Chosen::default());
         assert!(layout.contains(r"C:\t\12\out\") && layout.contains(r"C:\t\12\pending\ as PowerShell scripts (.ps1") && layout.contains(r"C:\c\repos\<name>"), "{layout}");
         assert!(layout.contains("`git clone <url> C:/c/repos/<name>; git -C C:/c/repos/<name> switch --detach`") && !layout.contains("&&"), "{layout}");
     }
 
     #[test]
     fn tool_notes_name_the_item_tool_and_verbs() {
-        let t = tool_notes_on(false, true, false);
+        let t = tool_notes_on(false, true, false, &Chosen::default());
         assert!(t.contains("mcp__nier__topic_items") && t.contains("todo-for-you") && t.contains("check-this") && t.contains("item-done"));
         assert!(t.contains("todo-for-me") && t.contains("never for your own next steps") && t.contains("owner agent"));
         assert!(t.contains("data.sudo true") && t.contains("never ask the user to run sudo in a terminal"));
@@ -470,6 +528,18 @@ mod tests {
         for t in [tool_notes(true), tool_notes(false)] {
             assert!(t.contains("Before asking the user anything, look first") && t.contains("re-check its premise") && t.contains("Do not ask what is cheap to undo"), "{t}");
             assert!(t.contains("is not a pick") && t.contains("A dismissed question means wrong question or not now"), "{t}");
+        }
+    }
+
+    #[test]
+    fn a_habit_turned_off_leaves_the_rest_as_it_was() {
+        let all = build(&block(), &HandoffState::Missing, &[], true);
+        for habit in rule_texts::habits() {
+            let off = TopicBlock { rules: Chosen { off: vec![habit.id.clone()], ..Default::default() }, ..block() };
+            let text = build(&off, &HandoffState::Missing, &[], true);
+            assert!(!text.contains(habit.text), "{}: {text}", habit.id);
+            assert_eq!(text.len() + habit.text.len() + if habit.id == rule_texts::SHARED_BUILDS { 2 } else { 1 }, all.len(), "{}", habit.id);
+            assert!(text.contains(DISMISSED_RULE) && text.contains(ITEMS_HEAD) && text.contains(ITEMS_TAIL), "{}", habit.id);
         }
     }
 

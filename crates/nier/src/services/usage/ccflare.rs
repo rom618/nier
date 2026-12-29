@@ -332,11 +332,15 @@ pub fn families(bar: &Value, usage: &Value) -> Vec<PoolFamily> {
 }
 
 pub fn guard_limits(bar: &Value, usage: &Value) -> Result<Limits, String> {
+    let claude = families(bar, usage).into_iter().find(|f| f.name == GUARD_FAMILY);
+    if claude.as_ref().is_some_and(|f| f.total == 0 && f.serving == 0) {
+        return Ok(Limits { refuse: Some("no account of the pool is serving".into()), exhausted: true });
+    }
     if bar.pointer(&format!("/families/{GUARD_FAMILY}/accounts")).and_then(Value::as_array).is_none() {
         return Err(format!("no {GUARD_FAMILY} accounts in /api/me/bar"));
     }
-    let family = families(bar, usage).into_iter().find(|f| f.name == GUARD_FAMILY).ok_or_else(|| format!("no {GUARD_FAMILY} family in /api/me/usage"))?;
-    Ok(Limits { refuse: (family.status == PoolStatus::Red).then(|| family.why.unwrap_or_default()), exhausted: family.total > 0 && family.serving == 0 })
+    let family = claude.ok_or_else(|| format!("no {GUARD_FAMILY} family in /api/me/usage"))?;
+    Ok(Limits { refuse: (family.status == PoolStatus::Red).then(|| family.why.unwrap_or_default()), exhausted: family.serving == 0 })
 }
 
 pub fn model_family(model: &str) -> Option<&'static str> {
@@ -639,6 +643,9 @@ mod tests {
         assert_eq!(guard_limits(&bar(ok.clone(), json!(null)), &usage(1, json!([]), dry)).unwrap().refuse, None, "amber still warms");
         assert!(guard_limits(&json!({"families": {"codex": {"accounts": []}}}), &usage(1, json!([]), holds())).is_err());
         assert!(guard_limits(&bar(ok, json!(null)), &json!({"families": {}})).is_err());
+        let nobody = json!({"families": {"claude": {"days": [], "pool": {"live": 0, "total": 0}, "caps": []}}});
+        let empty = guard_limits(&json!({"families": {}}), &nobody).expect("no account is an answer, not a failure");
+        assert!(empty.exhausted && empty.refuse.is_some(), "{empty:?}");
     }
 
     #[test]

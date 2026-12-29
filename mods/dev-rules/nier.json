@@ -1,0 +1,94 @@
+{
+  "format": 1,
+  "name": "dev-rules",
+  "title": "Coding",
+  "rules": [
+    {
+      "id": "plan-first",
+      "title": "Plan before code",
+      "file": "rules/plan-first.md",
+      "proposed": "coding",
+      "tick": true,
+      "why": "The steps and their tests are written and shown first",
+      "for": [
+        "main"
+      ]
+    },
+    {
+      "id": "own-files",
+      "title": "Delete only what is yours",
+      "file": "rules/own-files.md",
+      "proposed": "coding",
+      "tick": true,
+      "why": "An agent removes only the files it made",
+      "for": [
+        "main",
+        "subagents"
+      ]
+    },
+    {
+      "id": "review",
+      "title": "Review before merging",
+      "file": "rules/review.md",
+      "proposed": "coding",
+      "tick": true,
+      "why": "Someone who did not write the change reads it all",
+      "for": [
+        "main"
+      ]
+    },
+    {
+      "id": "ui-proof",
+      "title": "Show screen changes in pictures",
+      "file": "rules/ui-proof.md",
+      "proposed": "coding",
+      "tick": true,
+      "why": "You see the result without opening it",
+      "for": [
+        "main",
+        "subagents"
+      ],
+      "needs": "pictures"
+    },
+    {
+      "id": "model-roles",
+      "title": "The right model for each job",
+      "file": "rules/model-roles.md",
+      "proposed": "coding",
+      "tick": false,
+      "why": "One plans, one codes, one gathers facts",
+      "for": [
+        "main"
+      ],
+      "depends": [
+        "plan-first"
+      ],
+      "needs": "roles"
+    },
+    {
+      "id": "follow-plan",
+      "title": "The coder follows the plan",
+      "file": "rules/follow-plan.md",
+      "proposed": "coding",
+      "tick": false,
+      "why": "It stops and says so when the plan looks wrong",
+      "for": [
+        "subagents"
+      ],
+      "depends": [
+        "plan-first"
+      ]
+    },
+    {
+      "id": "batches",
+      "title": "Test and deliver in batches",
+      "file": "rules/batches.md",
+      "proposed": "coding",
+      "tick": false,
+      "why": "The full tests run once for several changes",
+      "for": [
+        "main"
+      ]
+    }
+  ]
+}

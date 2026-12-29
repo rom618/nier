@@ -34,6 +34,11 @@ export function rowChoices(item: Item): { label: string; ans: string }[] {
   return [];
 }
 
+/** An answer the server stored and the agent does not have yet. */
+export const waitingToSend = (item: Item) => !item.closed && item.blocking && item.state === "selected" && item.kind !== "script";
+
+export const answerText = (item: Item) => item.selected?.note || labelFor(item, item.selected?.choice);
+
 export const pickText = (p: Pick) => p.label + (p.note ? ` (${p.note})` : "");
 
 export const chipText = (item: Item, p: Pick) => `${pickText(p)}: ${item.short || item.text}`;
