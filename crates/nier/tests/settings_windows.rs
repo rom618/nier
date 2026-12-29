@@ -174,7 +174,7 @@ async fn a_worker_start_writes_the_windows_settings_and_environment() {
     assert_eq!(allow.iter().filter(|r| r.starts_with("PowerShell(python ") && r.contains("agent-client.py")).count(), 6, "{allow:?}");
 
     let plugins: Vec<&str> = w.settings["env"]["CLAUDE_CODE_PLUGIN_DIRS"].as_str().unwrap().split(';').collect();
-    assert_eq!(plugins.len(), 2, "{plugins:?}");
+    assert_eq!(plugins.len(), 3, "{plugins:?}");
     assert!(plugins.iter().all(|p| Path::new(p).join(".claude-plugin").join("plugin.json").is_file()), "{plugins:?}");
 
     assert_eq!(w.argv[0], w.env.state.config.claude_bin);

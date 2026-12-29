@@ -3,6 +3,7 @@ use nier::db::workers as workers_q;
 use nier::engine::Engine;
 use nier::engine::claude_code::tmux::{FakeTmux, shell_quote};
 use nier::engine::claude_code::{AdapterConfig, ClaudeCodeEngine, confine};
+use nier::engine::claude_code::winsettings::rule_path;
 use nier::services::bootstrap::layout_paragraph;
 use nier::services::buttons;
 use serde_json::{Value, json};
@@ -98,7 +99,7 @@ async fn uc_chat_12_chat_is_held_to_its_folders() {
     assert!(chat_boot.contains("propose a card at once"), "{chat_boot}");
     assert_eq!(held.extra_dirs.len(), 1, "no shared repositories");
     let rules = held.confine.unwrap();
-    let edit = |dir: &std::path::Path| format!("Edit(/{}/**)", dir.to_string_lossy());
+    let edit = |dir: &std::path::Path| format!("Edit({}/**)", rule_path(&dir.to_string_lossy()));
     for rule in ["Agent", "Workflow", "mcp__nier__capture", "mcp__helpers__spawn", "Bash(git commit *)", "Bash(git -C * push)", "PowerShell(cargo test *)", &edit(&repos), &edit(&topic.cwd), &edit(&topic.extra_dirs[0])] {
         assert!(rules.iter().any(|r| r == rule), "{rule}: {rules:?}");
     }
@@ -555,7 +556,7 @@ async fn uc_chat_12b_a_topic_worker_starts_with_the_command_and_settings_it_had_
     );
     assert_eq!((command, session.len()), (expected.as_str(), 36));
     let written: Value = serde_json::from_str(&std::fs::read_to_string(settings).unwrap()).unwrap();
-    let handoffs = format!("/{}/handoffs/**", topic.to_string_lossy());
+    let handoffs = format!("{}/handoffs/**", rule_path(&topic.to_string_lossy()));
     assert_eq!(written["permissions"], json!({"allow": [format!("Write({handoffs})"), format!("Edit({handoffs})"), "mcp__nier__*"], "deny": []}));
     assert_eq!(written.as_object().unwrap().keys().collect::<Vec<_>>(), ["permissions", "hooks", "statusLine", "idleCompaction"]);
 }

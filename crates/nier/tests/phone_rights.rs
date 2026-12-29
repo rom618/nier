@@ -362,7 +362,7 @@ async fn no_text_field_of_a_route_a_phone_writes_takes_a_control_key() {
         (topics, "/api/topics".to_string(), json!({"name": KEYS, "kind": "task"}), 400),
         (topics, "/api/topics".to_string(), json!({"name": KEYS, "kind": "task", "parent_topic": home}), 400),
         (("POST", "/api/topics/open"), "/api/topics/open".to_string(), json!({"name": KEYS, "create": true}), 400),
-        (("POST", "/api/topics/{id}/folder/preview"), format!("/api/topics/{job}/folder/preview"), json!({"path": format!("out/{KEYS}")}), 404),
+        (("POST", "/api/topics/{id}/folder/preview"), format!("/api/topics/{job}/folder/preview"), json!({"path": format!("out/{KEYS}")}), if cfg!(windows) { 400 } else { 404 }),
         (("PUT", "/api/topics/{id}/folder/in/{name}"), format!("/api/topics/{job}/folder/in/x%1B%5BZ.txt"), json!("x"), 403),
         (("POST", "/api/threads/{id}/messages"), format!("/api/threads/{thread}/messages"), json!({"text": KEYS}), 403),
         (("POST", "/api/threads/{id}/btw"), format!("/api/threads/{thread}/btw"), json!({"question": KEYS}), 403),

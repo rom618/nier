@@ -1,6 +1,6 @@
 mod common;
 
-use nier::engine::claude_code::tmux::FakeTmux;
+use nier::engine::claude_code::tmux::{FakeTmux, shell_quote};
 use nier::engine::claude_code::{AdapterConfig, ClaudeCodeEngine};
 use nier::engine::{Engine, EngineEventKind, WorkerSpec};
 use serde_json::json;
@@ -626,7 +626,7 @@ mod pi {
         assert!(calls[0].args.windows(2).any(|w| w == ["-e", "NIER_WORKER_TOKEN=tok"]));
         assert!(calls[0].args.windows(2).any(|w| w == ["-e", "NIER_EXE=/opt/nier/bin/nier"]));
         let extension = sp.settings_dir.join("context.ts");
-        assert!(cmd.contains(&format!("--approve -e {}", extension.display())), "{cmd}");
+        assert!(cmd.contains(&format!("--approve -e {}", shell_quote(&extension.to_string_lossy()))), "{cmd}");
         assert!(!cmd.contains("--no-extensions"), "{cmd}");
         assert_eq!(std::fs::read_to_string(&extension).unwrap(), include_str!("../src/engine/pi/context.ts"));
         assert!(!sp.cwd.join(".pi/extensions").exists(), "a pi started by this one does not load it");
@@ -695,7 +695,7 @@ mod pi {
         std::fs::create_dir_all(nier::engine::pi::transcript::session_dir(&cfg.sessions_root, &sp.cwd)).unwrap();
         let file = sp.settings_dir.join("rules.md");
         let global = dir.path().join("APPEND_SYSTEM.md");
-        let project = sp.cwd.join(".pi/APPEND_SYSTEM.md");
+        let project = sp.cwd.join(".pi").join("APPEND_SYSTEM.md");
         let flag = |path: &std::path::Path| format!("--append-system-prompt {}", path.display());
         for (rules, own) in [(None, None), (Some(long_rules()), None), (Some(long_rules()), Some(&global)), (Some(long_rules()), Some(&project))] {
             if let Some(own) = own {
