@@ -19,7 +19,7 @@ The look is set by the tokens in
 - Desktop app: `npm run tauri build` (needs webkit2gtk-4.1; `-- --no-bundle` skips the packages) or `npm run tauri dev`.
   Never a plain `cargo build` in `src-tauri/`: that binary embeds no front-end and loads the
   `devUrl` (`localhost:5173`), so the window shows "Connection refused"; `build.rs`
-  makes such a release build fail. The window opens at 1440x900, moved or shrunk so that all of it is
+  makes such a release build fail. The window opens at 1440x900, on Windows moved or shrunk so that all of it is
   within the monitor's work area (the screen less its bars; UC-window-1). One window per
   user session: launching it again focuses the open window (`tauri-plugin-single-instance`, keyed on
   the identifier over the user's session bus, so each system user gets their own). Each user runs

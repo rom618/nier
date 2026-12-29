@@ -18,5 +18,6 @@ and answers use the empty side space.
 
 ## UC-window-1: a screen smaller than the window
 
-- The desktop app opens at 1440x900, wholly within the monitor's work area (the screen less its
-  bars): moved into it when the system places it over an edge, and shrunk when the area is smaller.
+- On Windows the desktop app opens at 1440x900, wholly within the monitor's work area (the screen
+  less its bars): moved into it when the system places it over an edge, and shrunk when the area is
+  smaller. On Linux the desktop places and fits it.

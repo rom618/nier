@@ -235,7 +235,8 @@ pub fn run() {
         .plugin(tauri_plugin_notification::init())
         .plugin(tauri_plugin_opener::init())
         .setup(|app| {
-            if let Some(window) = app.get_webview_window("main") {
+            // X11 gives no true place or frame before the window is shown, and a Linux desktop fits it by itself.
+            if cfg!(windows) && let Some(window) = app.get_webview_window("main") {
                 let restored = os::reopen(&window).unwrap_or_else(|e| {
                     eprintln!("{e}");
                     None
