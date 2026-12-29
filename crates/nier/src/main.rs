@@ -96,7 +96,8 @@ async fn import_cmd() -> anyhow::Result<()> {
 async fn build_state(config: Arc<Config>, boot: &nier::services::boot_status::BootStatus) -> anyhow::Result<AppState> {
     let _ = rustls::crypto::ring::default_provider().install_default();
     let pool = db::connect_reporting(&config.db_path, &|s| boot.report(s)).await?;
-    let worker_exe = nier::services::stable_exe::for_workers(&std::env::current_exe()?, &config.scratch_dir.parent().unwrap_or(std::path::Path::new(".")).join("bin"));
+    nier::db::topics::respell_folders(&pool, &config.linked).await?;
+    let worker_exe = nier::services::stable_exe::for_workers(&std::env::current_exe()?, &config.as_written(&config.scratch_dir).parent().unwrap_or(std::path::Path::new(".")).join("bin"));
     let mut adapter = AdapterConfig::new(config.claude_bin.clone(), config.claude_projects_dir.clone(), config.workers_dir.clone(), worker_exe.clone(), config.socket_path.clone());
     let secrets = [config.client_token_path.clone(), nier::cli::agent_key::default_key_file(), config.gate_secret_file.clone()];
     adapter.deny_rules = nier::engine::claude_code::adapter::secret_deny_rules(&secrets, dirs::home_opt().as_deref());

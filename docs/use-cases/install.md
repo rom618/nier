@@ -115,6 +115,8 @@ release is published for the Mac yet.
 
     curl -fsSL https://github.com/rom618/nier/releases/download/latest-macos/install-macos.sh | bash
 
+What no person has tried yet: [on a Mac](../mac.md).
+
 ### What macOS says
 
 Nier has no Apple signature and is not notarised, so Apple has checked nothing of it.

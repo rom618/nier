@@ -101,6 +101,10 @@ jobs:
           Stop-Process -Id $server.Id
           Write-Host "::notice title=What the desktop job saw::$(($seen -replace '%', '%25') -join '%0A')"
           if ($failed) { exit 1 }
+      - name: The release installs, updates and uninstalls
+        if: ${{ !cancelled() }}
+        shell: bash
+        run: bash .github/ci/mac-install.sh 2>&1 | tee ci-logs/install.log
       - uses: actions/upload-artifact@v7.0.2
         if: ${{ !cancelled() }}
         with:

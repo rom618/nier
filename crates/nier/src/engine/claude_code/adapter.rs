@@ -109,6 +109,20 @@ pub struct ClaudeCodeEngine {
 }
 
 pub fn secret_deny_rules(secrets: &[PathBuf], home: Option<&Path>) -> Vec<String> {
+    let mut rules = rules_as_written(secrets, home);
+    // Through a link, Claude Code sees the real location and a command may name either.
+    if cfg!(unix) {
+        let real: Vec<PathBuf> = secrets.iter().map(|p| crate::platform::real_path(p)).collect();
+        for rule in rules_as_written(&real, home.map(crate::platform::real_path).as_deref()) {
+            if !rules.contains(&rule) {
+                rules.push(rule);
+            }
+        }
+    }
+    rules
+}
+
+fn rules_as_written(secrets: &[PathBuf], home: Option<&Path>) -> Vec<String> {
     let mut rules = Vec::new();
     for path in secrets {
         let abs = path.to_string_lossy();

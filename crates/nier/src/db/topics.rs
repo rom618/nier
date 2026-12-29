@@ -152,6 +152,19 @@ pub async fn insert_folder(pool: &Pool, topic_id: i64, path: &str, kind: &str, m
     Ok(())
 }
 
+/// Rows written before a linked folder was stored by its real path hold the spelling through the link.
+pub async fn respell_folders(pool: &Pool, linked: &[(std::path::PathBuf, std::path::PathBuf)]) -> Result<(), DbError> {
+    for (written, real) in linked {
+        for sql in [
+            "UPDATE topics SET folder = ?2 || substr(folder, length(?1) + 1) WHERE folder = ?1 OR substr(folder, 1, length(?1) + 1) = ?1 || '/'",
+            "UPDATE OR IGNORE topic_folders SET path = ?2 || substr(path, length(?1) + 1) WHERE path = ?1 OR substr(path, 1, length(?1) + 1) = ?1 || '/'",
+        ] {
+            sqlx::query(sql).bind(written.to_string_lossy().into_owned()).bind(real.to_string_lossy().into_owned()).execute(pool).await?;
+        }
+    }
+    Ok(())
+}
+
 pub async fn topic_by_folder_prefix(pool: &Pool, path: &str) -> Result<Option<TopicRow>, DbError> {
     let id: Option<i64> = sqlx::query_scalar(
         "SELECT topic_id FROM topic_folders WHERE ?1 = path OR substr(?1, 1, length(path) + 1) = path || '/' ORDER BY length(path) DESC LIMIT 1",

@@ -73,7 +73,7 @@ impl Places {
     }
 
     fn trusted_folders(&self) -> [PathBuf; 3] {
-        [self.path_or("NIER_TOPICS", ".local/share/nier/topics"), self.path_or("NIER_SCRATCH", ".cache/nier/topics"), self.path_or("NIER_REPOS", ".cache/nier/repos")]
+        [self.path_or("NIER_TOPICS", ".local/share/nier/topics"), self.path_or("NIER_SCRATCH", ".cache/nier/topics"), self.path_or("NIER_REPOS", ".cache/nier/repos")].map(|folder| crate::platform::real_path(&folder))
     }
 
     /// What uninstall keeps unless `--purge` is given.

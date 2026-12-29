@@ -247,6 +247,9 @@ pub fn load_private_paths(file: &Path, home: &Path) -> ServiceResult<Vec<String>
         }
         let expanded = expand_home(line, home).to_string_lossy().trim_end_matches('/').to_string();
         if !expanded.is_empty() {
+            // Claude Code writes the real path of a linked folder, a person may write either.
+            let real = Some(Path::new(&expanded)).filter(|p| p.is_absolute()).map(crate::platform::real_path);
+            out.extend(real.filter(|r| r != Path::new(&expanded)).map(|r| r.to_string_lossy().into_owned()));
             out.push(expanded);
         }
     }

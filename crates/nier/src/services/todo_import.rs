@@ -272,9 +272,13 @@ fn target_of(r: &Resolved) -> Target {
 
 async fn resolve_page(state: &AppState, lookup: &Lookup, page: &Page, rel: &str, doc_page: &str) -> ServiceResult<Resolved> {
     if let Some(folder) = page.folder.as_deref().filter(|f| !f.is_empty()) {
-        let abs = expand_home(folder).to_string_lossy().trim_end_matches('/').to_string();
-        if let Some(t) = topics_q::topic_by_folder_prefix(&state.pool, &abs).await? {
-            return Ok(Resolved::Existing(t.id));
+        let written = expand_home(folder).to_string_lossy().trim_end_matches('/').to_string();
+        // A configured folder is stored by its real path, and a page may name it through the link.
+        let real = crate::platform::real_path(Path::new(&written)).to_string_lossy().into_owned();
+        for abs in [written, real] {
+            if let Some(t) = topics_q::topic_by_folder_prefix(&state.pool, &abs).await? {
+                return Ok(Resolved::Existing(t.id));
+            }
         }
     }
     let stem = Path::new(rel).file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default();
