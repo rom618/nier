@@ -26,7 +26,11 @@ fn holder(scope: &Path, target: &PathBuf, wanted: How) -> Option<Holder> {
     loop {
         let call = Instant::now();
         let found = proc_use::holders(Path::new("/proc"), scope, std::slice::from_ref(target)).unwrap().held.remove(target);
-        println!("one lookup: {:?}", call.elapsed());
+        let took = call.elapsed();
+        println!("one lookup: {took:?}");
+        if found.as_ref().is_some_and(|h| h.how == wanted) {
+            println!("proved: 4 {wanted:?} seen, one lookup {took:?}");
+        }
         if found.as_ref().is_some_and(|h| h.how == wanted) || start.elapsed() > Duration::from_secs(10) {
             return found;
         }

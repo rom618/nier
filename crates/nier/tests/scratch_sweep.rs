@@ -364,6 +364,7 @@ async fn an_idle_target_a_process_uses_is_kept() {
     assert_eq!(reason(&by_file), format!("in use: {} (open file)", user_of(&b)));
     if let Some(c) = &c {
         assert_eq!(reason(&by_env), format!("in use: cargo pid {} (CARGO_TARGET_DIR)", c.0.id()));
+        println!("proved: 5 cargo stand-in kept its folder through CARGO_TARGET_DIR");
     }
     let done = feed.drain().into_iter().find(|l| l.msg == "scratch sweep done").expect("the report line");
     assert_eq!(done.fields.get("kept_in_use"), Some(&json!(if cfg!(windows) { 2 } else { 3 })), "{done:?}");

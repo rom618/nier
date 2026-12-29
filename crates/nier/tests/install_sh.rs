@@ -1,4 +1,5 @@
-#![cfg(unix)]
+// `install.sh` installs on Linux (GNU tools, systemd); a Mac gets an installer and tests of its own.
+#![cfg(target_os = "linux")]
 use sha2::{Digest, Sha256};
 use std::collections::BTreeMap;
 use std::os::unix::fs::{MetadataExt, PermissionsExt};

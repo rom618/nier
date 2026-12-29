@@ -144,6 +144,7 @@ mod tests {
         let me = list_own().into_iter().find(|p| p.pid == std::process::id()).unwrap();
         assert_eq!(me.cwd, std::env::current_dir().unwrap().canonicalize().unwrap());
         assert!(bytes_read().is_some());
+        println!("proved: 2 own process listed with its folder");
     }
 
     #[test]
@@ -156,6 +157,7 @@ mod tests {
         child.kill().unwrap();
         child.wait().unwrap();
         assert_eq!(start_time(pid), None);
+        println!("proved: 2 child start time and parent read, none once reaped");
     }
 
     #[test]
@@ -166,10 +168,12 @@ mod tests {
         let (args, env) = args_env(child.0.id()).unwrap();
         assert!(args.contains(&name), "{args:?}");
         assert!(env.iter().any(|v| v == "NIER_STAND_IN=1"));
+        println!("proved: 2 child arguments and environment read");
     }
 
     #[test]
     fn a_process_of_root_is_above_and_has_no_parent_for_nier() {
         assert_eq!(parent(1).unwrap(), None);
+        println!("proved: 2 parent of a process of root is answered");
     }
 }

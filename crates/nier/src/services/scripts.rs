@@ -96,7 +96,7 @@ pub async fn run(state: &AppState, item_id: i64) -> ServiceResult<ItemView> {
         return crate::services::item_actions::dismiss_script(state, item, note).await;
     }
     if item.sudo && !state.config.polkit_agent.unwrap_or_else(shell::elevation_available) {
-        return Err(ServiceError::Conflict("no polkit authentication agent runs in this session; run the script in a terminal with sudo".into()));
+        return Err(ServiceError::Conflict(shell::NO_ELEVATION.into()));
     }
     let (run, log) = claim(state, &item, log_path_for(&cmd), again).await?;
     let view = items::publish(state, q::get(&state.pool, item_id).await?.ok_or(ServiceError::NotFound)?).await?;

@@ -1,4 +1,6 @@
 use super::supervisor::env;
+use crate::cli::service_words::health_at;
+pub use crate::cli::service_words::{Verb, parse};
 use crate::platform::{dirs, files, ipc, service};
 use serde::{Deserialize, Serialize};
 use std::io;
@@ -6,23 +8,9 @@ use std::path::{Path, PathBuf};
 use std::time::Duration;
 use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
 
-const USAGE: &str = "usage: nier service start nier | stop nier | restart nier | daemon-reload | start --no-block nier-update.service | status | quit";
 /// Longer than the supervisor waits for the server to end.
 const ANSWER_WAIT: Duration = Duration::from_secs(30);
 const LAUNCH_WAIT: Duration = Duration::from_secs(15);
-const HEALTH_WAIT: Duration = Duration::from_secs(5);
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "kebab-case")]
-pub enum Verb {
-    Start,
-    Stop,
-    Restart,
-    Status,
-    DaemonReload,
-    Update,
-    Quit,
-}
 
 #[derive(Serialize, Deserialize)]
 pub struct Request {
@@ -43,21 +31,6 @@ pub struct Reply {
 /// Where the supervisor listens: one per user profile.
 pub fn address(home: &Path) -> PathBuf {
     [".local", "state", "nier", "run", "service.sock"].iter().fold(home.to_path_buf(), |dir, part| dir.join(part))
-}
-
-/// The same words as the updater passes to systemctl.
-pub fn parse(args: &[String]) -> Result<Verb, String> {
-    let words: Vec<&str> = args.iter().map(String::as_str).filter(|a| !matches!(*a, "--user" | "--no-block")).collect();
-    match words.as_slice() {
-        ["start", "nier" | "nier.service"] => Ok(Verb::Start),
-        ["start", "nier-update.service"] => Ok(Verb::Update),
-        ["stop", "nier" | "nier.service"] => Ok(Verb::Stop),
-        ["restart", "nier" | "nier.service"] => Ok(Verb::Restart),
-        ["daemon-reload"] => Ok(Verb::DaemonReload),
-        ["status"] | ["status", "nier" | "nier.service"] => Ok(Verb::Status),
-        ["quit"] => Ok(Verb::Quit),
-        _ => Err(USAGE.into()),
-    }
 }
 
 async fn exchange(mut stream: ipc::Stream, verb: Verb) -> anyhow::Result<Reply> {
@@ -106,12 +79,7 @@ async fn launch(home: &Path, verb: Verb) -> anyhow::Result<Reply> {
 
 async fn health(home: &Path) -> anyhow::Result<()> {
     let env = env::build(home)?;
-    let address = env.text("NIER_HTTP").unwrap_or_default();
-    let _ = rustls::crypto::ring::default_provider().install_default();
-    let client = reqwest::Client::builder().timeout(HEALTH_WAIT).no_proxy().build()?;
-    let url = format!("http://{address}/api/health");
-    client.get(&url).send().await.and_then(reqwest::Response::error_for_status).map_err(|e| anyhow::anyhow!("no answer from {url}: {e}"))?;
-    Ok(())
+    health_at(&env.text("NIER_HTTP").unwrap_or_default()).await
 }
 
 async fn status(home: &Path) -> anyhow::Result<()> {

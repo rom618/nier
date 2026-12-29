@@ -21,6 +21,8 @@ use windows_sys::Win32::UI::WindowsAndMessaging::{SW_HIDE, SW_SHOWNORMAL};
 /// ERROR_CANCELLED, what the administrator prompt returns when the person says no.
 pub const DISMISSED_CODE: i64 = 1223;
 pub const DISMISSED_LINE: &str = "The Windows administrator prompt was refused";
+/// Why a script that needs administrator rights cannot start here.
+pub const NO_ELEVATION: &str = "no polkit authentication agent runs in this session; run the script in a terminal with sudo";
 
 /// Extensions whose "open" runs what the file holds.
 const PROGRAMS: &[&str] = &[

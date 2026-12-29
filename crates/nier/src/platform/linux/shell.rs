@@ -7,6 +7,8 @@ use tokio::process::Child;
 
 pub const DISMISSED_CODE: i64 = 126;
 pub const DISMISSED_LINE: &str = "Error executing command as another user: Request dismissed";
+/// Why a script that needs administrator rights cannot start here.
+pub const NO_ELEVATION: &str = "no polkit authentication agent runs in this session; run the script in a terminal with sudo";
 
 pub fn tar() -> Command {
     Command::new("tar")

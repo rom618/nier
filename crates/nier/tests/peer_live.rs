@@ -65,13 +65,16 @@ async fn the_key_is_refused_under_nier_tmux_and_the_lookup_is_cheap() {
 
     let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
     let addr = listener.local_addr().unwrap();
+    let mut slowest = 0.0f64;
     for run in 1..=20 {
         let client = TcpStream::connect(addr).await.unwrap();
         let (_server, _) = listener.accept().await.unwrap();
         let (remote, local) = (client.local_addr().unwrap(), client.peer_addr().unwrap());
         let t = Instant::now();
         let verdict = lookup(remote, local).await;
-        println!("run {run}: {:.2} ms, {verdict:?}", t.elapsed().as_secs_f64() * 1000.0);
+        let took = t.elapsed().as_secs_f64() * 1000.0;
+        slowest = slowest.max(took);
+        println!("run {run}: {took:.2} ms, {verdict:?}");
         assert_eq!(verdict, Verdict::NotAgent);
     }
 
@@ -82,6 +85,7 @@ async fn the_key_is_refused_under_nier_tmux_and_the_lookup_is_cheap() {
     assert_eq!(server.read(&mut [0; 1]).await.unwrap(), 0);
     let verdict = lookup(remote, local).await;
     assert!(matches!(verdict, Verdict::Unknown(_)), "a closed peer: {verdict:?}");
+    println!("proved: 3 peer check: 200 outside tmux (and from a child curl), 403 under tmux -L nier, a closed peer unknown, slowest lookup {slowest:.0} ms");
 }
 
 async fn lookup(remote: SocketAddr, local: SocketAddr) -> Verdict {

@@ -107,7 +107,7 @@ async fn setup(new_build: &str, running: &str, health_build: &str) -> Setup {
     let addr = listener.local_addr().unwrap();
     tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
     let calls = work.path().join("systemctl-calls");
-    let script = common::fake_program(work.path(), "systemctl", &format!("echo \"$(date +%s%N) $@\" >> {}", common::sh_path(&calls)));
+    let script = common::fake_program(work.path(), "systemctl", &format!("echo \"{NOW} $@\" >> {}", common::sh_path(&calls)));
     let dir = work.path().join("lib");
     std::fs::create_dir_all(dir.join("releases")).unwrap();
     let db_path = work.path().join("nier.db");
@@ -129,6 +129,9 @@ async fn setup(new_build: &str, running: &str, health_build: &str) -> Setup {
     };
     Setup { _work: work, dir, calls, fake, opts }
 }
+
+/// The time in nanoseconds: the `date` of a Mac has none.
+const NOW: &str = if cfg!(target_os = "macos") { "$(perl -MTime::HiRes=time -e 'printf \"%.0f\", time * 1e9')" } else { "$(date +%s%N)" };
 
 fn call_lines(calls: &Path) -> Vec<(u128, String)> {
     std::fs::read_to_string(calls)
@@ -489,7 +492,7 @@ async fn failing_restart(migration_applied: bool) -> (Setup, String) {
     old_release(&s.dir, "old1", 1000);
     common::symlink_dir(Path::new("releases/old1"), &s.dir.join("current"));
     *s.fake.health.lock().unwrap() = ready_release();
-    common::fake_program(s.calls.parent().unwrap(), "systemctl", &format!("echo \"$(date +%s%N) $@\" >> {}\n[ \"$2\" != restart ]", common::sh_path(&s.calls)));
+    common::fake_program(s.calls.parent().unwrap(), "systemctl", &format!("echo \"{NOW} $@\" >> {}\n[ \"$2\" != restart ]", common::sh_path(&s.calls)));
     if migration_applied {
         apply_an_unknown_migration(&s.opts.db_path).await;
     }

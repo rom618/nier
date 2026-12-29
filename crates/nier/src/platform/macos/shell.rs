@@ -11,6 +11,8 @@ use tokio::process::Child;
 
 pub const DISMISSED_CODE: i64 = 126;
 pub const DISMISSED_LINE: &str = "The administrator window was closed: nothing ran";
+/// Why a script that needs administrator rights cannot start here.
+pub const NO_ELEVATION: &str = "no window can ask for the administrator password in this session; run the script in a terminal with sudo";
 
 const OSASCRIPT: &str = "/usr/bin/osascript";
 
@@ -112,6 +114,7 @@ mod tests {
         // The real AppleScript without the password it asks for: the quoting and the code are the same.
         let unprivileged = AS_ADMINISTRATOR.replace(" with administrator privileges", "");
         assert_eq!(run(dir.path(), &script, true, OSASCRIPT, &unprivileged).await, ("3".into(), "out\nerr\n".into()));
+        println!("proved: 6 script paths with spaces, quotes and accents, code and log, through the AppleScript without its password");
     }
 
     #[test]
@@ -119,6 +122,7 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let compiled = Command::new("/usr/bin/osacompile").arg("-o").arg(dir.path().join("a.scpt")).arg("-e").arg(AS_ADMINISTRATOR).status().unwrap();
         assert!(compiled.success());
+        println!("proved: 6 administrator script compiles");
     }
 
     #[tokio::test]
@@ -131,5 +135,6 @@ mod tests {
         let broken = program(dir.path(), "broken", "echo 'execution error: no' >&2; exit 4");
         let (code, log) = run(dir.path(), &script, true, broken.to_str().unwrap(), AS_ADMINISTRATOR).await;
         assert_eq!((code.as_str(), log.as_str()), ("4", "execution error: no\n"));
+        println!("proved: 6 closed or broken window told apart (stand-in osascript)");
     }
 }

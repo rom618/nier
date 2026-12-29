@@ -123,6 +123,44 @@ jobs:
       - name: Folder in use, with the time of each lookup
         if: ${{ !cancelled() }}
         run: '& "$env:GITHUB_WORKSPACE/.github/ci/run.ps1" -Name proc-use -Log "$env:GITHUB_WORKSPACE/ci-logs/proc-use.log" -- cargo test -p nier --test proc_use ''--'' --nocapture'
+      - name: Proofs of processes and scripts
+        if: ${{ !cancelled() }}
+        run: '& "$env:GITHUB_WORKSPACE/.github/ci/run.ps1" -Name mac-platform -Log "$env:GITHUB_WORKSPACE/ci-logs/mac-platform.log" -- cargo test -p nier --lib platform::macos ''--'' --nocapture'
+      - name: Proof that a folder a cargo uses is kept
+        if: ${{ !cancelled() }}
+        env:
+          TMPDIR: ${{ runner.temp }}
+        run: '& "$env:GITHUB_WORKSPACE/.github/ci/run.ps1" -Name mac-sweep -Log "$env:GITHUB_WORKSPACE/ci-logs/mac-sweep.log" -- cargo test -p nier --test scratch_sweep an_idle_target ''--'' --nocapture'
+      - name: Proof of the launchd service
+        if: ${{ !cancelled() }}
+        run: '& "$env:GITHUB_WORKSPACE/.github/ci/run.ps1" -Name mac-service -Log "$env:GITHUB_WORKSPACE/ci-logs/mac-service.log" -- cargo test -p nier --test service_macos ''--'' --nocapture'
+      - name: What this run proved
+        if: ${{ !cancelled() }}
+        run: |
+          $seen = @(Get-ChildItem ci-logs/*.log | Select-String -Pattern 'proved: (.+)$' | ForEach-Object { $_.Matches[0].Groups[1].Value })
+          $wanted = @(
+            '2 own process listed'
+            '2 child start time and parent'
+            '2 child arguments and environment read'
+            '2 parent of a process of root'
+            '3 peer check'
+            '4 Cwd'
+            '4 OpenFile'
+            '4 Exe'
+            '4 Map'
+            '5 cargo stand-in'
+            '6 administrator script compiles'
+            '6 script paths with spaces, quotes and accents'
+            '6 closed or broken window'
+            '7 service'
+          )
+          $lines = foreach ($w in $wanted) {
+            $found = @($seen | Where-Object { $_.StartsWith($w) })
+            if ($found) { "yes  $($found[0])" } else { "NO   $w" }
+          }
+          $lines | ForEach-Object { Write-Host $_ }
+          Write-Host "::notice title=What this Mac run proved::$($lines -join '%0A')"
+          if ($lines -match '^NO ') { exit 1 }
       - uses: actions/upload-artifact@v7.0.2
         if: ${{ !cancelled() }}
         with:

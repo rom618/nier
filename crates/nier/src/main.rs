@@ -27,12 +27,14 @@ async fn main() -> anyhow::Result<()> {
         "import" => import_cmd().await,
         #[cfg(windows)]
         "term-host" | "script-run" | "service" | "setup" => nier::cli::win::main(&command).await,
+        #[cfg(target_os = "macos")]
+        "service" => nier::cli::mac::service::run().await,
         "--help" | "-h" | "help" => {
-            println!("{USAGE}{USAGE_WINDOWS}");
+            println!("{USAGE}{USAGE_SERVICE}");
             Ok(())
         }
         _ => {
-            eprintln!("{USAGE}{USAGE_WINDOWS}");
+            eprintln!("{USAGE}{USAGE_SERVICE}");
             std::process::exit(2);
         }
     }
@@ -59,7 +61,13 @@ const USAGE: &str = "usage: nier serve | mcp | hook permission | agent-key | ope
   nier import <bundle.tar> [--dry-run]
       adds the bundle's topics with new ids to this machine's database; the service must be stopped";
 
-const USAGE_WINDOWS: &str = if cfg!(windows) { "\n  nier setup install | uninstall [--purge] | status\n  nier service start nier | stop nier | restart nier | status" } else { "" };
+const USAGE_SERVICE: &str = if cfg!(windows) {
+    "\n  nier setup install | uninstall [--purge] | status\n  nier service start nier | stop nier | restart nier | status"
+} else if cfg!(target_os = "macos") {
+    "\n  nier service start nier | stop nier | restart nier | status"
+} else {
+    ""
+};
 
 fn home_dir() -> std::path::PathBuf {
     dirs::home_opt().unwrap_or_default()
@@ -334,6 +342,8 @@ async fn open_cmd(command: &str) -> anyhow::Result<()> {
 async fn update_cmd() -> anyhow::Result<()> {
     #[cfg(windows)]
     nier::cli::win::load_settings()?;
+    #[cfg(target_os = "macos")]
+    nier::cli::mac::env::load_settings()?;
     let _ = rustls::crypto::ring::default_provider().install_default();
     let args: Vec<String> = std::env::args().skip(2).collect();
     let cmd = match nier::cli::update::parse(&args) {

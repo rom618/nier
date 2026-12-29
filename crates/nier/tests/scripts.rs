@@ -424,7 +424,7 @@ async fn refuses_non_scripts_and_sudo_without_agent() {
     let root = items::create(&env.state, n).await.unwrap().id;
     let (s, v) = env.call("POST", &format!("/api/items/{root}/run"), None).await;
     assert_eq!(s, 409);
-    assert!(v["error"].as_str().unwrap().contains("polkit"));
+    assert_eq!(v["error"], nier::platform::shell::NO_ELEVATION);
     assert!(!sdir.path().join("root.log").exists());
     let n = NewItem { kind: "later".into(), text: "x".into(), short: "x".into(), ..Default::default() };
     let later = items::create(&env.state, n).await.unwrap().id;

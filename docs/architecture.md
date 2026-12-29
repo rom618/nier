@@ -187,6 +187,9 @@ Rules: [agent API](use-cases/agent-api.md).
 **Limit:** agents run as your user. These measures stop accidents and shortcuts, not an agent determined to get round them, on Linux or on
 Windows.
 
+**Limit on a Mac:** a phone that comes through a proxy run by root (`tailscale serve` with a system-wide Tailscale) is refused. Nier cannot
+see which process of root holds a connection there, and refuses what it cannot tell.
+
 ## Upkeep
 
 Every day, `services/upkeep.rs` does the following. It never follows links.
