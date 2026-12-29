@@ -44,6 +44,15 @@ following; [setup](../setup.md#windows)).
   other lines, comments and order stay; the previous file is saved first; values are never printed.
   An empty `NIER_UPDATE_URL=` line means updates are off and is kept: nothing asks for a newer
   version, a new install needs `--tarball` or `--channel`, and `--channel` turns updates back on.
+- UC-install-31 A build with its own updates: a release with a file `UPDATE_URL` (an address, or
+  `off`), beside `install.sh` or in the installed `current`, gives `NIER_UPDATE_URL` that address, or
+  an empty value, instead of the public channel, with no channel question. With `off` a new install
+  needs `--tarball`.
+- UC-install-32 Such a build refuses `--channel` before writing anything: `this build has its own
+  update address`.
+- UC-install-33 A `NIER_UPDATE_URL` line already in `nier.env` wins over the file, also when the
+  public `install.sh` runs over an installed build that has it. On Windows `nier setup install`
+  reads the file in the release, and `--update-url` wins over it.
 - UC-install-18 Usage source: none by default. Giving the address of a usage service, and its key
   when it wants one, sets `NIER_USAGE`; when a part is missing the source stays off and a note names
   the part. A `nier.env` that names a source without its address or key, which stops Nier at start, is

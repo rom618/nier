@@ -2,8 +2,8 @@
 # Builds the release archive from what is already built.
 set -euo pipefail
 
-usage="usage: bin/package --build ID --commit SHA --subject TEXT --date UNIX_SECONDS --out DIR"
-unset build commit subject date out
+usage="usage: bin/package --build ID --commit SHA --subject TEXT --date UNIX_SECONDS --out DIR [--update-url URL|off]"
+unset build commit subject date out update_url
 while [ $# -gt 0 ]; do
   case "$1" in
     --build) build="$2" ;;
@@ -11,6 +11,7 @@ while [ $# -gt 0 ]; do
     --subject) subject="$2" ;;
     --date) date="$2" ;;
     --out) out="$2" ;;
+    --update-url) update_url="$2" ;;
     *) echo "$usage" >&2; exit 2 ;;
   esac
   shift 2
@@ -40,6 +41,7 @@ cp client/src-tauri/icons/128x128.png "$out/pkg/desktop/icons/128.png"
 cp "client/src-tauri/icons/128x128@2x.png" "$out/pkg/desktop/icons/256.png"
 cp client/src-tauri/icons/icon.png "$out/pkg/desktop/icons/512.png"
 printf '%s\n' "$build" > "$out/pkg/BUILD"
+[ -z "${update_url+x}" ] || printf '%s\n' "$update_url" > "$out/pkg/UPDATE_URL"
 tar -C "$out/pkg" -czf "$out/$archive" .
 (cd "$out" && sha256sum "$archive" > "$archive.sha256")
 sum="$(cut -d' ' -f1 "$out/$archive.sha256")"

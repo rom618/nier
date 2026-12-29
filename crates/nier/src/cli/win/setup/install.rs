@@ -299,11 +299,28 @@ fn plan_registry(places: &Places, actions: &mut Vec<Action>, notes: &mut Vec<Str
     Ok(())
 }
 
-fn plan_settings(places: &Places, options: &Options, actions: &mut Vec<Action>, notes: &mut Vec<String>) -> anyhow::Result<()> {
+/// The release's `UPDATE_URL` file: an address, or `off`.
+fn own_updates(release: &Path) -> anyhow::Result<Option<String>> {
+    let file = release.join("UPDATE_URL");
+    match std::fs::read_to_string(&file) {
+        Ok(text) if text.trim() == "off" => Ok(Some(String::new())),
+        Ok(text) => Ok(Some(text.trim().trim_end_matches('/').to_string())),
+        Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(None),
+        Err(e) => Err(anyhow::anyhow!("cannot read {}: {e}", file.display())),
+    }
+}
+
+fn plan_settings(places: &Places, options: &Options, release: &Release, actions: &mut Vec<Action>, notes: &mut Vec<String>) -> anyhow::Result<()> {
     let (vars, _) = env::parse(&settings_text(places)?);
     let present = vars.iter().find(|(name, _)| name.eq_ignore_ascii_case(SETTING));
     match present {
-        None => actions.push(Action::Settings(options.update_url.clone().unwrap_or_else(|| FEED_URL.into()))),
+        None => {
+            let url = match &options.update_url {
+                Some(url) => url.clone(),
+                None => own_updates(&release.dir)?.unwrap_or_else(|| FEED_URL.into()),
+            };
+            actions.push(Action::Settings(url));
+        }
         Some((_, value)) => {
             if options.update_url.as_ref().is_some_and(|url| url != value.trim_end_matches('/')) {
                 notes.push(format!("{SETTING} already set in nier.env: kept the file's value"));
@@ -374,7 +391,7 @@ async fn plan(places: &Places, options: &Options, release: &Release, notes: &mut
     let mut actions = Vec::new();
     plan_files(places, release, &mut actions, notes)?;
     plan_registry(places, &mut actions, notes)?;
-    plan_settings(places, options, &mut actions, notes)?;
+    plan_settings(places, options, release, &mut actions, notes)?;
     plan_desktop(places, options, release, &mut actions, notes);
     plan_login(places, &mut actions, notes)?;
     plan_mcp(places, options, &mut actions, notes).await;

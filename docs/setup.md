@@ -25,6 +25,12 @@ From a checkout, `./install.sh` does the same; it still downloads the release.
 | `--mcp`, `--no-mcp` | give Nier's tools to your own Claude Code sessions, or not |
 | `--switch-from-source` | move a computer that runs a source build to releases |
 
+A build may name its own updates in a file `UPDATE_URL` at the root of its archive, holding an address or `off`
+(`bin/package --update-url`, `package.ps1 -UpdateUrl`). The installer then writes that address, or an empty line for `off`,
+in place of the public one, asks no channel question and refuses `--channel`; a `NIER_UPDATE_URL` line already in `nier.env`
+stays. `install.sh` reads the file beside itself or in the installed release; `nier setup install` reads it in the release,
+and `--update-url` wins over it.
+
 `./install.sh status` shows what is installed, and `./install.sh uninstall` removes it. The usage meter, sign-in,
 permission, document and phone copy settings can also be given as environment variables of the same name in front of the
 command (`./install.sh --help` lists them).
@@ -123,7 +129,8 @@ unhealthy), the previous one is put back, unless the new one has already begun a
 ends as failed, and Settings says why. Before a new version changes the database, Nier copies it next to it, as
 `~/.local/share/nier/nier.db.before-<schema version>-<time>`; the two newest copies are kept.
 
-The three newest releases are kept in `~/.local/lib/nier/releases`. Updates come from the address in `NIER_UPDATE_URL`.
+The three newest releases are kept in `~/.local/lib/nier/releases`. Updates come from the address in `NIER_UPDATE_URL`. When
+it is empty, updates are off: `nier update` says so and Settings shows no Update button.
 
 Recognising Claude Code's forms depends on its version. When yours is newer than the one this build was checked with,
 Settings says so, and Nier adds an item once a newer build is published.

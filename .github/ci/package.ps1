@@ -1,4 +1,4 @@
-# Usage: package.ps1 -Out DIR -Build ID -Commit SHA -CommittedAt SECONDS -Subject TEXT -Nier EXE -Nierw EXE -Client EXE -Web DIR -Conpty DIR
+# Usage: package.ps1 -Out DIR -Build ID -Commit SHA -CommittedAt SECONDS -Subject TEXT -Nier EXE -Nierw EXE -Client EXE -Web DIR -Conpty DIR [-UpdateUrl URL|off]
 # Writes the Windows release into Out: the archive, its .sha256, latest-windows.json and install.ps1. Out\pkg holds the archive's content.
 param(
     [Parameter(Mandatory)][string]$Out,
@@ -10,7 +10,8 @@ param(
     [Parameter(Mandatory)][string]$Nierw,
     [Parameter(Mandatory)][string]$Client,
     [Parameter(Mandatory)][string]$Web,
-    [Parameter(Mandatory)][string]$Conpty
+    [Parameter(Mandatory)][string]$Conpty,
+    [string]$UpdateUrl
 )
 $ErrorActionPreference = 'Stop'
 $root = (Resolve-Path (Join-Path $PSScriptRoot '..\..')).Path
@@ -27,9 +28,11 @@ if (-not (Test-Path -LiteralPath (Join-Path $Web 'index.html'))) { throw "packag
 Copy-Item -LiteralPath $Web (Join-Path $pkg 'web') -Recurse
 foreach ($dir in 'mods', 'deploy') { Copy-Item -LiteralPath (Join-Path $root $dir) (Join-Path $pkg $dir) -Recurse }
 [IO.File]::WriteAllText((Join-Path $pkg 'BUILD'), "$Build`n")
+if ($UpdateUrl) { [IO.File]::WriteAllText((Join-Path $pkg 'UPDATE_URL'), "$UpdateUrl`n") }
 
 $archive = Join-Path $Out $name
-& "$env:SystemRoot\System32\tar.exe" -C $pkg -czf $archive .
+$tar = if ($IsWindows) { "$env:SystemRoot\System32\tar.exe" } else { 'tar' }
+& $tar -C $pkg -czf $archive .
 if ($LASTEXITCODE -ne 0) { throw "package: tar failed with code $LASTEXITCODE" }
 $sum = (Get-FileHash -Algorithm SHA256 -LiteralPath $archive).Hash.ToLowerInvariant()
 [IO.File]::WriteAllText("$archive.sha256", "$sum  $name`n")

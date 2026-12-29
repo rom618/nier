@@ -110,6 +110,16 @@ exit 0"#,
     }
 
     fn tarball(&self, build: &str) -> PathBuf {
+        self.pack(build, None)
+    }
+
+    /// An archive that names its own updates, and the `install.sh` unpacked beside its `UPDATE_URL`.
+    fn own_build(&self, build: &str, updates: &str) -> (PathBuf, PathBuf) {
+        let tar = self.pack(build, Some(updates));
+        (tar, self.root.path().join(format!("src-{build}/install.sh")))
+    }
+
+    fn pack(&self, build: &str, updates: Option<&str>) -> PathBuf {
         let src = self.root.path().join(format!("src-{build}"));
         std::fs::create_dir_all(src.join("web")).unwrap();
         std::fs::create_dir_all(src.join("deploy")).unwrap();
@@ -124,6 +134,10 @@ exit 0"#,
         std::fs::write(src.join("web/index.html"), "x").unwrap();
         std::fs::write(src.join("nier-client"), format!("client {build}")).unwrap();
         std::fs::write(src.join("BUILD"), format!("{build}\n")).unwrap();
+        if let Some(updates) = updates {
+            std::fs::write(src.join("UPDATE_URL"), format!("{updates}\n")).unwrap();
+            std::fs::copy(repo().join("install.sh"), src.join("install.sh")).unwrap();
+        }
         script(
             &src.join("nier"),
             &r#"d="$(dirname "$HOME")"
@@ -1096,4 +1110,90 @@ fn uc_install_29_uninstall_refuses_a_folder_that_is_not_a_release_install() {
         assert_eq!(fingerprint(&env.home), before, "{dir}");
         assert_eq!(env.mutating_systemctl().split_off(applied), Vec::<String>::new(), "{dir}");
     }
+}
+
+const OWN_URL: &str = "https://feed.test/own";
+const OWN_REFUSAL: &str = "this build has its own update address";
+
+fn logging_curl(env: &Env, build: &str) {
+    env.fake("curl", &format!("echo \"curl $*\" >> \"$(dirname \"$HOME\")/calls.log\"\ncase \"$*\" in *' -o '*) exit 7 ;; esac\necho '{{\"ok\":true,\"build\":\"{build}\"}}'"));
+}
+
+fn downloads(env: &Env) -> Vec<String> {
+    env.calls().into_iter().filter(|l| l.starts_with("curl ") && l.contains(" -o ")).collect()
+}
+
+#[test]
+fn uc_install_31_a_build_with_updates_off_writes_an_empty_line_and_downloads_nothing() {
+    let Some(env) = Env::new("d1d1d1d1d1d1") else { return };
+    let (tar, own) = env.own_build("d1d1d1d1d1d1", "off");
+    logging_curl(&env, "d1d1d1d1d1d1");
+    let before = fingerprint(&env.home);
+    let o = env.run_script(&own, &["--yes"], &SCREEN);
+    assert_eq!(o.code, Some(1), "{}{}", o.out, o.err);
+    assert!(o.err.contains("this build has updates off: give --tarball"), "{}", o.err);
+    assert_eq!(fingerprint(&env.home), before);
+
+    let o = env.run_script(&own, &install_args(tar.to_str().unwrap()), &SCREEN);
+    assert_eq!(o.code, Some(0), "{}{}", o.out, o.err);
+    assert!(o.out.contains("updates: off (from this build)"), "{}", o.out);
+    assert_eq!(std::fs::read_to_string(env.path(".config/nier/nier.env")).unwrap(), "NIER_UPDATE_URL=\n");
+    assert!(downloads(&env).is_empty(), "{:?}", downloads(&env));
+}
+
+#[test]
+fn uc_install_31_a_build_with_its_own_address_downloads_from_it_and_writes_it() {
+    let Some(env) = Env::new("d2d2d2d2d2d2") else { return };
+    let (tar, own) = env.own_build("d2d2d2d2d2d2", &format!("{OWN_URL}/"));
+    logging_curl(&env, "d2d2d2d2d2d2");
+    let o = env.run_script(&own, &["--yes"], &SCREEN);
+    assert_eq!(o.code, Some(1), "{}{}", o.out, o.err);
+    assert!(o.err.contains(&format!("could not download {OWN_URL}/nier-linux-x86_64.tar.gz")), "{}", o.err);
+
+    let o = env.run_script(&own, &install_args(tar.to_str().unwrap()), &SCREEN);
+    assert_eq!(o.code, Some(0), "{}{}", o.out, o.err);
+    assert!(o.out.contains("updates: custom (from this build)"), "{}", o.out);
+    assert_eq!(std::fs::read_to_string(env.path(".config/nier/nier.env")).unwrap(), format!("NIER_UPDATE_URL={OWN_URL}\n"));
+    assert!(downloads(&env).iter().all(|l| !l.contains("github.com")), "{:?}", downloads(&env));
+}
+
+#[test]
+fn uc_install_32_a_build_with_its_own_updates_refuses_a_channel_and_writes_nothing() {
+    let Some(env) = Env::new("d3d3d3d3d3d3") else { return };
+    let (tar, own) = env.own_build("d3d3d3d3d3d3", "off");
+    let tar = tar.to_str().unwrap();
+    let before = fingerprint(&env.home);
+    let o = env.run_script(&own, &["--yes", "--channel", "stable", "--tarball", tar], &SCREEN);
+    assert_eq!(o.code, Some(1), "{}{}", o.out, o.err);
+    assert!(o.err.contains(OWN_REFUSAL), "{}", o.err);
+    assert_eq!(fingerprint(&env.home), before);
+    assert!(env.calls().iter().all(|l| !l.starts_with("claude mcp add") && !l.starts_with("nier ")), "{:?}", env.calls());
+
+    assert_eq!(env.run_script(&own, &install_args(tar), &SCREEN).code, Some(0));
+    let before = fingerprint(&env.home);
+    let o = env.run(&["--yes", "--channel", "latest"], &SCREEN);
+    assert_eq!(o.code, Some(1), "{}{}", o.out, o.err);
+    assert!(o.err.contains(OWN_REFUSAL), "{}", o.err);
+    assert_eq!(fingerprint(&env.home), before);
+}
+
+#[test]
+fn uc_install_33_the_public_script_keeps_an_installed_builds_own_updates_and_a_line_of_nier_env() {
+    let Some(env) = Env::new("d4d4d4d4d4d4") else { return };
+    let (tar, own) = env.own_build("d4d4d4d4d4d4", OWN_URL);
+    let envfile = env.path(".config/nier/nier.env");
+    std::fs::create_dir_all(envfile.parent().unwrap()).unwrap();
+    std::fs::write(&envfile, "NIER_UPDATE_URL=https://mine.test/x\n").unwrap();
+
+    let o = env.run_script(&own, &install_args(tar.to_str().unwrap()), &SCREEN);
+    assert_eq!(o.code, Some(0), "{}{}", o.out, o.err);
+    let o = env.run(&["--yes"], &SCREEN);
+    assert_eq!(o.code, Some(0), "{}{}", o.out, o.err);
+    assert_eq!(std::fs::read_to_string(&envfile).unwrap(), "NIER_UPDATE_URL=https://mine.test/x\n");
+
+    std::fs::write(&envfile, "").unwrap();
+    let o = env.run(&["--yes"], &SCREEN);
+    assert_eq!(o.code, Some(0), "{}{}", o.out, o.err);
+    assert!(o.out.contains("updates: custom (from this build)"), "{}", o.out);
+    assert_eq!(std::fs::read_to_string(&envfile).unwrap(), format!("NIER_UPDATE_URL={OWN_URL}\n"));
 }

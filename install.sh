@@ -18,6 +18,7 @@ SETTINGS=(NIER_USAGE NIER_METER_URL NIER_METER_KEY NIER_CCFLARE_URL NIER_CCFLARE
     NIER_LEGACY_ISSUES NIER_DOCS_REPOS NIER_READER_REPOS NIER_DOCS_OTHER_HOSTS)
 
 CMD=install YES=0 DRY=0 CHANNEL="" TARBALL="" DESKTOP="" MCP="" SWITCH=0
+SELF=${BASH_SOURCE[0]:-} OWN=0 OWN_URL=""
 NOTES=()
 TMP=""
 SRC_PKG=""
@@ -184,6 +185,18 @@ channel_of() {
         */releases/latest/download) echo stable ;;
         *) echo custom ;;
     esac
+}
+
+# UPDATE_URL, an address or "off", beside this script or in the installed release.
+own_updates() {
+    local file value
+    for file in ${SELF:+"$(dirname "$SELF")/UPDATE_URL"} "$DIR/current/UPDATE_URL"; do
+        [ -f "$file" ] || continue
+        value=$(tr -d '[:space:]' < "$file")
+        OWN=1
+        [ "$value" = off ] || OWN_URL=${value%/}
+        return 0
+    done
 }
 
 missing_libs() {
@@ -561,6 +574,8 @@ main() {
         uninstall
         exit 0
     fi
+    own_updates
+    if [ "$OWN" = 1 ] && [ -n "$CHANNEL" ]; then die "this build has its own update address: --channel does not apply"; fi
 
     INTERACTIVE=0
     if [ -t 0 ] && [ -t 1 ] && [ "$YES" = 0 ]; then INTERACTIVE=1; fi
@@ -645,6 +660,9 @@ main() {
     elif [ -n "${NIER_UPDATE_URL:-}" ]; then
         URL_TARGET=${NIER_UPDATE_URL%/}
         CHANNEL_FROM="from the NIER_UPDATE_URL variable"
+    elif [ "$OWN" = 1 ]; then
+        URL_TARGET=$OWN_URL
+        CHANNEL_FROM="from this build"
     elif [ "$INTERACTIVE" = 1 ]; then
         say "Updates:"
         say "  1) every push to main (latest)"
@@ -666,7 +684,10 @@ main() {
             sumfile=$TARBALL.sha256
             from="$(short "$TARBALL")"
         else
-            [ -n "$URL_TARGET" ] || die "updates are off in nier.env: give --tarball or --channel"
+            if [ -z "$URL_TARGET" ]; then
+                [ "$OWN" = 0 ] || die "this build has updates off: give --tarball"
+                die "updates are off in nier.env: give --tarball or --channel"
+            fi
             archive=$TMP/$ARCHIVE
             sumfile=$TMP/$ARCHIVE.sha256
             from=$URL_TARGET

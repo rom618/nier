@@ -443,6 +443,30 @@ fn what_is_not_niers_is_left_alone() {
     assert_eq!(processes_under(&profile.home), []);
 }
 
+#[test]
+fn a_release_that_names_its_updates_sets_them_and_update_url_wins() {
+    let _serial = serial();
+    let given = "http://given.invalid/feed";
+    for (file, args, written) in [
+        (None, &[] as &[&str], FEED_URL),
+        (Some("off\r\n"), &[], ""),
+        (Some("http://own.invalid/feed/\n"), &[], "http://own.invalid/feed"),
+        (Some("off\n"), &["--update-url", given], given),
+    ] {
+        let profile = Profile::new();
+        let package = package(profile.dir.path(), nier::BUILD_ID, Path::new(NIER));
+        if let Some(text) = file {
+            std::fs::write(package.join("UPDATE_URL"), text).unwrap();
+        }
+        profile.settings("");
+        profile.installed(&package, &[&["--no-mcp", "--no-desktop"][..], args].concat());
+        let settings = profile.env_file();
+        assert!(settings.ends_with(&format!("NIER_UPDATE_URL={written}\n")), "{file:?} {args:?}: {settings}");
+        profile.ok(&["setup", "uninstall", "--purge"]);
+        profile.assert_uninstalled();
+    }
+}
+
 /// `install.ps1` as a person runs it, under one PowerShell.
 fn script(profile: &Profile, powershell: &str, args: &[&std::ffi::OsStr]) -> (bool, String) {
     let script = Path::new(env!("CARGO_MANIFEST_DIR")).join(r"..\..\install.ps1");
