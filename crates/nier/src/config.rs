@@ -616,7 +616,7 @@ mod tests {
     fn worker_plugins_default_to_the_bundled_mod_and_an_empty_env_turns_them_off() {
         let bundled = worker_plugin_dirs(None, None);
         let names: Vec<_> = bundled.iter().map(|p| p.file_name().unwrap().to_string_lossy().into_owned()).collect();
-        assert_eq!(names, ["keepalive-fork", "nier"]);
+        assert_eq!(names, ["context", "keepalive-fork", "nier"]);
         let rules = plugin_script_rules(&bundled);
         // On Windows, three spellings for Git Bash and two for PowerShell, each with three kinds of quotes.
         let spellings = if cfg!(windows) { 3 + 6 } else { 1 };

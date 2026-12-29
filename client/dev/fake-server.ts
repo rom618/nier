@@ -108,6 +108,7 @@ interface Db {
   usage: { name: string; windows: [key: string, used_pct: number, resets_in_min: number][] }[];
   statsAccounts: number;
   usageModel: "accounts" | "pool" | "tokens";
+  usageUnread: boolean;
   pool: FakePool;
   eventId: number;
   itemId: number;
@@ -638,6 +639,7 @@ function seed(): Db {
     ],
     statsAccounts: 2,
     usageModel: USAGE_MODEL,
+    usageUnread: false,
     pool: poolSeed(now),
     eventId: eid,
     itemId: 100,
@@ -1187,6 +1189,7 @@ function usageView(): UsageView {
   if (fakeOptions.list.some((o) => o.id === "usage" && o.ticked === false)) return { engines: [], off: true };
   const now = Date.now();
   if (db.usageModel === "tokens") {
+    if (db.usageUnread) return { engines: [{ key: "claude", label: "Claude", from: "sign_in", left_pct: null, status: "unknown", why: "no reading yet", accounts: [{ name: null, state: { kind: "read" }, read_at: null, windows: [] }], pool: null }] };
     const windows = [{ key: "5h", used_pct: 23.5, resets_at: now + 130 * 60_000 }, { key: "7d", used_pct: 41.2, resets_at: now + 4 * 86_400_000 }];
     return { engines: [{ key: "claude", label: "Claude", from: "sign_in", left_pct: 58.8, status: "green", why: null, accounts: [{ name: null, state: { kind: "read" }, read_at: now, windows }], pool: null }] };
   }
@@ -1294,6 +1297,7 @@ async function handle(req: IncomingMessage, res: ServerResponse) {
     }
     if (path === "/dev/usage") {
       db.usageModel = b.model === "pool" || b.model === "tokens" ? b.model : "accounts";
+      db.usageUnread = b.unread === true;
       db.statsAccounts = typeof b.accounts === "number" ? b.accounts : 2;
       if (b.claude) Object.assign(db.pool.families.find((f) => f.name === "claude")!, b.claude);
       poolPending = typeof b.pending === "number" ? b.pending : 0;

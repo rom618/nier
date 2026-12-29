@@ -286,6 +286,24 @@ async fn orphan_session_is_killed_and_reported() {
 }
 
 #[tokio::test]
+async fn a_throwaway_session_the_previous_server_left_is_stopped_and_is_no_error() {
+    use nier::engine::{Engine, WorkerSpec};
+    let env = common::env().await;
+    let names = ["nier-spare-1798506005071", "nier-autoitem-5-1798505999368", "nier-btw-5-1798505999368"];
+    for name in names {
+        let settings_dir = env.state.config.workers_dir.join(name);
+        std::fs::create_dir_all(&settings_dir).unwrap();
+        let spec = WorkerSpec { effort: None, name: name.into(), cwd: env.dir.path().into(), model: "m".into(), perm_mode: "auto".into(), env: vec![], settings_dir, ..Default::default() };
+        env.engine.start(spec).await.unwrap();
+    }
+    env.state.workers.hold_side(names[0]);
+    assert_eq!(workers::sweep_once(&env.state, nier::db::now_ms()).await.orphans, 0);
+    assert_eq!(env.sink.count_of(BugKind::WorkerOrphan), 0);
+    assert_eq!(env.engine.live_names().await, [names[0]], "the one this server waits for stays");
+    assert!(names[1..].iter().all(|n| !env.state.config.workers_dir.join(n).exists()));
+}
+
+#[tokio::test]
 async fn undelivered_and_stuck_are_reported() {
     let env = common::env_with(|c| {
         c.undelivered_secs = 0;
@@ -466,7 +484,7 @@ async fn a_status_line_figure_is_dropped_when_the_transcript_says_it_was_just_co
     assert_eq!((meta.ctx_used, meta.ctx_pct), (0, None));
     env.engine.set_context("nier-1", "claude-opus-5-5", 41_000);
     let meta = nier::services::live::meta_of(&env.state, &running).await;
-    assert_eq!((meta.ctx_used, meta.ctx_pct), (41_000, Some(10.0)));
+    assert_eq!((meta.ctx_used, meta.ctx_pct), (41_000, None), "unknown until Claude Code reports again");
 }
 
 #[tokio::test]

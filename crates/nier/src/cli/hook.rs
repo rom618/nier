@@ -31,7 +31,11 @@ pub async fn run(stdin: &str, caller: &dyn InternalCaller) -> Value {
 
 /// A Nier restart cuts the held request: ask again until Nier is back (it gives the same pending back), for at most `give_up` after the cut.
 pub async fn run_with(stdin: &str, caller: &dyn InternalCaller, every: std::time::Duration, give_up: std::time::Duration) -> Value {
-    let Ok(payload) = serde_json::from_str::<Value>(stdin) else { return deny("Nier could not read this permission request; nobody can answer it.") };
+    let Ok(mut payload) = serde_json::from_str::<Value>(stdin) else { return deny("Nier could not read this permission request; nobody can answer it.") };
+    // One id for every retry of this one request: an answer given while it was cut off is found again, and never fits another request.
+    if let Some(p) = payload.as_object_mut() {
+        p.insert("hook_id".into(), json!(crate::services::auth::random_token()));
+    }
     let mut down_since: Option<std::time::Instant> = None;
     loop {
         let asked = std::time::Instant::now();
@@ -170,6 +174,31 @@ mod tests {
         let out = run_with("{}", &caller, std::time::Duration::from_millis(10), std::time::Duration::from_millis(100)).await;
         assert_eq!(out["hookSpecificOutput"]["decision"]["behavior"], "allow", "{out}");
         assert_eq!(*caller.calls.lock().unwrap(), 4);
+    }
+
+    #[derive(Default)]
+    struct Heard(std::sync::Mutex<Vec<Value>>);
+
+    #[async_trait::async_trait]
+    impl InternalCaller for Heard {
+        async fn call(&self, _: &str, _: &str, body: Option<Value>) -> std::io::Result<(u16, Value)> {
+            let mut heard = self.0.lock().unwrap();
+            heard.push(body.unwrap()["hook_id"].clone());
+            if heard.len() < 3 { Err(std::io::Error::other("restarting")) } else { Ok((200, json!({"allow": true}))) }
+        }
+    }
+
+    #[tokio::test]
+    async fn every_retry_of_one_request_carries_its_id_and_another_request_has_its_own() {
+        let step = std::time::Duration::from_millis(5);
+        let caller = Heard::default();
+        for _ in 0..2 {
+            run_with(r#"{"tool_name": "Bash"}"#, &caller, step, step * 100).await;
+        }
+        let ids = caller.0.lock().unwrap().clone();
+        assert!(ids[0].as_str().is_some_and(|id| id.len() >= 16));
+        assert_eq!((&ids[0], &ids[0]), (&ids[1], &ids[2]));
+        assert_ne!(ids[2], ids[3]);
     }
 
     #[test]

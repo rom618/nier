@@ -18,6 +18,36 @@ async fn get_json(addr: &str, path: &str) -> (u16, String, serde_json::Value) {
     (status, body, json)
 }
 
+async fn open_page(addr: &str, path: &str) -> String {
+    let mut s = tokio::net::TcpStream::connect(addr).await.unwrap();
+    s.write_all(format!("GET {path} HTTP/1.1\r\nhost: x\r\naccept: text/html,application/xhtml+xml,*/*;q=0.8\r\nconnection: close\r\n\r\n").as_bytes()).await.unwrap();
+    let mut out = String::new();
+    s.read_to_string(&mut out).await.unwrap();
+    out
+}
+
+#[tokio::test]
+async fn a_page_opened_while_nier_starts_loads_itself_again_and_the_api_keeps_its_json() {
+    let g = Gate::new(Arc::new(BootStatus::default()));
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let addr = listener.local_addr().unwrap().to_string();
+    let app = gate(g.clone()).into_make_service_with_connect_info::<Peer>();
+    let server = tokio::spawn(async move { axum::serve(listener, app).await });
+    for path in ["/", "/t/3"] {
+        let page = open_page(&addr, path).await;
+        assert!(page.starts_with("HTTP/1.1 503"), "{page}");
+        assert!(page.contains("content-type: text/html") && page.contains("cache-control: no-store"), "{page}");
+        assert!(page.contains(r#"<meta http-equiv="refresh" content="1">"#) && page.contains("Nier is starting"), "{page}");
+    }
+    for (path, page) in [("/api/health", true), ("/", false)] {
+        let body = if page { open_page(&addr, path).await } else { get_json(&addr, path).await.1 };
+        assert!(body.contains(r#""error":"Nier is starting""#), "{body}");
+    }
+    g.open(Router::new().route("/", get(|| async { "the interface" })));
+    assert!(open_page(&addr, "/").await.ends_with("the interface"));
+    server.abort();
+}
+
 #[tokio::test]
 async fn the_gate_answers_503_then_hands_over() {
     let boot = Arc::new(BootStatus::default());

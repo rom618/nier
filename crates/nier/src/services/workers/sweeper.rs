@@ -56,11 +56,16 @@ pub async fn sweep_once(state: &AppState, now: i64) -> SweepReport {
     }
     let live = q::all_live(&state.pool).await.unwrap_or_default();
     for name in state.engine.live_names().await {
-        if !live.iter().any(|w| w.tmux_name == name) && !state.workers.is_side(&name) {
-            bugs::report(state, BugKind::WorkerOrphan, None, &format!("tmux session {name} has no worker row")).await;
-            let _ = state.engine.kill(&name).await;
-            report.orphans += 1;
+        if live.iter().any(|w| w.tmux_name == name) || state.workers.is_side(&name) {
+            continue;
         }
+        let _ = state.engine.kill(&name).await;
+        if registry::is_throwaway(&name) {
+            forget_throwaway(state, &name);
+            continue;
+        }
+        bugs::report(state, BugKind::WorkerOrphan, None, &format!("tmux session {name} has no worker row")).await;
+        report.orphans += 1;
     }
     let guards = crate::services::warming::guards_ok(state, now);
     for running in state.workers.all() {
@@ -81,6 +86,16 @@ pub async fn sweep_once(state: &AppState, now: i64) -> SweepReport {
     }
     clear_quiet_chat(state, now).await;
     report
+}
+
+/// A restart leaves behind the side question, reading or spare worker the previous server had open: nobody waits for it any more.
+fn forget_throwaway(state: &AppState, name: &str) {
+    tracing::info!(target: "applog", component = "workers", session = name, "throwaway session of the previous server stopped");
+    if let Err(e) = std::fs::remove_dir_all(state.config.workers_dir.join(name))
+        && e.kind() != std::io::ErrorKind::NotFound
+    {
+        tracing::warn!(error = %e, session = name, "throwaway session settings not removed");
+    }
 }
 
 pub fn spawn_sweeper(state: AppState) -> tokio::task::JoinHandle<()> {

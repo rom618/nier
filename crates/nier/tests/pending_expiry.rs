@@ -404,3 +404,129 @@ async fn a_permission_claude_code_gave_up_on_expires_and_only_its_own() {
     assert_eq!(pq::get(&env.state.pool, other).await.unwrap().unwrap().answered, None);
     assert_eq!(item_of(&env, other).await.state, "open");
 }
+
+struct Reopened {
+    thread: i64,
+    worker: i64,
+    id: i64,
+    state: nier::AppState,
+}
+
+/// A request asked by the hook `h1`, whose server went away; the new one has not heard from it yet.
+async fn cut_by_a_restart(env: &common::Env, kind: &str, payload: &Value) -> Reopened {
+    let (thread, worker, _) = warm(env, "job").await;
+    let id = left_open(env, thread, worker, kind, payload).await;
+    let state = restarted(env);
+    workers::rebuild(&state).await.unwrap();
+    Reopened { thread, worker, id, state }
+}
+
+fn bash(command: &str, hook: &str) -> Value {
+    json!({"tool_name": "Bash", "tool_input": {"command": command}, "session_id": "s", "hook_id": hook})
+}
+
+fn form_asked(hook: &str) -> Value {
+    json!({"tool_name": "AskUserQuestion", "tool_input": form_input(), "session_id": "s", "hook_id": hook})
+}
+
+async fn asks_again(r: &Reopened, payload: Value) -> pending::Decision {
+    tokio::time::timeout(Duration::from_secs(5), pending::hold_permission(&r.state, r.thread, r.worker, payload)).await.expect("the hook was asked again instead of answered").unwrap()
+}
+
+fn choice(id: &str) -> AnswerIn {
+    AnswerIn { choice: Some(id.into()), ..Default::default() }
+}
+
+#[tokio::test]
+async fn an_answer_given_before_the_hook_is_back_reaches_it_when_it_asks_again() {
+    for (answer, allow) in [("allow", true), ("deny", false)] {
+        let env = common::env().await;
+        let r = cut_by_a_restart(&env, "permission", &bash("make deploy", "h1")).await;
+        assert!(!pending::answer(&r.state, r.id, choice(answer), "sess").await.unwrap().delivered);
+        assert_eq!(item_of(&env, r.id).await.state, "closed");
+        assert_eq!(asks_again(&r, bash("make deploy", "h1")).await.allow, allow);
+        assert_eq!(pq::list_open(&env.state.pool).await.unwrap().len(), 0, "it is not asked twice");
+        assert_eq!(pending::expire_unheld(&r.state).await.unwrap(), 0);
+        assert!(notices(&env.events(r.thread).await).is_empty());
+    }
+}
+
+#[tokio::test]
+async fn an_early_allow_always_keeps_its_rule_and_an_early_comment_follows_the_permission() {
+    let env = common::env().await;
+    let r = cut_by_a_restart(&env, "permission", &bash("make deploy", "h1")).await;
+    pending::answer(&r.state, r.id, AnswerIn { text: Some("then tag it".into()), ..choice("allow_always") }, "sess").await.unwrap();
+    let comments = || env.engine.sent(&format!("nier-{}", r.worker)).iter().filter(|t| t.contains("then tag it")).count();
+    assert_eq!(comments(), 0, "not before the agent has its permission");
+    let decision = asks_again(&r, bash("make deploy", "h1")).await;
+    assert_eq!(decision.updated_permissions[0]["rules"][0]["ruleContent"], "make deploy");
+    let rules: i64 = sqlx::query_scalar("SELECT count(*) FROM perm_rules").fetch_one(&env.state.pool).await.unwrap();
+    assert_eq!(rules, 1);
+    common::wait_for("the comment", async || comments() == 1).await;
+    assert!(asks_again(&r, bash("make deploy", "h1")).await.allow, "cut again before it read the answer");
+    assert_eq!(comments(), 1);
+}
+
+#[tokio::test]
+async fn an_early_form_answer_and_an_early_message_reach_the_hook_too() {
+    let env = common::env().await;
+    let r = cut_by_a_restart(&env, "question", &pending::ask_form(&form_asked("h1")).unwrap()).await;
+    let answers = [("Pick a color?".to_string(), "Blue".to_string())].into();
+    pending::answer(&r.state, r.id, AnswerIn { answers: Some(answers), ..Default::default() }, "sess").await.unwrap();
+    assert_eq!(asks_again(&r, form_asked("h1")).await.updated_input.unwrap()["answers"]["Pick a color?"], "Blue");
+    assert!(!env.events(r.thread).await.iter().any(|e| e["body"]["text"].as_str().is_some_and(|t| t.contains("Answers to question"))), "said once, to the hook");
+
+    let env = common::env().await;
+    let r = cut_by_a_restart(&env, "question", &pending::ask_form(&form_asked("h1")).unwrap()).await;
+    nier::services::pending_overtake::overtake_thread(&r.state, r.thread, &[]).await.unwrap();
+    let decision = asks_again(&r, form_asked("h1")).await;
+    assert!(!decision.allow && decision.interrupt);
+    assert_eq!(decision.message.as_deref(), Some(nier::services::pending_overtake::TAKEOVER_DENY));
+}
+
+#[tokio::test]
+async fn an_early_answer_never_fits_another_request_even_the_same_command() {
+    let env = common::env().await;
+    let r = cut_by_a_restart(&env, "permission", &bash("make deploy", "h1")).await;
+    pending::answer(&r.state, r.id, choice("allow"), "sess").await.unwrap();
+    let (state, thread, worker) = (r.state.clone(), r.thread, r.worker);
+    let other = tokio::spawn(async move { pending::hold_permission(&state, thread, worker, bash("make deploy", "h2")).await.unwrap() });
+    common::wait_for("the second request to be asked", async || pq::list_open(&env.state.pool).await.unwrap().len() == 1).await;
+    let second = pq::list_open(&env.state.pool).await.unwrap()[0].id;
+    assert_ne!(second, r.id);
+    common::wait_for("its hook to be held", async || r.state.pending_waiters.holds(second)).await;
+    assert!(asks_again(&r, bash("make deploy", "h1")).await.allow);
+    assert!(!other.is_finished());
+    pending::answer(&r.state, second, choice("deny"), "sess").await.unwrap();
+    assert!(!other.await.unwrap().allow);
+}
+
+#[tokio::test]
+async fn two_identical_requests_cut_together_each_get_their_own_answer() {
+    let env = common::env().await;
+    let r = cut_by_a_restart(&env, "permission", &bash("make deploy", "h1")).await;
+    let second = left_open(&env, r.thread, r.worker, "permission", &bash("make deploy", "h2")).await;
+    let (state, thread, worker) = (r.state.clone(), r.thread, r.worker);
+    let back = tokio::spawn(async move { pending::hold_permission(&state, thread, worker, bash("make deploy", "h2")).await.unwrap() });
+    common::wait_for("the second hook", async || r.state.pending_waiters.holds(second)).await;
+    pending::answer(&r.state, r.id, choice("deny"), "sess").await.unwrap();
+    pending::answer(&r.state, second, choice("allow"), "sess").await.unwrap();
+    assert!(back.await.unwrap().allow);
+    assert!(!asks_again(&r, bash("make deploy", "h1")).await.allow);
+}
+
+#[tokio::test]
+async fn an_early_answer_whose_hook_never_comes_back_is_said_and_no_longer_kept() {
+    let env = common::env().await;
+    let r = cut_by_a_restart(&env, "permission", &bash("make deploy", "h1")).await;
+    pending::answer(&r.state, r.id, choice("allow"), "sess").await.unwrap();
+    let form = left_open(&env, r.thread, r.worker, "question", &pending::ask_form(&form_asked("h3")).unwrap()).await;
+    pending::answer(&r.state, form, AnswerIn { answers: Some([("Pick a color?".to_string(), "Blue".to_string())].into()), ..Default::default() }, "sess").await.unwrap();
+    pending::expire_unheld(&r.state).await.unwrap();
+    pending::expire_unheld(&r.state).await.unwrap();
+    let events = env.events(r.thread).await;
+    let wanted = nier::services::pending_answer::undelivered_notice("Run Bash: make deploy");
+    assert_eq!(notices(&events).iter().filter(|n| **n == wanted).count(), 1, "{:?}", notices(&events));
+    assert_eq!(events.iter().filter(|e| e["body"]["text"].as_str().is_some_and(|t| t.contains(&format!("Answers to question #{form}: 1: Blue")))).count(), 1);
+    assert!(pq::list_early(&env.state.pool).await.unwrap().is_empty());
+}

@@ -54,6 +54,8 @@ pub mod pending;
 pub mod pending_preface;
 pub mod plan_dialog;
 pub mod previews;
+pub mod pending_answer;
+pub mod pending_decision;
 pub mod pending_kept;
 pub mod pending_overtake;
 pub mod peer;

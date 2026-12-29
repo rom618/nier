@@ -12,7 +12,7 @@ use std::sync::OnceLock;
 use std::time::{Duration, Instant};
 
 pub const MODEL: &str = "haiku";
-pub const PREFIX: &str = "nier-autoitem-";
+pub use crate::services::workers::AUTO_ITEM_PREFIX as PREFIX;
 pub const ORIGIN: &str = "auto";
 pub const WAIT: Duration = Duration::from_secs(20);
 pub const MAX_ITEMS: usize = 3;

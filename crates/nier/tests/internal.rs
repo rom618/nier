@@ -613,11 +613,13 @@ async fn the_percentage_is_the_one_claude_code_reports_not_a_share_of_the_full_w
 }
 
 #[tokio::test]
-async fn a_newer_token_count_moves_the_percentage_on_claude_codes_own_scale() {
+async fn claude_codes_own_figures_stay_until_it_reports_new_ones() {
     let (rig, c, name) = status_rig(200_000).await;
     hook::run_status(&status_line(200_000, json!(50)), &c).await;
     rig.env.engine.set_context(&name, "claude-opus-5-6", 300_000);
-    assert_eq!(gauge(&rig).await, (json!(1_000_000), 300_000, Some(75.0)));
+    assert_eq!(gauge(&rig).await, (json!(1_000_000), 200_000, Some(50.0)));
+    hook::run_status(&status_line(300_000, json!(76)), &c).await;
+    assert_eq!(gauge(&rig).await, (json!(1_000_000), 300_000, Some(76.0)));
 }
 
 #[tokio::test]
@@ -693,6 +695,24 @@ async fn the_mcp_server_of_a_claude_code_worker_names_the_address_its_engine_use
     sqlx::query("UPDATE workers SET engine = 'claude-code' WHERE id = 77").execute(&rig.env.state.pool).await.unwrap();
     mcp::report_api_address(gateway, &caller(&rig, "tok-alpha")).await;
     assert_eq!(std::fs::read_to_string(file).unwrap(), "gate.invalid:8080");
+}
+
+#[tokio::test]
+async fn under_another_status_line_the_percentage_is_the_one_claude_code_hands_over() {
+    let (rig, c, name) = status_rig(50_287).await;
+    assert_eq!(gauge(&rig).await, (json!(1_000_000), 50_287, None), "nothing is worked out beside Claude Code");
+    let said = |tokens: Value, percent: Value| json!({"tokens": tokens, "window": 1_000_000, "percent": percent}).to_string();
+    assert!(hook::run_context(&said(json!(50_287), json!(25)), &c).await);
+    assert_eq!(gauge(&rig).await, (json!(1_000_000), 50_287, Some(25.0)));
+    rig.env.engine.set_context(&name, "claude-opus-5-6", 69_097);
+    assert!(hook::run_context(&said(json!(69_097), json!(35)), &c).await);
+    assert_eq!(gauge(&rig).await, (json!(1_000_000), 69_097, Some(35.0)));
+    rig.env.engine.set_context(&name, "claude-opus-5-6", 0);
+    assert!(hook::run_context(&said(Value::Null, Value::Null), &c).await);
+    assert_eq!(gauge(&rig).await, (json!(1_000_000), 0, None));
+    rig.env.engine.set_context(&name, "claude-opus-5-6", 40_000);
+    hook::run_status(&status_line(40_000, json!(20)), &c).await;
+    assert_eq!(gauge(&rig).await, (json!(1_000_000), 40_000, Some(20.0)), "Nier's own status line gives the same figure when it runs");
 }
 
 #[tokio::test]

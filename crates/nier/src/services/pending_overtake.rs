@@ -4,14 +4,11 @@ use crate::db::now_ms;
 use crate::db::pending as q;
 use crate::error::ServiceResult;
 use crate::services::conversation::{self, Append};
-use crate::services::pending::{self, Decision, PendingView, OVERTAKEN_LINE};
+use crate::services::pending::{self, OVERTAKEN_LINE, PendingView};
+pub use crate::services::pending_decision::{TAKEOVER_DENY, TAKEOVER_INTERRUPT, TAKEOVER_UNSEEN, takeover_decision};
 use crate::services::ports::WorkerControl;
 use crate::services::stream::StreamMsg;
 use serde_json::{Value, json};
-
-pub const TAKEOVER_DENY: &str = "The person wrote a message instead of answering this form. Read it next, before anything else; ask again only if it still applies.";
-pub const TAKEOVER_UNSEEN: &str = "The person never saw this form: it was still hidden while they typed the message that follows. Read that message first, and ask again if it still applies.";
-pub const TAKEOVER_INTERRUPT: bool = true;
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct Overtaken {
@@ -19,11 +16,6 @@ pub struct Overtaken {
     pub kind: String,
     pub context: Option<String>,
     pub blocked: bool,
-}
-
-pub fn takeover_decision(seen: bool) -> Decision {
-    let why = if seen { TAKEOVER_DENY } else { TAKEOVER_UNSEEN };
-    Decision { allow: false, message: Some(why.into()), interrupt: TAKEOVER_INTERRUPT, ..Default::default() }
 }
 
 pub fn notice_text(summary: &str) -> String {
@@ -44,14 +36,19 @@ pub async fn overtake_thread(state: &AppState, thread_id: i64, unseen: &[i64]) -
             out.push(Overtaken { pending_id: row.id, kind: row.kind, context, blocked: true });
             continue;
         }
-        if !q::answer(&state.pool, row.id, &json!({"overtaken": true}).to_string(), "person", now_ms()).await? {
-            continue;
-        }
         let payload: Value = serde_json::from_str(&row.payload_json).unwrap_or(Value::Null);
-        let waiter = state.pending_waiters.take(row.id);
-        let kept = waiter.is_none() && row.hook_lost;
         let item = items_q::by_pending(&state.pool, row.id).await?;
         let seen = !item.is_some_and(|i| unseen.contains(&i.id));
+        let early = crate::services::pending_answer::awaited(state, &row, &payload);
+        let stored = if early { json!({"overtaken": true, "seen": seen, "early": true}) } else { json!({"overtaken": true}) };
+        if !q::answer(&state.pool, row.id, &stored.to_string(), "person", now_ms()).await? {
+            continue;
+        }
+        let waiter = state.pending_waiters.take(row.id);
+        if early && waiter.is_some() {
+            q::claim_early(&state.pool, row.id).await?;
+        }
+        let kept = waiter.is_none() && row.hook_lost;
         let told = match waiter {
             Some(tx) => tx.send(takeover_decision(seen)).is_ok(),
             None => false,

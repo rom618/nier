@@ -50,6 +50,15 @@ impl Running {
     }
 }
 
+pub const SIDE_PREFIX: &str = "nier-btw-";
+pub const SPARE_PREFIX: &str = "nier-spare-";
+pub const AUTO_ITEM_PREFIX: &str = "nier-autoitem-";
+
+/// A session of one question or one reading, by its name: only the server that started it waits for it.
+pub(super) fn is_throwaway(name: &str) -> bool {
+    [SIDE_PREFIX, SPARE_PREFIX, AUTO_ITEM_PREFIX].iter().any(|p| name.starts_with(p))
+}
+
 #[derive(Default)]
 pub struct Registry {
     pub(super) running: Mutex<HashMap<i64, Arc<Running>>>,

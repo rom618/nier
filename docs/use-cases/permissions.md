@@ -38,6 +38,10 @@ with full information.
 - UC-perm-4 (unit) A permission or form shown before a `nier serve` restart stays open while the
   agent's hook asks again, and the answer given after the restart reaches the agent; the
   reattached worker keeps its agent key.
+- UC-perm-7 (unit, live) An answer given before that hook is back (allow, always, deny, a comment, the answers of a form, a
+  message written over it) is kept for it and handed over when it asks again, so nothing is asked twice. It is
+  tied to that one hook: the same command asked again is a new decision. When the hook does not come back within the 2
+  minutes, the answers of a form go to the agent as a message, and a notice says that a permission did not reach it.
 - Failure: a permission or form whose agent stopped (its request cancelled, its session dead, or no
   hook back within 2 minutes of a restart) expires: the item closes as `expired`, the thread shows
   a notice naming it and is no longer blocked, and the person can ask the agent to run it again.

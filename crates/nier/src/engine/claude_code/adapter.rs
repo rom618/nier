@@ -267,6 +267,7 @@ impl ClaudeCodeEngine {
         let mut env = spec.env.clone();
         env.push(("CACHE_KEEPALIVE_DISABLE".into(), "1".into()));
         env.push(("NIER_SOCKET".into(), self.cfg.socket.to_string_lossy().into_owned()));
+        env.push(("NIER_EXE".into(), self.cfg.nier_exe.to_string_lossy().into_owned()));
         env.push(("CLAUDE_CODE_DISABLE_ALTERNATE_SCREEN".into(), "1".into()));
         env.push(("CLAUDE_CODE_AUTO_BACKGROUND_TIMEOUT_MS".into(), "120000".into()));
         if let Some(url) = &self.cfg.nier_url {
@@ -633,6 +634,7 @@ mod tests {
         let engine = ClaudeCodeEngine::new(Arc::new(tmux::FakeTmux::default()), cfg());
         let env = engine.worker_env(&spec(vec![]));
         assert!(env.contains(&("CLAUDE_CODE_DISABLE_ALTERNATE_SCREEN".to_string(), "1".to_string())));
+        assert!(env.iter().any(|(k, _)| k == "NIER_EXE"), "mods/context runs it");
     }
 
     #[test]

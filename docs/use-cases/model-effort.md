@@ -9,12 +9,15 @@ Nier, so that I never type /model into a hidden dialog.
   the new model.
 - UC-model-3 (e2e) The chip shows model, effort and context; choosing high calls the route.
 - UC-context-1 (live) The chip shows the same percentage as the status line after the first reply.
-- UC-context-2 (unit) When a managed policy's status line replaces Nier's, each reply's usage still
-  streams an estimate (model and context from the transcript, effort from the conversation) to the chip,
-  with the cache warm for an hour after that reply (and after each warm-up) like a status would say.
-- UC-context-3 (unit, live) The estimate divides by the window Claude Code gives the model: 1M for
-  Opus 5.6, Sonnet 5.6 and Haiku 5.5 with no `[1m]`, so the chip shows the same percentage as
-  Claude Code's `/context`.
+- UC-context-2 (unit, live) When a managed policy's status line replaces Nier's (Claude Code runs only one, and the
+  managed one wins), the chip still shows Claude Code's own percentage: the bundled plug-in `mods/context` hands it over
+  after each model response. The model comes from the transcript, the effort from the conversation, and the cache is warm for
+  an hour after that reply (and after each warm-up) like a status would say.
+- UC-context-3 (unit, live) That percentage is the one of Claude Code's `/context`: up to where Claude Code compacts, not of
+  the model's whole window (50k is 25% of a 200k auto-compact window, also on a 1M model). Nier never works one out: with
+  no plug-in, or a Claude Code whose mods API gives no breakdown, the chip shows the tokens alone. Between two reports the last
+  figures stay as given; after a summary or a rewind the percentage is unknown until the next one. After a restart of Nier
+  it shows the tokens until the next model response.
 - Scenario: the percentage turns amber at 80%; the menu has Compact and Clear; "applies after this
   turn" shows when busy. Bypass only in /permissions and this menu.
 - UC-model-4 (unit) An engine without `statusline` shows no chip; the menu shows only the parts the engine

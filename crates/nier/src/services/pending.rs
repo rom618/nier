@@ -1,5 +1,4 @@
 use crate::AppState;
-use crate::util::text::clip_chars;
 use crate::db::pending::{self as q, PendingRow};
 use crate::db::items::{self as items_q, By, NewItem};
 use crate::db::{now_ms, topics as topics_q};
@@ -7,24 +6,17 @@ use crate::error::{ServiceError, ServiceResult};
 use crate::services::bugs::{self, BugContext, BugKind};
 use crate::services::message::{check_length, with_also};
 use crate::services::form_view::permission_summary;
-use crate::services::pending_preface;
+use crate::services::{pending_answer, pending_preface};
+pub use crate::services::pending_answer::{HOOK_RECONNECT, WHY_NOT_ASKED_AGAIN, held_by_hook};
+pub use crate::services::pending_decision::*;
 use crate::services::stream::StreamMsg;
-use serde::{Deserialize, Serialize};
+use serde::Serialize;
 use serde_json::{Value, json};
-use std::collections::{BTreeMap, HashMap};
+use std::collections::HashMap;
 use std::sync::Mutex;
 use tokio::sync::oneshot;
 use utoipa::ToSchema;
 use crate::services::ports::WorkerControl;
-
-#[derive(Clone, Debug, Default, Serialize, Deserialize, ToSchema)]
-pub struct AnswerIn {
-    pub allow: Option<bool>,
-    pub choice: Option<String>,
-    pub text: Option<String>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub answers: Option<BTreeMap<String, String>>,
-}
 
 #[derive(Clone, Debug, Serialize, ToSchema)]
 pub struct AnswerOut {
@@ -72,33 +64,34 @@ impl From<PendingRow> for PendingView {
     }
 }
 
-#[derive(Debug, Clone, Default)]
-pub struct Decision {
-    pub updated_permissions: Vec<Value>,
-    pub allow: bool,
-    pub message: Option<String>,
-    pub updated_input: Option<Value>,
-    pub interrupt: bool,
-}
-
+/// The hooks of this server's life by pending id; without its sender, a hook no longer waits.
 #[derive(Default)]
 pub struct Waiters {
-    map: Mutex<HashMap<i64, oneshot::Sender<Decision>>>,
+    map: Mutex<HashMap<i64, Option<oneshot::Sender<Decision>>>>,
 }
 
 impl Waiters {
     fn add(&self, id: i64) -> oneshot::Receiver<Decision> {
         let (tx, rx) = oneshot::channel();
-        self.map.lock().unwrap().insert(id, tx);
+        self.map.lock().unwrap().insert(id, Some(tx));
         rx
     }
 
     pub fn take(&self, id: i64) -> Option<oneshot::Sender<Decision>> {
-        self.map.lock().unwrap().remove(&id)
+        self.map.lock().unwrap().get_mut(&id).and_then(Option::take)
+    }
+
+    fn waiting(&self, id: i64) -> Option<bool> {
+        self.map.lock().unwrap().get(&id).map(Option::is_some)
     }
 
     pub fn holds(&self, id: i64) -> bool {
-        self.map.lock().unwrap().contains_key(&id)
+        self.waiting(id) == Some(true)
+    }
+
+    /// No hook held `id` since this server started.
+    pub fn never_held(&self, id: i64) -> bool {
+        self.waiting(id).is_none()
     }
 }
 
@@ -120,18 +113,11 @@ struct HoldGuard {
     armed: bool,
 }
 
-/// How long a permission hook keeps trying to reach Nier again (a restart), and how long a restarted Nier waits for it before expiring what it held.
-pub const HOOK_RECONNECT: std::time::Duration = std::time::Duration::from_secs(120);
 pub const WHY_HOOK_GONE: &str = "the agent stopped waiting for it";
 pub const WHY_WORKER_DEAD: &str = "the agent's session ended";
-pub const WHY_NOT_ASKED_AGAIN: &str = "the agent did not ask again after Nier restarted";
 pub const WHY_ANSWERED_IN_TERMINAL: &str = "it was answered or closed in the agent's terminal";
 pub const WHY_GIVEN_UP: &str = "Claude Code stopped waiting for your answer and went on without it";
 const DIALOG_AFTER_HOOK_MS: u64 = 3000;
-
-pub fn held_by_hook(row: &PendingRow) -> bool {
-    row.kind == "permission" || serde_json::from_str::<Value>(&row.payload_json).is_ok_and(|p| p.get("questions").is_some() && p.get("no_wait").is_none())
-}
 
 pub fn expired_notice(summary: &str, why: &str) -> String {
     format!("\"{summary}\" expired before you answered ({why}); ask the agent to run it again if it is still needed.")
@@ -183,7 +169,15 @@ pub async fn expire_unheld(state: &AppState) -> ServiceResult<usize> {
         expire(state, row, WHY_NOT_ASKED_AGAIN).await?;
         n += 1;
     }
+    pending_answer::give_up(state).await?;
     Ok(n)
+}
+
+impl HoldGuard {
+    fn new(state: &AppState, id: i64) -> (Self, oneshot::Receiver<Decision>) {
+        let rx = state.pending_waiters.add(id);
+        (Self { state: state.clone(), id, armed: true }, rx)
+    }
 }
 
 impl Drop for HoldGuard {
@@ -192,8 +186,8 @@ impl Drop for HoldGuard {
             return;
         }
         let (state, id) = (self.state.clone(), self.id);
+        state.pending_waiters.take(id);
         tokio::spawn(async move {
-            state.pending_waiters.take(id);
             tracing::warn!(target: "applog", component = "pending", pending = id, "permission hook lost");
             bugs::report_with(&state, BugKind::PermissionHookLost, None, &format!("permission hook of pending {id} ended without an answer"), BugContext::default().with("pending_id", id)).await;
             match keeps_form(&state, id).await {
@@ -238,26 +232,38 @@ pub fn ask_form(payload: &Value) -> Option<Value> {
         1 => questions[0].get("question").and_then(Value::as_str).unwrap_or("Question").to_string(),
         n => format!("{n} questions: {}", questions.iter().filter_map(|q| q.get("header").and_then(Value::as_str)).collect::<Vec<_>>().join(", ")),
     };
-    Some(json!({"verb": "question", "text": text, "questions": questions, "blocking": true, "choices": [], "allow_other": true, "session_id": payload.get("session_id")}))
+    let mut form = json!({"verb": "question", "text": text, "questions": questions, "blocking": true, "choices": [], "allow_other": true, "session_id": payload.get("session_id")});
+    if let Some(hook) = payload.get("hook_id") {
+        form["hook_id"] = hook.clone();
+    }
+    Some(form)
 }
 
 pub async fn hold_permission(state: &AppState, worker_thread: i64, worker_id: i64, payload: Value) -> ServiceResult<Decision> {
+    let hook_id = payload.get("hook_id").and_then(Value::as_str).map(str::to_string);
     let (kind, stored) = match ask_form(&payload) {
         Some(form) => ("question", form),
         None => ("permission", payload),
     };
-    let stored_json = stored.to_string();
-    let again = q::list_open(&state.pool).await?.into_iter().find(|r| r.worker_id == Some(worker_id) && r.kind == kind && pending_preface::same_payload(&r.payload_json, &stored) && !state.pending_waiters.holds(r.id));
+    let again = pending_answer::asked_before(state, worker_id, kind, &stored, hook_id.as_deref()).await?;
     let unread = again.as_ref().is_none_or(|row| pending_preface::unread(&row.payload_json));
-    let (id, fresh) = match again {
-        Some(row) => {
-            q::set_hook_lost(&state.pool, row.id, false).await?;
-            (row.id, false)
+    let mut guard = again.map(|row| HoldGuard::new(state, row.id));
+    // Looked up once the hook is held: an answer landing meanwhile finds either the hook or its own row.
+    if let Some(hook) = &hook_id
+        && let Some(decision) = pending_answer::answer_for(state, worker_id, hook).await?
+    {
+        if let Some((guard, _)) = &mut guard {
+            guard.armed = false;
+            state.pending_waiters.take(guard.id);
         }
-        None => (q::insert(&state.pool, worker_thread, Some(worker_id), kind, &stored_json, now_ms()).await?, true),
+        return Ok(decision);
+    }
+    let fresh = guard.is_none();
+    let (mut guard, rx) = match guard {
+        Some(held) => held,
+        None => HoldGuard::new(state, q::insert(&state.pool, worker_thread, Some(worker_id), kind, &stored.to_string(), now_ms()).await?),
     };
-    let rx = state.pending_waiters.add(id);
-    let mut guard = HoldGuard { state: state.clone(), id, armed: true };
+    let id = guard.id;
     if fresh {
         state.bus.send(StreamMsg::Pending { pending_id: id, thread_id: worker_thread, kind: kind.into(), open: true });
         let tool = stored.get("tool_name").and_then(|t| t.as_str()).map(str::to_string);
@@ -270,32 +276,6 @@ pub async fn hold_permission(state: &AppState, worker_thread: i64, worker_id: i6
     let decision = rx.await;
     guard.armed = false;
     decision.map_err(|_| ServiceError::Internal("pending was dropped".into()))
-}
-
-fn said(a: &AnswerIn) -> Option<&str> {
-    a.text.as_deref().map(str::trim).filter(|t| !t.is_empty())
-}
-
-pub fn form_decision(payload: &Value, a: &AnswerIn) -> Decision {
-    let questions = payload.get("questions").cloned().unwrap_or(Value::Null);
-    match &a.answers {
-        Some(answers) if !answers.is_empty() => {
-            let mut input = json!({"questions": questions, "answers": answers});
-            // Claude Code prints a question's note, and drops an answer to a question it did not ask.
-            if let Some(note) = said(a) && let Some(last) = form_questions(payload).into_iter().rfind(|q| answers.contains_key(*q)) {
-                input["annotations"] = json!({last: {"notes": note}});
-            }
-            Decision { allow: true, updated_input: Some(input), ..Default::default() }
-        }
-        _ => Decision {
-            allow: false,
-            message: Some(match said(a) {
-                Some(t) => format!("The user did not pick answers and wrote instead: {t}"),
-                None => "The user declined to answer these questions.".into(),
-            }),
-            ..Default::default()
-        },
-    }
 }
 
 pub fn form_answers_text(a: &AnswerIn) -> String {
@@ -323,28 +303,6 @@ pub fn question_context(id: i64, payload: &Value) -> String {
     format!("Question #{id} was: \"{}\"", payload.get("text").and_then(Value::as_str).unwrap_or(""))
 }
 
-fn form_questions(payload: &Value) -> Vec<&str> {
-    let list = payload.get("questions").and_then(Value::as_array).map(Vec::as_slice).unwrap_or_default();
-    list.iter().map(|q| q.get("question").and_then(Value::as_str).unwrap_or("")).collect()
-}
-
-pub fn form_context(id: i64, payload: &Value) -> String {
-    let numbered: Vec<String> = form_questions(payload).iter().enumerate().map(|(i, q)| format!("{}. {q}", i + 1)).collect();
-    format!("Question #{id} was a form:\n{}", numbered.join("\n"))
-}
-
-pub fn form_answers_paste(id: i64, payload: &Value, a: &AnswerIn) -> (Option<String>, String) {
-    let questions = form_questions(payload);
-    let context = form_context(id, payload);
-    match &a.answers {
-        Some(m) if !m.is_empty() => {
-            let given: Vec<String> = questions.iter().enumerate().filter_map(|(i, q)| m.get(*q).map(|v| format!("{}: {v}", i + 1))).collect();
-            (Some(with_also(format!("Answers to question #{id}: {}", given.join("; ")), said(a))), context)
-        }
-        _ => (None, format!("{context}\nThe person did not pick answers: {}", a.text.as_deref().unwrap_or("declined"))),
-    }
-}
-
 fn check_answer(row: &PendingRow, payload: &Value, a: &AnswerIn, permission_allow: Option<bool>) -> ServiceResult<()> {
     if row.kind == "permission" && permission_allow.is_none() {
         return Err(ServiceError::BadRequest("allow, or choice allow, allow_always or deny, is required for a permission".into()));
@@ -368,50 +326,34 @@ pub async fn answer_with_also(state: &AppState, id: i64, a: AnswerIn, also: Opti
         return Err(ServiceError::Conflict("already answered".into()));
     }
     let payload: Value = serde_json::from_str(&row.payload_json).unwrap_or(Value::Null);
-    let plan = crate::services::form_view::is_plan(&payload);
     let permission_allow = allows(&payload, &a);
     check_answer(&row, &payload, &a, permission_allow)?;
     let is_form = row.kind == "question" && payload.get("questions").is_some();
     state.disk.ensure_room()?;
-    let stored = serde_json::to_string(&a).map_err(|e| ServiceError::Internal(e.to_string()))?;
-    if !q::answer(&state.pool, id, &stored, session, now_ms()).await? {
+    let mut stored = serde_json::to_value(&a).map_err(|e| ServiceError::Internal(e.to_string()))?;
+    let early = pending_answer::awaited(state, &row, &payload);
+    if early {
+        stored["early"] = json!(true);
+    }
+    if !q::answer(&state.pool, id, &stored.to_string(), session, now_ms()).await? {
         return Err(ServiceError::Conflict("already answered".into()));
     }
     state.bus.send(StreamMsg::Pending { pending_id: id, thread_id: row.thread_id, kind: row.kind.clone(), open: false });
-    let delivered = match row.kind.as_str() {
-        "permission" => match state.pending_waiters.take(id) {
-            Some(tx) => {
-                let allow = permission_allow.unwrap_or(false);
-                let message = (!allow).then(|| a.text.clone().filter(|t| !t.trim().is_empty()).unwrap_or_else(|| if plan { crate::services::form_view::PLAN_KEEP_PLANNING.into() } else { "The user refused in the Nier interface.".into() }));
-                let always = allow && a.choice.as_deref() == Some(ALLOW_ALWAYS);
-                let updated_permissions = if always { always_rules(&payload) } else { Vec::new() };
-                if always && let Err(e) = remember_rules(state, row.thread_id, &payload).await {
-                    tracing::warn!(error = %e, pending_id = id, "allow always rules were not saved for the topic");
-                }
-                let sent = tx.send(Decision { allow, message, updated_permissions, updated_input: None, interrupt: false }).is_ok();
-                if sent && allow && plan && let Some(key) = crate::services::form_view::plan_dialog_key(a.choice.as_deref()) {
-                    crate::services::plan_dialog::close_after_allow(state, row.thread_id, key);
-                }
-                if sent && allow && let Some(note) = a.text.as_deref().map(str::trim).filter(|t| !t.is_empty()) {
-                    let text = format!("Comment on the permission you just got: {note}");
-                    if let Err(e) = state.send_message(row.thread_id, &text).await {
-                        tracing::warn!(error = %e, pending_id = id, "comment on an allowed permission was not delivered");
-                    }
-                }
-                sent
+    let waiter = state.pending_waiters.take(id);
+    let early = early && (waiter.is_none() || !q::claim_early(&state.pool, id).await?);
+    let delivered = match (row.kind.as_str(), waiter) {
+        _ if early => false,
+        ("permission", Some(tx)) => {
+            pending_answer::remember_always(state, &row, &payload, &a).await;
+            let sent = tx.send(permission_decision(&payload, &a)).is_ok();
+            if sent {
+                pending_answer::follow_up(state, &row, &payload, &a).await;
             }
-            None => false,
-        },
-        "question" if is_form => match state.pending_waiters.take(id) {
-            Some(tx) => tx.send(form_decision(&payload, &a)).is_ok(),
-            None => {
-                if row.hook_lost && let Err(e) = state.dismiss_dialog(row.thread_id).await {
-                    tracing::warn!(error = %e, pending_id = id, "the question dialog was not closed before the answers were sent");
-                }
-                let (paste, context) = form_answers_paste(id, &payload, &a);
-                state.send_answer(row.thread_id, paste.as_deref(), &context).await.is_ok()
-            }
-        },
+            sent
+        }
+        ("permission", None) => false,
+        ("question", Some(tx)) if is_form => tx.send(form_decision(&payload, &a)).is_ok(),
+        ("question", None) if is_form => pending_answer::send_form(state, &row, &payload, &a).await,
         _ => {
             let text = with_also(question_answer_text(id, &payload, &a), also);
             state.send_answer(row.thread_id, Some(&text), &question_context(id, &payload)).await.is_ok()
@@ -423,13 +365,9 @@ pub async fn answer_with_also(state: &AppState, id: i64, a: AnswerIn, also: Opti
         Some(false) => "deny",
         None => "answer",
     };
-    tracing::info!(target: "applog", component = "pending", thread = row.thread_id, worker = row.worker_id, pending = id, kind = row.kind.as_str(), decision, delivered, ms_waited = (now_ms() - row.created).max(0), "pending answered");
+    tracing::info!(target: "applog", component = "pending", thread = row.thread_id, worker = row.worker_id, pending = id, kind = row.kind.as_str(), decision, delivered, early, ms_waited = (now_ms() - row.created).max(0), "pending answered");
     close_for_pending(state, id, &line, crate::db::items::By::Person).await?;
     Ok(AnswerOut { answered: true, delivered })
-}
-
-fn allows(payload: &Value, a: &AnswerIn) -> Option<bool> {
-    if crate::services::form_view::is_plan(payload) { crate::services::form_view::plan_allows(a.choice.as_deref()).or_else(|| permission_allow(a)) } else { permission_allow(a) }
 }
 
 fn answered_line(kind: &str, payload: &Value, a: &AnswerIn) -> String {
@@ -441,98 +379,6 @@ fn answered_line(kind: &str, payload: &Value, a: &AnswerIn) -> String {
         ("question", _) if payload.get("questions").is_some() => form_answers_text(a),
         _ => a.choice.clone().or(a.text.clone()).unwrap_or_default(),
     }
-}
-
-async fn remember_rules(state: &AppState, thread_id: i64, payload: &Value) -> ServiceResult<()> {
-    let thread = crate::db::topics::get_thread(&state.pool, thread_id).await?.ok_or(ServiceError::NotFound)?;
-    crate::services::perm_rules::record(state, thread.topic_id, &always_rule_strings(payload)).await
-}
-
-pub const ALLOW_ALWAYS: &str = "allow_always";
-
-pub fn permission_allow(a: &AnswerIn) -> Option<bool> {
-    match a.choice.as_deref() {
-        Some("allow") | Some(ALLOW_ALWAYS) => Some(true),
-        Some("deny") => Some(false),
-        _ => a.allow,
-    }
-}
-
-fn rule_string(tool: &str, content: Option<&str>) -> String {
-    match content.filter(|c| !c.is_empty()) {
-        Some(c) => format!("{tool}({c})"),
-        None => tool.to_string(),
-    }
-}
-
-pub fn always_rules(payload: &Value) -> Vec<Value> {
-    let suggested: Vec<Value> = payload.get("permission_suggestions").and_then(Value::as_array).cloned().unwrap_or_default();
-    if !suggested.is_empty() {
-        return suggested
-            .into_iter()
-            .map(|mut s| {
-                if s.is_object() {
-                    s["destination"] = json!("session");
-                }
-                s
-            })
-            .collect();
-    }
-    let tool = payload.get("tool_name").and_then(Value::as_str);
-    let command = payload.pointer("/tool_input/command").and_then(Value::as_str);
-    match (tool, command) {
-        (Some("Bash"), Some(c)) => vec![json!({"type": "addRules", "rules": [{"toolName": "Bash", "ruleContent": c}], "behavior": "allow", "destination": "session"})],
-        _ => Vec::new(),
-    }
-}
-
-pub fn always_rule_strings(payload: &Value) -> Vec<String> {
-    always_rules(payload)
-        .iter()
-        .filter(|s| s.get("type").and_then(Value::as_str) == Some("addRules") && s.get("behavior").and_then(Value::as_str).is_none_or(|b| b == "allow"))
-        .flat_map(|s| s.get("rules").and_then(Value::as_array).cloned().unwrap_or_default())
-        .filter_map(|r| Some(rule_string(r.get("toolName").and_then(Value::as_str)?, r.get("ruleContent").and_then(Value::as_str))))
-        .collect()
-}
-
-pub fn always_label(payload: &Value) -> String {
-    let rules = always_rule_strings(payload);
-    if let Some(domain) = rules.iter().find_map(|r| r.strip_prefix("WebFetch(domain:").and_then(|d| d.strip_suffix(')'))) {
-        return format!("Allow always for the domain {domain}");
-    }
-    if !rules.is_empty() {
-        return clip_chars(&format!("Allow always: {}", rules.join(", ")), 70);
-    }
-    let suggested = payload.get("permission_suggestions").and_then(Value::as_array).cloned().unwrap_or_default();
-    let dirs: Vec<&str> = suggested
-        .iter()
-        .filter(|s| s.get("type").and_then(Value::as_str) == Some("addDirectories"))
-        .flat_map(|s| s.get("directories").and_then(Value::as_array).into_iter().flatten())
-        .filter_map(Value::as_str)
-        .collect();
-    match suggested.iter().find(|s| s.get("type").and_then(Value::as_str) == Some("setMode")).and_then(|s| s.get("mode").and_then(Value::as_str)) {
-        Some("acceptEdits") if !dirs.is_empty() => clip_chars(&format!("Allow always: edits in {} for this session", dirs.join(", ")), 70),
-        Some("acceptEdits") => "Allow always: edits for this session".into(),
-        Some(mode) => clip_chars(&format!("Allow always: mode {mode} for this session"), 70),
-        None => "Allow always: no rule to remember, same as Allow".into(),
-    }
-}
-
-pub fn decision_json(d: &Decision) -> Value {
-    let mut v = json!({"allow": d.allow});
-    if let Some(m) = &d.message {
-        v["message"] = json!(m);
-    }
-    if !d.updated_permissions.is_empty() {
-        v["updated_permissions"] = json!(d.updated_permissions);
-    }
-    if let Some(i) = &d.updated_input {
-        v["updated_input"] = i.clone();
-    }
-    if d.interrupt {
-        v["interrupt"] = json!(true);
-    }
-    v
 }
 
 pub async fn mirror_pending(state: &AppState, thread_id: i64, pending_id: i64, kind: &str, payload: &serde_json::Value) -> ServiceResult<()> {
@@ -590,6 +436,7 @@ pub async fn close_for_pending(state: &AppState, pending_id: i64, line: &str, by
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::collections::BTreeMap;
 
     #[test]
     fn the_persons_question_answer_holds_only_their_choice_and_words() {

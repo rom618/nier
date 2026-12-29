@@ -79,8 +79,10 @@ async fn the_sweep_leaves_a_side_question_in_flight_alone() {
     env.engine.start(spec).await.unwrap();
     env.state.workers.hold_side("nier-btw-1-1");
     assert_eq!(nier::services::workers::sweep_once(&env.state, nier::db::now_ms()).await.orphans, 0);
+    assert!(env.engine.live_names().await.contains(&"nier-btw-1-1".to_string()));
     env.state.workers.release_side("nier-btw-1-1");
-    assert_eq!(nier::services::workers::sweep_once(&env.state, nier::db::now_ms()).await.orphans, 1);
+    assert_eq!(nier::services::workers::sweep_once(&env.state, nier::db::now_ms()).await.orphans, 0, "a session of one question is no lost worker");
+    assert!(!env.engine.live_names().await.contains(&"nier-btw-1-1".to_string()), "nobody waits for it: stopped");
 }
 
 #[tokio::test]

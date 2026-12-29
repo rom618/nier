@@ -3,14 +3,30 @@ use crate::services::boot_status::{BootStatus, BootStep, HealthPhase};
 use crate::services::peer::Peer;
 use axum::Router;
 use axum::extract::{Request, State};
-use axum::http::StatusCode;
-use axum::response::{IntoResponse, Response};
+use axum::http::{StatusCode, header};
+use axum::response::{Html, IntoResponse, Response};
 use serde::Serialize;
 use std::future::{Future, IntoFuture};
 use std::sync::{Arc, OnceLock};
 use tokio::net::TcpListener;
 use tower::ServiceExt;
 use utoipa::ToSchema;
+
+const STARTING_PAGE: &str = r#"<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta http-equiv="refresh" content="1">
+<title>Nier</title>
+<style>
+body{margin:0;min-height:100vh;display:grid;place-content:center;font:1.0625rem system-ui,sans-serif;background:#e8e9eb;color:#26231e}
+@media (prefers-color-scheme:dark){body{background:#141517;color:#e9e6df}}
+</style>
+</head>
+<body>{text}</body>
+</html>
+"#;
 
 #[derive(Serialize, ToSchema)]
 pub struct BootHealthOut {
@@ -55,8 +71,23 @@ pub fn gate(g: Gate) -> Router {
 async fn dispatch(State(g): State<Gate>, req: Request) -> Response {
     match g.full.get() {
         Some(r) => r.clone().oneshot(req).await.into_response(),
+        None if wants_page(&req) => starting_page(&g.boot),
         None => starting(&g.boot),
     }
+}
+
+fn wants_page(req: &Request) -> bool {
+    let html = req.headers().get(header::ACCEPT).and_then(|v| v.to_str().ok()).is_some_and(|v| v.contains("text/html"));
+    html && !super::web::is_api(req.uri().path())
+}
+
+/// Loads the same address again each second, so the interface opens as soon as the server is up.
+fn starting_page(boot: &BootStatus) -> Response {
+    let text = match boot.view().step {
+        BootStep::Backup | BootStep::Migrate => "Updating the database",
+        BootStep::Open | BootStep::Startup => "Nier is starting",
+    };
+    (StatusCode::SERVICE_UNAVAILABLE, [(header::CACHE_CONTROL, "no-store")], Html(STARTING_PAGE.replace("{text}", text))).into_response()
 }
 
 fn starting(boot: &BootStatus) -> Response {

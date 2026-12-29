@@ -8,12 +8,18 @@ use serde_json::Value;
 const PREFACE_WAIT_MS: u64 = 8000;
 
 pub fn same_payload(row_json: &str, stored: &Value) -> bool {
-    serde_json::from_str::<Value>(row_json).is_ok_and(|mut row| {
-        if let Some(object) = row.as_object_mut() {
+    let request = |mut form: Value| {
+        if let Some(object) = form.as_object_mut() {
             object.remove("preface");
+            object.remove("hook_id");
         }
-        row == *stored
-    })
+        form
+    };
+    serde_json::from_str::<Value>(row_json).is_ok_and(|row| request(row) == request(stored.clone()))
+}
+
+pub fn hook_of(row_json: &str) -> Option<String> {
+    serde_json::from_str::<Value>(row_json).ok()?.get("hook_id")?.as_str().map(str::to_string)
 }
 
 pub fn unread(row_json: &str) -> bool {

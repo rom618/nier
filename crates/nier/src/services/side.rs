@@ -8,8 +8,7 @@ use std::time::Duration;
 use tokio::sync::mpsc;
 
 const QUESTION_MAX: usize = 4000;
-pub const SIDE_PREFIX: &str = "nier-btw-";
-pub const SPARE_PREFIX: &str = "nier-spare-";
+pub use crate::services::workers::{SIDE_PREFIX, SPARE_PREFIX};
 
 /// One throwaway worker started ahead: Claude Code takes seconds to load, and a question asked meanwhile waits for it.
 #[derive(Default)]

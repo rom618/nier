@@ -50,6 +50,21 @@ test.describe("pool usage (ccflare)", () => {
     await expect(page.locator("#utip .ur").last()).toHaveText(/Your caps\s*weekly 92\.0% used/);
   });
 
+  test("UC-accounts-11: on the phone a plan with no reading yet leaves the strip empty, and a tap says why", async ({ page, isMobile }) => {
+    test.skip(!isMobile, "phone only");
+    await start(page);
+    const strip = page.locator("#ustrip");
+    for (const unread of [false, true]) {
+      await post(page, "/dev/usage", { model: "tokens", unread });
+      await page.reload();
+      await expect(strip.locator(".ub")).toHaveCount(unread ? 0 : 2);
+      await expect(strip).toHaveText("");
+      expect((await strip.boundingBox())!.height).toBe(6);
+    }
+    await strip.click();
+    await expect(page.locator("#utip")).toContainText("no reading yet");
+  });
+
   test("UC-accounts-9: on the phone the strip stays on one line with engine dots, a tap opens the grid with the names", async ({ page, isMobile }) => {
     test.skip(!isMobile, "phone only");
     await start(page);

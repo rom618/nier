@@ -61,11 +61,10 @@ pub async fn context_tokens(state: &AppState, running: &crate::services::workers
     tokens_of(running, main_context(state, running).await.as_ref())
 }
 
-/// The engine's percentage follows a newer token count in proportion; a read of 0 (just summarized) makes it unknown.
+/// Between two reports the engine's own figures stay as it gave them; a smaller read (summarized or rewound since) makes the percentage unknown until the next one.
 pub fn with_context_read(mut meta: WorkerMeta, read: Option<&crate::engine::ContextRead>) -> WorkerMeta {
-    let Some(read) = read else { return meta };
-    if read.tokens != meta.ctx_used {
-        meta.ctx_pct = meta.ctx_pct.filter(|_| read.tokens > 0 && meta.ctx_used > 0).map(|pct| (pct * read.tokens as f64 / meta.ctx_used as f64).round());
+    if let Some(read) = read.filter(|r| r.tokens < meta.ctx_used || meta.ctx_pct.is_none()) {
+        meta.ctx_pct = None;
         meta.ctx_used = read.tokens;
     }
     meta
@@ -120,4 +119,22 @@ pub async fn snapshot(state: &AppState) -> ServiceResult<BTreeMap<i64, WorkerSna
         out.insert(running.thread_id, snapshot_of(state, &running).await?);
     }
     Ok(out)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_engine_s_percentage_is_never_reworked_between_two_reports() {
+        let read = |tokens| crate::engine::ContextRead { model: "m".into(), tokens };
+        let figures = |used, pct, tokens| {
+            let meta = with_context_read(estimate_meta("claude-code", "m", "", used, Some(200_000), pct), Some(&read(tokens)));
+            (meta.ctx_used, meta.ctx_pct)
+        };
+        assert_eq!(figures(100_000, Some(60.0), 120_000), (100_000, Some(60.0)));
+        assert_eq!(figures(100_000, Some(60.0), 0), (0, None), "just summarized");
+        assert_eq!(figures(100_000, Some(60.0), 20_000), (20_000, None), "summarized, then one reply");
+        assert_eq!(figures(100_000, None, 120_000), (120_000, None));
+    }
 }

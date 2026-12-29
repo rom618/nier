@@ -217,17 +217,11 @@ export function UsageStrip({ usage, engine = null, provider = null }: { usage: U
           </>
         ) : (
           accounts.flatMap((a) =>
-            a.rows.length === 0 && a.notes
-              ? [
-                  <span key={a.name} className="ul">
-                    {a.name}
-                  </span>,
-                ]
-              : barRows(a).map((r) => (
-                  <span key={a.name + r.l} className={`ub${cls(r.p)}`}>
-                    <i style={{ width: `${r.p}%` }} />
-                  </span>
-                )),
+            barRows(a).map((r) => (
+              <span key={a.name + r.l} className={`ub${cls(r.p)}`}>
+                <i style={{ width: `${r.p}%` }} />
+              </span>
+            )),
           )
         )}
       </button>

@@ -37,7 +37,7 @@ Words used in the code:
 | `crates/nier/src/cli/` | the `nier` subcommands |
 | `crates/nier-runner/` | a separate library that decides which heavy jobs fit in memory; the server does not use it yet |
 | `client/` | React and TypeScript interface; `client/src-tauri/` wraps it as a desktop app |
-| `mods/` | Claude Code plug-ins loaded in each worker: `nier` (skills), `keepalive-fork` (cache warming) |
+| `mods/` | Claude Code plug-ins loaded in each worker: `nier` (skills), `keepalive-fork` (cache warming), `context` (the context figure of Claude Code) |
 
 Rules between layers, enforced by [tests](development.md#tests-that-protect-the-structure):
 

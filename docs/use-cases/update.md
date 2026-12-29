@@ -40,6 +40,9 @@ a machine that builds from source never sets it and sees no update row.
 - UC-update-12 Rollback refused: before switching back the service is stopped and the database is
   read; when it already holds a version the old build does not know, or cannot be read, `current` stays
   on the new build, the service is started again, the state file ends `failed` with step `kept`.
+- UC-boot-4 Page opened or reloaded while the server starts (test `boot.rs`): it says "Nier is starting" or
+  "Updating the database", loads itself again each second and becomes the interface once the server is
+  up. The API keeps its JSON 503.
 - UC-update-7 Drain: before restarting (and before a rollback restart), the update polls `/api/health`
   until `delivering` is 0 so no message is lost in flight; it waits at most 120 s, then restarts anyway
   (a message still queued then becomes "Not sent" at startup).

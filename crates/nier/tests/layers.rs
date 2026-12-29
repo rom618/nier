@@ -59,6 +59,8 @@ const RANKS: &[(&str, u8)] = &[
     ("models", 3),
     ("options", 4),
     ("pending", 4),
+    ("pending_answer", 4),
+    ("pending_decision", 4),
     ("pending_kept", 4),
     ("pending_overtake", 4),
     ("pending_preface", 4),

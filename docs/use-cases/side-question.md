@@ -12,3 +12,5 @@ column to list background shells.
   `--resume --fork-session`, never `-p`); the fork is stopped and its files deleted after the answer.
 - Failure: no session yet is 409; an engine without fork (pi) has no side questions (409); over
   120 s is 504 and the fork is stopped.
+- Failure (unit): a fork or spare session left by a restart of Nier is stopped by the next one within
+  30 s with its settings folder; it is no error in the log.

@@ -62,6 +62,31 @@ pub async fn set_hook_lost(pool: &Pool, id: i64, lost: bool) -> Result<(), DbErr
     Ok(())
 }
 
+/// Its hook asks again. False when it was answered meanwhile.
+pub async fn rehold(pool: &Pool, id: i64, hook_id: Option<&str>) -> Result<bool, DbError> {
+    let r = sqlx::query("UPDATE pending SET hook_lost = 0, payload_json = CASE WHEN ?1 IS NULL THEN payload_json ELSE json_set(payload_json, '$.hook_id', ?1) END WHERE id = ?2 AND answered IS NULL")
+        .bind(hook_id)
+        .bind(id)
+        .execute(pool)
+        .await?;
+    Ok(r.rows_affected() == 1)
+}
+
+pub async fn answered_for_hook(pool: &Pool, worker_id: i64, hook_id: &str, since: i64) -> Result<Option<PendingRow>, DbError> {
+    sqlx::query_as(pending_select!("WHERE answered >= ? AND worker_id = ? AND json_extract(payload_json, '$.hook_id') = ? ORDER BY id DESC LIMIT 1")).bind(since).bind(worker_id).bind(hook_id).fetch_optional(pool).await
+}
+
+/// Answers given before their hook came back after a restart, not handed over yet.
+pub async fn list_early(pool: &Pool) -> Result<Vec<PendingRow>, DbError> {
+    sqlx::query_as(pending_select!("WHERE answered IS NOT NULL AND json_extract(answer_json, '$.early') = 1 ORDER BY id")).fetch_all(pool).await
+}
+
+/// True for the one caller that hands the early answer over.
+pub async fn claim_early(pool: &Pool, id: i64) -> Result<bool, DbError> {
+    let r = sqlx::query("UPDATE pending SET answer_json = json_remove(answer_json, '$.early') WHERE id = ? AND json_extract(answer_json, '$.early') = 1").bind(id).execute(pool).await?;
+    Ok(r.rows_affected() == 1)
+}
+
 pub async fn set_preface(pool: &Pool, id: i64, text: &str) -> Result<bool, DbError> {
     let r = sqlx::query("UPDATE pending SET payload_json = json_set(payload_json, '$.preface', ?) WHERE id = ? AND answered IS NULL").bind(text).bind(id).execute(pool).await?;
     Ok(r.rows_affected() > 0)
