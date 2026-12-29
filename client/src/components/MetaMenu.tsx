@@ -4,6 +4,7 @@ import { metaShown } from "../logic/engines";
 import { useStore } from "../store/store";
 import { tok } from "../logic/format";
 import { cacheLine, chipView, contextLine, contextPct, modelLabel, modelMatches, pctLevel } from "../logic/meta";
+import { isMac, keyLabel } from "../logic/os";
 import { Btn, Chip, Modal, useNow } from "./Primitives";
 
 export function MetaChip() {
@@ -14,7 +15,7 @@ export function MetaChip() {
   if (!cur || !view || !metaShown(caps)) return null;
   const level = view.pct === null ? "ok" : pctLevel(view.pct);
   return (
-    <button id="metaChip" className={`metachip ${level}`} title="Model, effort, context (Alt P)" aria-label={`${view.model}, ${view.effort} effort${view.pct !== null ? `, context ${view.pct}%` : ""}`} onClick={toggleMeta}>
+    <button id="metaChip" className={`metachip ${level}`} title={keyLabel("Model, effort, context (Alt P)", isMac())} aria-label={`${view.model}, ${view.effort} effort${view.pct !== null ? `, context ${view.pct}%` : ""}`} onClick={toggleMeta}>
       <span className="mm">{view.model}</span>
       {view.effort && <span className="me">{view.effort}</span>}
       {view.pct !== null && (

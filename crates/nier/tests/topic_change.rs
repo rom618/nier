@@ -565,7 +565,23 @@ async fn a_worktree_of_the_shared_clone_survives_thread_of_and_its_undo() {
 
 #[tokio::test]
 async fn a_clone_kept_in_work_moves_with_its_worktree_and_both_survive_a_merge_and_its_undo() {
+    clone_and_worktree_move(common::env().await).await;
+}
+
+#[tokio::test]
+async fn a_clone_kept_in_work_reached_through_a_link_moves_with_its_worktree() {
     let env = common::env().await;
+    let (scratch, behind) = (env.state.config.scratch_dir.clone(), env.dir.path().join("scratch-behind"));
+    if scratch.exists() {
+        std::fs::rename(&scratch, &behind).unwrap();
+    } else {
+        std::fs::create_dir_all(&behind).unwrap();
+    }
+    common::symlink_dir(&behind, &scratch);
+    clone_and_worktree_move(env).await;
+}
+
+async fn clone_and_worktree_move(env: common::Env) {
     let a = topic(&env, "alpha", "task").await;
     let b = topic(&env, "beta", "task").await;
     let clone = scratch(&env, &b).join("work/own");

@@ -392,8 +392,8 @@ fn hash_of(parts: &[String], files: &[PathBuf]) -> String {
 
 /// What removing this worktree would lose, and a fingerprint that changes whenever that does.
 pub(crate) async fn loss_of(wt: &Path) -> Result<Loss, String> {
-    // Windows spells a folder several ways (short names): the fingerprint names its files by one.
-    let wt = &if cfg!(windows) { dirs::canonical(wt).map_err(|e| e.to_string())? } else { wt.to_path_buf() };
+    // A folder is spelt several ways (a link on the way, Windows short names): the fingerprint names its files by one.
+    let wt = &dirs::canonical(wt).map_err(|e| e.to_string())?;
     let head = git_out(wt, &["rev-parse", "HEAD"]).await?;
     let branch = git_out(wt, &["rev-parse", "--abbrev-ref", "HEAD"]).await?;
     let OnlyHere { changed, ignored, commits, operations, refs, hidden } = only_here(wt).await?;

@@ -199,7 +199,8 @@ mod tests {
         assert_eq!(remove(&f, None, ask).unwrap(), Removal::Removed);
     }
 
-    #[cfg(unix)]
+    // `/dev/shm` is the second filesystem every Linux has.
+    #[cfg(target_os = "linux")]
     #[test]
     fn a_folder_on_another_filesystem_than_the_work_folder_is_kept() {
         let f = fixture();

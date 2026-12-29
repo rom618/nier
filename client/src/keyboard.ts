@@ -1,6 +1,7 @@
 import { getState, set } from "./store/store";
 import { drafts } from "./logic/drafts";
 import { digitOf, escAction, globalKeyAction, isTypingTarget, jumpIndex, typesIntoComposer } from "./logic/keys";
+import { holdsSlotNumbers, isMac } from "./logic/os";
 import { answeredThereOnly } from "./logic/outbox";
 import { choicesOf, cursorOf, initialForm, loneFree, refuseIndex, takesComment } from "./logic/promptForm";
 import {
@@ -225,8 +226,8 @@ function onKeyDown(e: KeyboardEvent) {
     altOn(true);
     return;
   }
-  if (e.key === "Control") {
-    if (!e.repeat && !e.altKey && !e.shiftKey && !e.metaKey) ctrlHold(true);
+  if (holdsSlotNumbers(e.key, isMac())) {
+    if (!e.repeat && !e.altKey && !e.shiftKey && !(e.key === "Control" ? e.metaKey : e.ctrlKey)) ctrlHold(true);
     return;
   }
   ctrlHold(false);
@@ -316,7 +317,7 @@ function onKeyDown(e: KeyboardEvent) {
 export function installKeyboard(): () => void {
   const up = (e: KeyboardEvent) => {
     if (e.key === "Alt") altOn(false);
-    if (e.key === "Control") {
+    if (holdsSlotNumbers(e.key, isMac())) {
       ctrlHold(false);
       altOn(false);
     }
@@ -326,7 +327,7 @@ export function installKeyboard(): () => void {
     altOn(false);
   };
   const early = (e: KeyboardEvent) => {
-    if (e.key !== "Control") ctrlHold(false);
+    if (!holdsSlotNumbers(e.key, isMac())) ctrlHold(false);
   };
   window.addEventListener("keydown", early, true);
   document.addEventListener("keydown", onKeyDown);

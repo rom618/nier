@@ -14,8 +14,8 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 const LINUX_ARM64: bool = cfg!(all(target_os = "linux", target_arch = "aarch64"));
-const MANIFEST: &str = if cfg!(windows) { "/latest-windows.json" } else if LINUX_ARM64 { "/latest-aarch64.json" } else { "/latest.json" };
-const ARCHIVE: &str = if cfg!(windows) { "nier-windows-x86_64.tar.gz" } else if LINUX_ARM64 { "nier-linux-aarch64.tar.gz" } else { "nier-linux-x86_64.tar.gz" };
+const MANIFEST: &str = if cfg!(windows) { "/latest-windows.json" } else if cfg!(target_os = "macos") { "/latest-macos.json" } else if LINUX_ARM64 { "/latest-aarch64.json" } else { "/latest.json" };
+const ARCHIVE: &str = if cfg!(windows) { "nier-windows-x86_64.tar.gz" } else if cfg!(target_os = "macos") { "nier-macos-aarch64.tar.gz" } else if LINUX_ARM64 { "nier-linux-aarch64.tar.gz" } else { "nier-linux-x86_64.tar.gz" };
 const NIER: &str = if cfg!(windows) { "nier.exe" } else { "nier" };
 const CLIENT: &str = if cfg!(windows) { "nier-client.exe" } else { "nier-client" };
 
@@ -139,8 +139,8 @@ fn call_lines(calls: &Path) -> Vec<(u128, String)> {
         .lines()
         .map(|l| {
             let (t, rest) = l.split_once(' ').unwrap();
-            // On Windows `systemctl --user` is `nier service`.
-            let rest = if cfg!(windows) { rest.replacen("service ", "--user ", 1) } else { rest.to_string() };
+            // On Windows and on a Mac `systemctl --user` is `nier service`.
+            let rest = if cfg!(any(windows, target_os = "macos")) { rest.replacen("service ", "--user ", 1) } else { rest.to_string() };
             (t.parse().unwrap(), rest)
         })
         .collect()

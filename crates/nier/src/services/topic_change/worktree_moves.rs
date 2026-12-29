@@ -23,7 +23,8 @@ pub(super) async fn repair_moved_worktrees(pairs: Vec<(PathBuf, PathBuf)>) -> Ve
 }
 
 fn repair_blocking(pairs: &[(PathBuf, PathBuf)]) -> Vec<String> {
-    let relocate = |p: &Path| pairs.iter().find_map(|(old, new)| p.strip_prefix(old).ok().map(|r| new.join(r)));
+    let real = |p: &Path| worktrees::real(p);
+    let relocate = |p: &Path| pairs.iter().find_map(|(old, new)| real(p).strip_prefix(real(old)).ok().map(|r| new.join(r)));
     let mut found: Vec<(PathBuf, Kind)> = pairs.iter().flat_map(|(_, new)| worktrees::find(new, 1)).collect();
     found.sort_by_key(|(_, kind)| *kind == Kind::Repo);
     let mut warns = Vec::new();
@@ -33,7 +34,7 @@ fn repair_blocking(pairs: &[(PathBuf, PathBuf)]) -> Vec<String> {
             warns.push(format!("WARN worktree {}: {e}", wt.display()));
         }
     }
-    let unlocate = |p: &Path| pairs.iter().find_map(|(old, new)| p.strip_prefix(new).ok().map(|r| old.join(r)));
+    let unlocate = |p: &Path| pairs.iter().find_map(|(old, new)| real(p).strip_prefix(real(new)).ok().map(|r| old.join(r)));
     for (_, new) in pairs {
         warns.extend(worktrees::repair_submodules(new, &unlocate));
     }

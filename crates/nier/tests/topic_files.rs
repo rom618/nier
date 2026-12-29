@@ -163,7 +163,8 @@ async fn uc_files_6_open_on_host_without_a_display_is_409() {
     let env = common::env().await;
     let (id, folder) = topic(&env, "opn").await;
     std::fs::write(folder.join("out/a.html"), "x").unwrap();
-    #[cfg(unix)]
+    // No variable takes the display away from a Mac: its session has one or not.
+    #[cfg(all(unix, not(target_os = "macos")))]
     {
         let (s, v) = env.call("POST", &format!("/api/topics/{id}/folder/open"), Some(json!({"path": "out/a.html"}))).await;
         assert_eq!(s, 409, "{v}");
@@ -203,8 +204,11 @@ async fn open_works_for_scratch_files_and_refuses_a_scratch_symlink_out() {
     let scratch = env.state.config.scratch_dir.join(id.to_string());
     let (name, expected) = if cfg!(windows) { ("big.cmd", 200) } else { ("big.mp4", 409) };
     std::fs::write(scratch.join("out").join(name), "x").unwrap();
-    let (s, _) = env.call("POST", &format!("/api/topics/{id}/folder/open"), Some(json!({"path": format!("scratch-out/{name}")}))).await;
-    assert_eq!(s, expected);
+    // A Mac with a display would open the file: see the test above.
+    if !cfg!(target_os = "macos") {
+        let (s, _) = env.call("POST", &format!("/api/topics/{id}/folder/open"), Some(json!({"path": format!("scratch-out/{name}")}))).await;
+        assert_eq!(s, expected);
+    }
     let outside = tempfile::tempdir().unwrap();
     std::fs::write(outside.path().join("x"), "secret").unwrap();
     #[cfg(unix)]

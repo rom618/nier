@@ -1,4 +1,5 @@
 import type { Held } from "../api/types";
+import { isMac, keyLabel } from "../logic/os";
 import { useStore } from "../store/store";
 
 const NONE: Held[] = [];
@@ -15,7 +16,7 @@ export function HeldList({ thread }: { thread: number }) {
           <div className="stamp">
             queued, sent when the agent finishes
             {hold && i === held.length - 1 && ", Up to edit"}
-            , Ctrl Enter to send now
+            , {keyLabel("Ctrl Enter", isMac())} to send now
           </div>
         </div>
       ))}

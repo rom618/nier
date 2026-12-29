@@ -769,6 +769,18 @@ async fn answering_remove_on_unchanged_uncommitted_files_removes_the_worktree() 
 }
 
 #[tokio::test]
+async fn a_worktree_reached_through_a_link_is_removed_on_answer() {
+    let fx = fixture().await;
+    let (scratch, behind) = (fx.env.state.config.scratch_dir.clone(), fx.env.dir.path().join("scratch-behind"));
+    std::fs::rename(&scratch, &behind).unwrap();
+    common::symlink_dir(&behind, &scratch);
+    let (wt, id) = asked_dirty(&fx, "linked").await;
+    let (status, body) = answer(&fx, id, "remove").await;
+    assert_eq!(status, 200, "{body}");
+    assert!(!wt.exists(), "{:?}", row(&fx, id).await);
+}
+
+#[tokio::test]
 async fn the_question_says_how_much_would_be_lost() {
     let fx = fixture().await;
     let (_, id) = asked_dirty(&fx, "dirty").await;

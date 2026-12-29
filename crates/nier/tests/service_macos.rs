@@ -64,5 +64,5 @@ async fn the_agent_starts_restarts_comes_back_and_stops() {
     launchd.stop(Agent::Server).unwrap();
     assert_eq!(launchd.state(Agent::Server).unwrap(), None);
     std::net::TcpListener::bind(&address).expect("the port is free once stopped");
-    println!("proved: M7 in {domain}: the service starts, answers, restarts, comes back after kill -9 and stops");
+    println!("proved: 7 service in {domain}: starts, answers, restarts, comes back after kill -9 and stops");
 }

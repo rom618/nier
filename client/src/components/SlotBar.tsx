@@ -1,5 +1,6 @@
 import { useRef } from "react";
 import { ageStr, minutesSince } from "../logic/format";
+import { isMac, keyLabel } from "../logic/os";
 import { markLabel, markOf, topicState, topicSubtitle, waitingSince } from "../logic/threads";
 import { closeSlot, openSlot, setModal, setRail, swapSlots, toggleChat } from "../store/actions";
 import { CHAT_NOT_READY, chatMissing, isChatTopic } from "../logic/topics";
@@ -30,7 +31,7 @@ export function SlotBar() {
   const chat = topics.find(isChatTopic);
   const chatState = chat ? markOf(topicState(chat, items)) : "none";
   const chatDot = chatState === "needs" || chatState === "turn";
-  const chatLabel = noChat ? CHAT_NOT_READY : chatDot ? `Chat (Alt C): ${markLabel(chatState, 0)}` : "Chat (Alt C)";
+  const chatLabel = noChat ? CHAT_NOT_READY : keyLabel(chatDot ? `Chat (Alt C): ${markLabel(chatState, 0)}` : "Chat (Alt C)", isMac());
   const nb = items.filter((t) => !t.closed && t.blocking && t.topic_id !== curTopic && !picks[t.id]).length;
 
   return (
@@ -126,7 +127,7 @@ export function SlotBar() {
                 className="sx"
                 role="button"
                 aria-label={`Close slot ${i + 1}, ${t.name}`}
-                title="Close this slot (middle-click works too). The topic stays; it comes back when it needs you, or with Ctrl K"
+                title={keyLabel("Close this slot (middle-click works too). The topic stays; it comes back when it needs you, or with Ctrl K", isMac())}
                 onClick={(e) => {
                   e.stopPropagation();
                   void closeSlot(i);
@@ -139,7 +140,7 @@ export function SlotBar() {
         })}
       </nav>
       <div className="slotx" id="slotx">
-        <button className="icon sbtn phoneonly" id="swBtn" aria-label="Switch topic (Ctrl K)" title="Ctrl K" onClick={() => setModal("switcher")}>
+        <button className="icon sbtn phoneonly" id="swBtn" aria-label={keyLabel("Switch topic (Ctrl K)", isMac())} title={keyLabel("Ctrl K", isMac())} onClick={() => setModal("switcher")}>
           <IconSearch />
         </button>
         {nb > 0 && (

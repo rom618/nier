@@ -4,6 +4,7 @@ import { changeEngine, changeTopicEngine, createThreadNamed, startEngine, takeRe
 import { useState } from "react";
 import type { Thread, Topic, WorkerState } from "../api/types";
 import { autoNotice, engineBadge, isAuto, newThreadEngine, offeredEngines } from "../logic/engines";
+import { isMac, keyLabel } from "../logic/os";
 import { canAddThread, isChatTopic, needsArea } from "../logic/topics";
 import { useCurrent, useCurrentAgents, useSideView } from "../store/selectors";
 import { topicTasks } from "../logic/tasks";
@@ -56,7 +57,7 @@ export function ChatHead() {
         <span>{agents.filter((a) => a.state === "running").length}</span>
       </Chip>
       {mobile && (!!tasks?.length || total > 0) && (
-        <Chip id="tasksChip" className="cnt" pressed={agOpen && sideTab === "agents"} title="Tasks of this topic (Alt T)" aria-label={`${open} open tasks`} onClick={showTasks}>
+        <Chip id="tasksChip" className="cnt" pressed={agOpen && sideTab === "agents"} title={keyLabel("Tasks of this topic (Alt T)", isMac())} aria-label={`${open} open tasks`} onClick={showTasks}>
           <IconCheck />
           <span className="cl">tasks</span>
           <span id="tasksN">{open}</span>

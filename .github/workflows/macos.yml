@@ -70,7 +70,20 @@ jobs:
         run: '& "$env:GITHUB_WORKSPACE/.github/ci/run.ps1" -Name desktop-install -Log "$env:GITHUB_WORKSPACE/ci-logs/desktop-install.log" -- npm ci'
       - name: Build
         working-directory: client
-        run: '& "$env:GITHUB_WORKSPACE/.github/ci/run.ps1" -Name desktop-build -Log "$env:GITHUB_WORKSPACE/ci-logs/desktop-build.log" -- npm run tauri build -- --no-bundle'
+        run: '& "$env:GITHUB_WORKSPACE/.github/ci/run.ps1" -Name desktop-build -Log "$env:GITHUB_WORKSPACE/ci-logs/desktop-build.log" -- npm run tauri build -- --bundles app'
+      - name: The application is signed, starts and shows its window
+        run: |
+          $app = "client/src-tauri/target/release/bundle/macos/Nier.app"
+          codesign --verify --deep --strict --verbose=2 $app
+          if ($LASTEXITCODE) { exit 1 }
+          codesign --display --verbose=2 $app
+          open -n $app
+          Start-Sleep -Seconds 15
+          New-Item -ItemType Directory -Force ci-logs | Out-Null
+          screencapture -x ci-logs/nier-window.png
+          pgrep -x nier-client
+          if ($LASTEXITCODE) { Write-Host "::error::the application did not stay up"; exit 1 }
+          pkill -x nier-client
       - uses: actions/upload-artifact@v7.0.2
         if: ${{ !cancelled() }}
         with:

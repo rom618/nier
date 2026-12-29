@@ -1,3 +1,4 @@
+use crate::services::migrate::worktrees;
 use crate::AppState;
 use crate::db::workers;
 use crate::error::ServiceResult;
@@ -29,7 +30,8 @@ pub async fn http_answers(addr: &str) -> bool {
 }
 
 pub fn processes_in(procs: &[ProcInfo], dir: &Path, own_pid: u32) -> Vec<ProcInfo> {
-    procs.iter().filter(|p| p.pid != own_pid && p.cwd.starts_with(dir)).cloned().collect()
+    let dir = worktrees::real(dir);
+    procs.iter().filter(|p| p.pid != own_pid && worktrees::real(&p.cwd).starts_with(&dir)).cloned().collect()
 }
 
 

@@ -3,6 +3,7 @@ import type { Item, TaskLine } from "../api/types";
 import { sendComposer, showRoadmap } from "../store/actions";
 import { loadLocal, saveLocal, useStore } from "../store/store";
 import { doneTasks, progressTitle, taskLine, topicTasks } from "../logic/tasks";
+import { isMac, keyLabel } from "../logic/os";
 import { ItemRow } from "./ItemRow";
 import { useNow } from "./Primitives";
 import { ProgressBars, TaskMark } from "./TaskMarks";
@@ -48,7 +49,7 @@ export function TaskSection({ thread, topic }: { thread: number; topic: number }
   return (
     <section className="tks" id="tasks" aria-label="Tasks">
       <div className="tkhr">
-        <button className="tkh" id="tasksHead" aria-expanded={open} title="The open tasks of this topic (Alt T)" onClick={toggle}>
+        <button className="tkh" id="tasksHead" aria-expanded={open} title={keyLabel("The open tasks of this topic (Alt T)", isMac())} onClick={toggle}>
           <span className="tkch" aria-hidden="true">{String.fromCharCode(open ? 0x25be : 0x25b8)}</span>
           <span>Tasks</span>
           <span className="tkc">{now.length}</span>

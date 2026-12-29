@@ -2,6 +2,7 @@ import { useEffect, useRef, useState, type KeyboardEvent, type RefObject } from 
 import type { Held } from "../../api/types";
 import { drafts } from "../../logic/drafts";
 import { ctrlCAction, nextOccurrence } from "../../logic/keys";
+import { isMac } from "../../logic/os";
 import { takeBackTarget } from "../../logic/queue";
 import { cycleMode, interrupt, openAgents, reopenClosedSlot, sendHeldNow, setModal, takeBackHeld } from "../../store/actions";
 import { getState, set } from "../../store/store";
@@ -35,6 +36,7 @@ export interface KeyCtx {
   canTakeBack: boolean;
   historyLen: number;
   histIdx: number;
+  mac: boolean;
 }
 
 type Flags = { prevent?: boolean; stop?: boolean };
@@ -84,6 +86,8 @@ const modRule: Rule = (e, c) => {
     return { t: c.hasThread && c.heldCount > 0 ? "send-held" : "noop", prevent: true, stop: true };
   }
   if (k === "c") {
+    // Cmd C only copies on a Mac: Ctrl C is the one that clears and interrupts.
+    if (c.mac && e.meta && !e.ctrl) return null;
     const act = ctrlCAction({ hasSelection: c.selStart !== c.selEnd, boxEmpty: c.boxEmpty, working: c.working });
     if (act === "clear") return { t: "clear", prevent: true };
     if (act === "interrupt") return { t: "interrupt", prevent: true };
@@ -335,6 +339,7 @@ export function useComposerKeys(d: Deps) {
       canTakeBack: takeBackTarget(d.heldList, box.value, at) !== null,
       historyLen: d.history.length,
       histIdx: hist.current.idx,
+      mac: isMac(),
     };
   };
 

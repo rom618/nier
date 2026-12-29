@@ -2417,6 +2417,7 @@ checksum = "650eef8c711430f1a879fdd01d4745a7deea475becfb90269c06775983bbf086"
 name = "nier-client"
 version = "0.2.0"
 dependencies = [
+ "libc",
  "serde",
  "serde_json",
  "tauri",

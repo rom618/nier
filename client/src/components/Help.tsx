@@ -1,3 +1,4 @@
+import { isMac, keyLabel } from "../logic/os";
 import { setModal, showSort } from "../store/actions";
 import { Modal } from "./Primitives";
 
@@ -48,17 +49,20 @@ const CC: [string, string][] = [
 
 export function Help() {
   const close = () => setModal(null);
+  const mac = isMac();
+  const rows = (list: [string, string][]) =>
+    list.map(([k, t]) => (
+      <div className="kr" key={k}>
+        <kbd>{keyLabel(k, mac)}</kbd>
+        <span>{keyLabel(t, mac)}</span>
+      </div>
+    ));
   return (
     <Modal id="help" onClose={close}>
       <div className="mbox">
         <div className="help">
           <h2>Nier</h2>
-          {NIER.map(([k, t]) => (
-            <div className="kr" key={k}>
-              <kbd>{k}</kbd>
-              <span>{t}</span>
-            </div>
-          ))}
+          {rows(NIER)}
           <div className="kr">
             <button type="button" className="lnk" id="helpSort" onClick={showSort}>
               Sort topics
@@ -92,12 +96,7 @@ export function Help() {
           </div>
           <p>Amber means it needs you, green means it succeeded, red means it failed.</p>
           <h2>Same as Claude Code</h2>
-          {CC.map(([k, t]) => (
-            <div className="kr" key={k}>
-              <kbd>{k}</kbd>
-              <span>{t}</span>
-            </div>
-          ))}
+          {rows(CC)}
         </div>
       </div>
     </Modal>

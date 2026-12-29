@@ -567,6 +567,20 @@ async fn uc_migrate_2_a_claude_process_inside_the_legacy_dir_still_aborts_even_w
 }
 
 #[tokio::test]
+async fn uc_migrate_7_a_process_is_seen_in_a_legacy_dir_reached_through_a_link() {
+    let fx = fixture().await;
+    fx.claude_json(r#"{"projects":{}}"#);
+    let behind = fx.root.join("legacy-behind");
+    std::fs::rename(&fx.legacy, &behind).unwrap();
+    common::symlink_dir(&behind, &fx.legacy);
+    // The system gives a process its folder with the links resolved.
+    let inside = FakeProcs { procs: vec![ProcInfo { pid: 778, comm: "claude".into(), cwd: nier::platform::dirs::canonical(&behind).unwrap().join("cc") }], tmux: vec![] };
+    let r = fx.run_with(&inside).await;
+    assert!(!r.ok && r.lines.join("\n").contains("pid 778 claude"), "{:?}", r.lines);
+    assert!(fx.legacy.join("cc/plan.md").exists());
+}
+
+#[tokio::test]
 async fn uc_migrate_7_only_never_writes_trust_and_says_how_to() {
     let fx = fixture().await;
     fx.claude_json(r#"{"projects":{}}"#);
