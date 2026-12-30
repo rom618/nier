@@ -45,7 +45,10 @@ const signedOut = (name: string | null, how: string): AccountUsage => ({ name, s
 
 const codex = () => engine([account(null, 100, 99, null, 2)], { key: "codex", label: "OpenAI", from: "sign_in" });
 
-const gemini = () => engine([account(null, 100, 97, null, 3)], { key: "antigravity", label: "Gemini", from: "sign_in" });
+/** The usage service reads only the week of a Gemini account. */
+const weekOnly = (a: AccountUsage): AccountUsage => ({ ...a, windows: a.windows.filter((w) => w.key !== "5h") });
+
+const gemini = () => engine([weekOnly(account(null, 100, 97, null, 3))], { key: "antigravity", label: "Gemini", from: "sign_in" });
 
 const CASES: Record<string, () => EngineUsage[]> = {
   "signed-out": () => [engine([signedOut(null, "claude auth login")], { from: "sign_in", why: "signed out: run `claude auth login`", out: [{ name: null, reason: { kind: "signed_out", how: "claude auth login" }, until: null }] })],

@@ -3,7 +3,7 @@ import type { AccountUsage, EngineUsage } from "../api/types";
 import type { AccountMark } from "../logic/accounts";
 import { DEFAULT_ENGINE } from "../logic/engines";
 import { scale } from "../logic/format";
-import { accountNotes, bars, currentEngine, figure, noAccountLine, offCount, relative, servingAccount, shownEngines, stands, tone } from "../logic/left";
+import { accountNotes, currentEngine, figure, fiveHoursLeft, noAccountLine, offCount, relative, servingAccount, shownEngines, stands, tone } from "../logic/left";
 import { engineName } from "../logic/pool";
 import { showStats } from "../store/actions";
 import { currentThread, useCurrentProvider } from "../store/selectors";
@@ -137,9 +137,25 @@ export function EngineDot({ family, hollow }: { family: string; hollow?: boolean
   return <i className={`edot ${family}${hollow ? " hollow" : ""}`} title={engineName(family)} aria-hidden="true" />;
 }
 
-function EngineFigure({ e, on }: { e: EngineUsage; on: boolean }) {
+function FiveHours({ left }: { left: number | null }) {
+  return (
+    <span className="u5h">
+      {left !== null && (
+        <>
+          <span className="ul">5 h</span>
+          <span className={`ub${cls(100 - left)}`}>
+            <i style={{ width: `${left}%` }} />
+          </span>
+          <span className="up">{left}%</span>
+        </>
+      )}
+    </span>
+  );
+}
+
+function EngineFigure({ e, on, five, wide }: { e: EngineUsage; on: boolean; five: number | null; wide: boolean }) {
   const off = offCount(e);
-  const said = `${e.label}${on ? ", this conversation" : ""}: ${figure(e)}${e.why ? `, ${e.why}` : ""}. Open Stats`;
+  const said = `${e.label}${on ? ", this conversation" : ""}: ${figure(e)}${five === null ? "" : `, 5 hours ${five}% left`}${e.why ? `, ${e.why}` : ""}. Open Stats`;
   return (
     <button type="button" className={`ueng${on ? " on" : ""}`} data-engine={e.key} data-status={e.status} aria-label={said} onClick={() => showStats(true, e.key)}>
       <EngineDot family={e.key} hollow={e.left_pct === null} />
@@ -149,57 +165,40 @@ function EngineFigure({ e, on }: { e: EngineUsage; on: boolean }) {
       </span>
       <b className={`uv ${tone(e)}`}>{figure(e)}</b>
       {off > 0 && <i className="uoff">{off} off</i>}
+      {wide && <FiveHours left={five} />}
     </button>
   );
 }
 
+/** With several accounts, which one serves the conversation. */
 function ServingBox({ e, a, mark, reportsCache }: { e: EngineUsage; a: AccountUsage; mark?: AccountMark; reportsCache: boolean }) {
-  const now = Date.now();
-  const named = e.accounts.length > 1;
-  const warm = named && mark?.framed === a.name;
-  const next = named ? (mark?.next ?? null) : null;
+  const warm = mark?.framed === a.name;
+  const next = mark?.next ?? null;
   const out = e.out.find((o) => o.name === a.name && o.reason.kind !== "limit");
-  const list = out ? [] : bars(a, now);
-  if (!named && !list.length) return null;
-  const tip = [warm ? mark?.frameTip : named && mark && reportsCache ? "cache cold" : "", next ? mark?.nextTip : ""].filter(Boolean).join(". ");
+  const tip = [warm ? mark?.frameTip : mark && reportsCache ? "cache cold" : "", next ? mark?.nextTip : ""].filter(Boolean).join(". ");
   return (
     <button
       type="button"
-      className={`ua uacct${named ? " named on" : ""}${warm ? " warm" : ""}`}
+      className={`ua uacct on${warm ? " warm" : ""}`}
       data-account={a.name ?? ""}
       data-active="true"
       data-warm={warm ? "true" : "false"}
       data-next={next ? "true" : "false"}
       aria-current="true"
-      aria-label={`${a.name ?? e.label} usage, serving this conversation${tip ? `, ${tip}` : ""}. ${list.map((b) => `${b.label} ${b.left}% left`).join(", ")}`}
+      aria-label={`${a.name ?? e.label} usage, serving this conversation${tip ? `, ${tip}` : ""}`}
       onClick={() => showStats(true, e.key)}
     >
-      {named && (
-        <span className="aname">
-          {a.name}
-          {next && (
-            <>
-              <span className="anx" aria-hidden="true">
-                <IconArrowRight />
-              </span>
-              <span className="anext">{next}</span>
-            </>
-          )}
-        </span>
-      )}
-      {list.length > 0 && (
-        <span className="uleft">
-          {list.map((b) => (
-            <span className="ubr" key={b.key}>
-              <span className="ul">{b.label}</span>
-              <span className={`ub${cls(b.used)}`}>
-                <i style={{ width: `${b.left}%` }} />
-              </span>
-              <span className="up">{b.left}%</span>
+      <span className="aname">
+        {a.name}
+        {next && (
+          <>
+            <span className="anx" aria-hidden="true">
+              <IconArrowRight />
             </span>
-          ))}
-        </span>
-      )}
+            <span className="anext">{next}</span>
+          </>
+        )}
+      </span>
       {out && <span className="ul">{out.reason.kind === "signed_out" ? "signed out" : "not serving"}</span>}
     </button>
   );
@@ -223,6 +222,7 @@ export function EngineMeter({ list, current, active, mark, engine }: MeterProps)
   const shown = shownEngines(list, current?.key);
   const mine = current && !current.pool && !current.none_available ? current : undefined;
   const account = servingAccount(mine, active);
+  const fives = shown.map((e) => fiveHoursLeft(e, e.key === current?.key ? active : null, Date.now()));
   const reportsCache = (engine ?? DEFAULT_ENGINE) === DEFAULT_ENGINE;
   const cold = mark?.framed !== account?.name && mark && reportsCache ? "cache cold" : "";
   const note = mine && account && mine.accounts.length > 1 ? [cold, mark?.next ? mark.nextTip : ""].filter(Boolean).join(". ") : "";
@@ -230,11 +230,11 @@ export function EngineMeter({ list, current, active, mark, engine }: MeterProps)
   return (
     <div className="uhead" id="uhead" onPointerEnter={(e) => setAt(spotUnder(e.currentTarget))} onPointerLeave={() => setAt(null)} onFocus={(e) => setAt(spotUnder(e.currentTarget))} onBlur={() => setAt(null)}>
       <div className={`uengs${shown.length > 1 ? " many" : ""}`}>
-        {shown.map((e) => (
-          <EngineFigure key={e.key} e={e} on={e.key === current?.key} />
+        {shown.map((e, i) => (
+          <EngineFigure key={e.key} e={e} on={e.key === current?.key} five={fives[i]} wide={fives.some((f) => f !== null)} />
         ))}
       </div>
-      {mine && account && <ServingBox e={mine} a={account} mark={mark} reportsCache={reportsCache} />}
+      {mine && account && mine.accounts.length > 1 && <ServingBox e={mine} a={account} mark={mark} reportsCache={reportsCache} />}
       {at && <UsagePanel at={at} list={list} current={current?.key} active={active} mark={mark} note={note || undefined} />}
     </div>
   );

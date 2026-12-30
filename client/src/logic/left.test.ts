@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { AccountUsage, EngineUsage, OutAccount, PoolFamily, UsageView } from "../api/types";
-import { accountNotes, bars, currentEngine, figure, noAccountLine, offCount, outWords, ownEngines, poolFamilies, relative, servingAccount, shownEngines, tone, when } from "./left";
+import { accountNotes, currentEngine, figure, fiveHoursLeft, noAccountLine, offCount, outWords, ownEngines, poolFamilies, relative, servingAccount, shownEngines, tone, when } from "./left";
 
 const engine = (over: Partial<EngineUsage>): EngineUsage => ({ key: "claude", label: "Claude", from: "proxy", left_pct: null, status: "unknown", why: null, accounts: [], pool: null, none_available: false, out: [], ...over });
 
@@ -42,11 +42,14 @@ describe("usage header", () => {
     expect(shownEngines([claude, { ...gone, from: "sign_in" }], "claude")).toEqual([claude]);
   });
 
-  it("fills the two bars of an account with what is left, leaving out a window that has reset", () => {
-    const a = account("Nova", { windows: [window("5h", 12, 200), window("7d", 60.4, null), window("month", 31, 200)] });
-    expect(bars(a, 100).map((b) => [b.label, b.left, b.used])).toEqual([["5 h", 88, 12], ["week", 40, 60.4]]);
-    expect(bars(a, 300).map((b) => b.label)).toEqual(["week"]);
-    expect(bars(account("Nova", { windows: [window("month", 102, null)] }), 0)).toEqual([{ key: "month", label: "month", left: 0, used: 102 }]);
+  it("gives what is left of the 5 hours: the serving account's, else the most any usable account has", () => {
+    const five = (name: string, used: number, resets: number | null = 200) => account(name, { windows: [window("5h", used, resets), window("7d", 60, null)] });
+    const two = engine({ accounts: [five("Nova", 92), five("Vega", 34.6)] });
+    expect([fiveHoursLeft(two, "Nova", 100), fiveHoursLeft(two, null, 100)]).toEqual([8, 65]);
+    expect(fiveHoursLeft(engine({ accounts: [five("Nova", 104)] }), null, 100)).toBe(0);
+    expect(fiveHoursLeft(engine({ accounts: two.accounts, out: [{ name: "Vega", reason: { kind: "not_serving" }, until: null }] }), null, 100)).toBe(8);
+    expect(fiveHoursLeft(engine({ accounts: two.accounts, none_available: true }), null, 100)).toBeNull();
+    expect([fiveHoursLeft(two, null, 300), fiveHoursLeft(engine({ accounts: [account("Lyra", { windows: [window("7d", 0, null)] })] }), null, 100)]).toEqual([null, null]);
   });
 
   it("takes the one account, or the one that served the conversation", () => {
