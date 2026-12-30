@@ -38,10 +38,15 @@ const STATE_WORDS: Record<AccountUsage["state"]["kind"], string> = {
 /** Why a plain sign-in cannot serve: it is the engine's only account, so the engine is named instead of an account. */
 const ownOut = (e: EngineUsage) => (e.from === "sign_in" ? e.out[0] : undefined);
 
+export const NOTHING_LEFT = "0% left";
+
 export function figure(e: EngineUsage): string {
   if (e.none_available) {
     const kind = ownOut(e)?.reason.kind;
-    return kind === "signed_out" ? "signed out" : kind === "limit" ? "limit reached" : "no account available";
+    if (kind) return kind === "signed_out" ? "signed out" : "limit reached";
+    const spent = e.out.flatMap((o) => (o.reason.kind === "limit" ? [o.reason.window] : []));
+    if (!spent.length || spent.length < e.out.length) return "no account";
+    return spent.every((w) => w === "7d") ? NOTHING_LEFT : "limit reached";
   }
   if (e.left_pct !== null) return `${Math.round(e.left_pct)}% left`;
   return e.accounts[0] ? STATE_WORDS[e.accounts[0].state.kind] : "not read yet";
@@ -58,24 +63,19 @@ const WINDOW_NAMES: Record<string, string> = { "5h": "5 h", "7d": "week" };
 
 export const stands = (w: LimitWindow, now: number) => w.resets_at === null || w.resets_at > now;
 
-export interface Bar {
-  key: string;
-  label: string;
-  left: number;
-  used: number;
-}
-
-/** The two bars of an account, filled with what is left; a window past its reset has no figure. */
-export function bars(a: AccountUsage, now: number): Bar[] {
-  const live = a.windows.filter((w) => stands(w, now));
-  const main = live.filter((w) => w.key in WINDOW_NAMES);
-  return (main.length ? main : live.slice(0, 2)).map((w) => ({ key: w.key, label: WINDOW_NAMES[w.key] ?? w.key, left: Math.max(0, Math.round(100 - w.used_pct)), used: w.used_pct }));
-}
-
 /** With one account there is no choice to make; with several, only the one the service says served this conversation. */
 export function servingAccount(e: EngineUsage | undefined, active: string | null): AccountUsage | undefined {
   if (!e || e.pool) return undefined;
   return e.accounts.length === 1 ? e.accounts[0] : e.accounts.find((a) => a.name !== null && a.name === active);
+}
+
+/** What is left of an engine's 5 hours: the account serving the conversation, else the account with the most left. None when no such window was read. */
+export function fiveHoursLeft(e: EngineUsage, active: string | null, now: number): number | null {
+  const leftOf = (a: AccountUsage) => a.windows.filter((w) => w.key === "5h" && stands(w, now)).map((w) => Math.max(0, Math.round(100 - w.used_pct)));
+  const serving = servingAccount(e, active);
+  const own = serving ? leftOf(serving) : [];
+  const all = own.length ? own : e.accounts.filter((a) => !e.out.some((o) => o.name === a.name)).flatMap(leftOf);
+  return all.length && !e.none_available ? Math.max(...all) : null;
 }
 
 export function outWords(o: OutAccount, now: number): string {

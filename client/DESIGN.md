@@ -22,4 +22,4 @@ live activity), `Composer` (slash, @ files, shell mode, recall), `Prompt` (the c
 blocks shared by the live thread and history), `Md` (markdown notes and previews; an optional `link` callback makes relative links clickable), `Reader` (the Nier reader: repo tabs, recent changes, page list with search, page view, Ask to change this; one pane at a time on the phone).
 
 One layout switch at 768 px: header slots and usage figures on desktop, slot bar at the bottom and a
-usage strip on top on the phone (below 1280 px the usage bars go, below 1200 px the account name); the rail becomes a bottom sheet and sub-agents a full screen.
+usage strip on top on the phone (below 1280 px the 5-hour bars go, below 1200 px the account name); the rail becomes a bottom sheet and sub-agents a full screen.

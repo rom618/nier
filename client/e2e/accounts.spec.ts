@@ -13,15 +13,15 @@ test.describe("account indicator", () => {
   const serve = (page: Page, extra: Record<string, unknown> = {}) => page.route("**/api/accounts/threads", (route) => route.fulfill({ json: rows(extra) }));
   const box = (page: Page) => page.locator("#uhead .uacct");
 
-  test("UC-accounts-1: the header gives what is left of the 5 hours and the week of the account serving the open conversation", async ({ page, isMobile }) => {
+  test("UC-accounts-1: the header gives what is left of the 5 hours of the account serving the open conversation, and names it", async ({ page, isMobile }) => {
     test.skip(isMobile, "the usage meter is hidden on the phone");
     await serve(page);
     await start(page);
     await expect(box(page)).toHaveCount(1);
     await expect(box(page)).toHaveAttribute("data-account", "Sam Work");
     await expect(box(page)).toHaveAttribute("data-active", "true");
-    await expect(box(page)).toHaveText(/^Sam Work5 h8%week29%$/);
-    await expect(page.locator("#uhead .ueng")).toHaveText(/Claude88% left/);
+    await expect(box(page)).toHaveText("Sam Work");
+    await expect(page.locator("#uhead .ueng")).toHaveText("Claude88% left5 h8%");
     await box(page).hover();
     await expect(page.locator("#utip tr.on")).toHaveText(/^Sam Workthis conversation/);
     await expect(page.locator('#utip tr[data-account="Sam"]')).toHaveText(/Sam38%resets in 2h \d+m59%resets in 4d \d+h102%/);
@@ -85,17 +85,18 @@ test.describe("account indicator", () => {
     for (const [name, said] of [["one", "62% left"], ["two", "100% left"], ["six", "310% left"], ["twelve", "740% left"]]) {
       await show(page, name);
       await expect(figure).toHaveText(said);
-      await expect(page.locator("#uhead .uacct")).toHaveCount(1);
+      await expect(page.locator("#uhead .uacct")).toHaveCount(name === "one" ? 0 : 1);
       widths.push((await page.locator("#uhead").boundingBox())!.width);
     }
     expect(Math.abs(widths[2] - widths[3])).toBeLessThan(2);
     await show(page, "engines");
     await expect(page.locator("#uhead .ueng")).toHaveCount(3);
     await expect(page.locator("#uhead .ueng.on")).toHaveAttribute("data-engine", "claude");
+    await expect(page.locator("#uhead .ueng")).toHaveText(["Claude740% left5 h88%", "OpenAI99% left5 h100%", "Gemini97% left"]);
     for (const [width, bars, name] of [[1440, true, true], [1280, true, true], [1279, false, true], [1200, false, true], [1199, false, false], [768, false, false]] as const) {
       await page.setViewportSize({ width, height: 800 });
       expect((await page.locator("#top").boundingBox())!.height).toBe(64);
-      await expect(page.locator("#uhead .uleft")).toBeVisible({ visible: bars });
+      for (const engine of ["claude", "codex"]) await expect(page.locator(`#uhead .ueng[data-engine="${engine}"] .u5h`)).toBeVisible({ visible: bars });
       await expect(page.locator("#uhead .aname")).toBeVisible({ visible: name });
       const gear = (await page.locator("#gear").boundingBox())!;
       expect(gear.x + gear.width).toBeLessThanOrEqual(width);
@@ -110,7 +111,7 @@ test.describe("account indicator", () => {
     await show(page, "none");
     await openTopic(page, "editor");
     const top = page.locator(isPhone(page) ? "#ustrip .uv" : "#uhead .ueng .uv");
-    await expect(top).toHaveText("no account available");
+    await expect(top).toHaveText("no account");
     await expect(top).toHaveClass(/red/);
     await expect(page.locator("#noAccount")).toHaveText(/^No Claude account is available: Nova is signed out, Vega resets at .+\d/);
     await expect(page.locator("#send")).toBeEnabled();
@@ -122,7 +123,7 @@ test.describe("account indicator", () => {
     await expect(page.locator('#utip tr[data-account="Nova"]')).toContainText("signed out: run `claude auth login`");
     await expect(page.locator('#utip tr[data-account="Vega"]')).toContainText(/5-hour limit reached, resets .*\d/);
     await show(page, "empty");
-    await expect(top).toHaveText("no account available");
+    await expect(top).toHaveText("no account");
     await expect(page.locator("#noAccount")).toContainText("no account on the usage service: add one there or sign one in");
     await expect(page.locator("#toast")).not.toHaveClass(/show/);
     await show(page, "signed-out");
@@ -135,6 +136,14 @@ test.describe("account indicator", () => {
     await expect(page.locator("#noAccount")).toHaveText(/^Claude's limit is reached, it resets at .*\d/);
     await (isPhone(page) ? page.locator("#ustrip").click() : page.locator("#uhead").hover());
     await expect(page.locator("#utip .uone")).toHaveText(/5-hour limit reached, resets .*\d/);
+  });
+
+  test("UC-accounts-15: an engine whose week is used up says 0% left in red", async ({ page }) => {
+    await start(page);
+    await show(page, "week-spent");
+    const line = page.locator(isPhone(page) ? '#ustrip .ufam[data-engine="antigravity"]' : '#uhead .ueng[data-engine="antigravity"]');
+    await expect(line).toHaveText("Gemini0% left");
+    await expect(line.locator(".uv")).toHaveClass(/red/);
   });
 
   test("UC-accounts-16: an account that cannot serve among others is marked in the header and named in the hover", async ({ page }) => {

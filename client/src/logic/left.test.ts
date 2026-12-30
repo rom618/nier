@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { AccountUsage, EngineUsage, OutAccount, PoolFamily, UsageView } from "../api/types";
-import { accountNotes, bars, currentEngine, figure, noAccountLine, offCount, outWords, ownEngines, poolFamilies, relative, servingAccount, shownEngines, tone, when } from "./left";
+import { accountNotes, currentEngine, figure, fiveHoursLeft, noAccountLine, offCount, outWords, ownEngines, poolFamilies, relative, servingAccount, shownEngines, tone, when } from "./left";
 
 const engine = (over: Partial<EngineUsage>): EngineUsage => ({ key: "claude", label: "Claude", from: "proxy", left_pct: null, status: "unknown", why: null, accounts: [], pool: null, none_available: false, out: [], ...over });
 
@@ -19,9 +19,9 @@ describe("usage header", () => {
     expect(figure(engine({ left_pct: 310.4 }))).toBe("310% left");
     const only = (state: AccountUsage["state"]) => figure(engine({ accounts: [account(null, { state })] }));
     expect([{ kind: "waiting" as const }, { kind: "signed_out" as const, how: "x" }, { kind: "api_key" as const }, { kind: "not_given" as const }, { kind: "failed" as const, message: "m" }, { kind: "read" as const }].map(only)).toEqual(["not read yet", "signed out", "API key", "no limits given", "unknown", "not read yet"]);
-    expect(figure(engine({ none_available: true, left_pct: 40 }))).toBe("no account available");
+    expect(figure(engine({ none_available: true, left_pct: 40 }))).toBe("no account");
     const gone = (from: EngineUsage["from"], names: (string | null)[]) => figure(engine({ from, none_available: true, accounts: names.map((n) => account(n, { state: { kind: "signed_out", how: "x" } })) }));
-    expect([gone("proxy", ["Nova"]), gone("proxy", ["Nova", "Vega"]), gone("proxy", [])]).toEqual(["no account available", "no account available", "no account available"]);
+    expect([gone("proxy", ["Nova"]), gone("proxy", ["Nova", "Vega"]), gone("proxy", [])]).toEqual(["no account", "no account", "no account"]);
     expect([tone(engine({ status: "green" })), tone(engine({ status: "amber" })), tone(engine({ status: "red" })), tone(engine({ status: "unknown", none_available: true }))]).toEqual(["", "amber", "red", "red"]);
   });
 
@@ -42,11 +42,14 @@ describe("usage header", () => {
     expect(shownEngines([claude, { ...gone, from: "sign_in" }], "claude")).toEqual([claude]);
   });
 
-  it("fills the two bars of an account with what is left, leaving out a window that has reset", () => {
-    const a = account("Nova", { windows: [window("5h", 12, 200), window("7d", 60.4, null), window("month", 31, 200)] });
-    expect(bars(a, 100).map((b) => [b.label, b.left, b.used])).toEqual([["5 h", 88, 12], ["week", 40, 60.4]]);
-    expect(bars(a, 300).map((b) => b.label)).toEqual(["week"]);
-    expect(bars(account("Nova", { windows: [window("month", 102, null)] }), 0)).toEqual([{ key: "month", label: "month", left: 0, used: 102 }]);
+  it("gives what is left of the 5 hours: the serving account's, else the most any usable account has", () => {
+    const five = (name: string, used: number, resets: number | null = 200) => account(name, { windows: [window("5h", used, resets), window("7d", 60, null)] });
+    const two = engine({ accounts: [five("Nova", 92), five("Vega", 34.6)] });
+    expect([fiveHoursLeft(two, "Nova", 100), fiveHoursLeft(two, null, 100)]).toEqual([8, 65]);
+    expect(fiveHoursLeft(engine({ accounts: [five("Nova", 104)] }), null, 100)).toBe(0);
+    expect(fiveHoursLeft(engine({ accounts: two.accounts, out: [{ name: "Vega", reason: { kind: "not_serving" }, until: null }] }), null, 100)).toBe(8);
+    expect(fiveHoursLeft(engine({ accounts: two.accounts, none_available: true }), null, 100)).toBeNull();
+    expect([fiveHoursLeft(two, null, 300), fiveHoursLeft(engine({ accounts: [account("Lyra", { windows: [window("7d", 0, null)] })] }), null, 100)]).toEqual([null, null]);
   });
 
   it("takes the one account, or the one that served the conversation", () => {
@@ -84,7 +87,7 @@ describe("usage header", () => {
     expect(noAccountLine(signedOut, now)).toBe("Claude is signed out: run `claude auth login`");
     expect(noAccountLine(limit, now)).toBe(`Claude's limit is reached, it resets at ${when(at, now)}`);
     expect(noAccountLine(only("sign_in", { kind: "limit", window: "7d" }, null), now)).toBe("Claude's limit is reached");
-    expect(figure(only("proxy", { kind: "limit", window: "5h" }, at))).toBe("no account available");
+    expect([figure(only("proxy", { kind: "limit", window: "7d" }, at)), figure(only("proxy", { kind: "limit", window: "5h" }, at)), figure(only("proxy", { kind: "not_serving" }, null))]).toEqual(["0% left", "limit reached", "no account"]);
   });
 
   it("gives an account its reason, or the age of a sign-in's reading", () => {
