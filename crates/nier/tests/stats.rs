@@ -485,7 +485,7 @@ async fn an_engine_tab_holds_no_one_two_or_six_accounts() {
 struct MeterAnswers {
     ledger: Value,
     statusline: Value,
-    settings: Option<Value>,
+    settings: Arc<Mutex<Option<Value>>>,
 }
 
 #[async_trait]
@@ -498,7 +498,7 @@ impl JsonApi for MeterAnswers {
             return Ok(self.ledger.clone());
         }
         if path == "/api/agent/accounts" {
-            return self.settings.clone().ok_or_else(|| "the source answered 403".into());
+            return self.settings.lock().unwrap().clone().ok_or_else(|| "the source answered 403".into());
         }
         Ok(json!({"sessions": [], "accounts": []}))
     }
@@ -510,7 +510,7 @@ async fn meter_env(ledger: Value, statusline: Value) -> common::Env {
 
 async fn meter_env_with(ledger: Value, statusline: Value, settings: Option<Value>) -> common::Env {
     let mut env = common::env().await;
-    env.state.usage = Arc::new(Meter::new(Arc::new(MeterAnswers { ledger, statusline, settings })));
+    env.state.usage = Arc::new(Meter::new(Arc::new(MeterAnswers { ledger, statusline, settings: Arc::new(Mutex::new(settings)) })));
     env
 }
 
@@ -554,6 +554,50 @@ async fn an_account_paused_or_closed_on_the_meter_is_left_out_and_one_that_stopp
     let env = meter_env_with(ledger, statusline, None).await;
     let (s, v) = env.call("GET", "/api/usage", None).await;
     assert_eq!((s.as_u16(), names(&v, "out")), (200, vec!["Vega".to_string(), "Lyra".into(), "Orion".into()]), "without the settings nothing is hidden: {v}");
+}
+
+#[tokio::test]
+async fn the_gemini_and_codex_accounts_of_the_meter_get_their_own_engine() {
+    let week = |used: Value, reset: &str| json!({"usedPct": used, "resetAt": reset});
+    let none = json!({"usedPct": null, "resetAt": null});
+    let account = |name: &str, kind: &str, five: &Value, seven: Value| json!({"name": name, "kind": kind, "paused": false, "closed": false, "suspended": null, "fiveHour": five, "sevenDay": seven});
+    let far = "2096-12-02T22:00:00.000Z";
+    let mut paused = account("Orion", "codex", &none, week(json!(5), far));
+    paused["paused"] = json!(true);
+    let mut suspended = account("Rigel", "codex", &none, week(json!(5), far));
+    suspended["suspended"] = json!({"reason": "terms", "since": null});
+    let settings = json!({"accounts": [
+        account("Nova", "claude", &none, week(json!(40), far)),
+        account("Lyra", "gemini", &none, week(json!(25), far)),
+        account("Vega", "codex", &week(json!(10), far), week(json!(30), far)),
+        account("Deneb", "codex", &none, week(json!(null), "2020-01-01T00:00:00.000Z")),
+        paused,
+        suspended,
+        account("Local", "local", &none, none.clone())
+    ]});
+    let env = meter_env_with(ledger_of(&["Nova"]), json!({"pool": {"accounts": [live("Nova", 10.0, 40.0)]}}), Some(settings)).await;
+    let (_, v) = env.call("GET", "/api/usage", None).await;
+    let engines: Vec<_> = v["engines"].as_array().unwrap().iter().map(|e| (e["key"].as_str().unwrap(), e["from"].as_str().unwrap(), e["left_pct"].as_f64(), e["accounts"].as_array().unwrap().iter().map(|a| a["name"].as_str().unwrap()).collect::<Vec<_>>())).collect();
+    assert_eq!(engines, [
+        ("claude", "proxy", Some(60.0), vec!["Nova"]),
+        ("codex", "proxy", Some(170.0), vec!["Vega", "Deneb", "Rigel"]),
+        ("antigravity", "proxy", Some(75.0), vec!["Lyra"])
+    ], "a week past its reset counts as unused, a paused account is left out: {v}");
+    assert_eq!(v["engines"][1]["out"][0]["name"].as_str(), Some("Rigel"), "{v}");
+}
+
+#[tokio::test]
+async fn a_meter_that_no_longer_gives_its_accounts_says_so_for_the_engines_it_gave() {
+    let far = "2096-12-02T22:00:00.000Z";
+    let answers = Arc::new(Mutex::new(Some(json!({"accounts": [{"name": "Lyra", "kind": "gemini", "fiveHour": null, "sevenDay": {"usedPct": 25, "resetAt": far}}]}))));
+    let mut env = common::env().await;
+    env.state.usage = Arc::new(Meter::new(Arc::new(MeterAnswers { ledger: ledger_of(&["Nova"]), statusline: json!({"pool": {"accounts": [live("Nova", 10.0, 40.0)]}}), settings: answers.clone() })));
+    let states = |v: &Value| v["engines"].as_array().unwrap().iter().map(|e| format!("{} {}", e["key"].as_str().unwrap(), e["accounts"][0]["state"]["kind"].as_str().unwrap())).collect::<Vec<_>>();
+    let (_, v) = env.call("GET", "/api/usage", None).await;
+    assert_eq!(states(&v), ["claude read", "antigravity read"], "{v}");
+    *answers.lock().unwrap() = None;
+    let (_, v) = env.call("GET", "/api/usage", None).await;
+    assert_eq!(states(&v), ["claude read", "antigravity failed"], "{v}");
 }
 
 #[tokio::test]

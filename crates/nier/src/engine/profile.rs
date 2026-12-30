@@ -240,6 +240,9 @@ static PROFILES: [EngineProfile; 4] = [
 pub const USAGE_FAMILIES: [(&str, &str); 3] = [("claude", "Claude"), ("codex", "OpenAI"), ("antigravity", "Gemini")];
 pub const USAGE_FAMILY_KEYS: [&str; 3] = [USAGE_FAMILIES[0].0, USAGE_FAMILIES[1].0, USAGE_FAMILIES[2].0];
 
+/// What a meter calls the kind of an account besides Claude's, and its usage key.
+pub const METER_KINDS: [(&str, &str); 2] = [("codex", USAGE_FAMILY_KEYS[1]), ("gemini", USAGE_FAMILY_KEYS[2])];
+
 /// The usage key of the engine that ran; an engine without limits keeps its own id.
 pub fn usage_family(engine_id: &str) -> &str {
     match engine_id {

@@ -80,7 +80,7 @@ Claude Code's own turns (tokens weighted by list price), so a new install earns 
 | `ccflare` | `NIER_CCFLARE_URL` | `NIER_CCFLARE_KEY_COMMAND`, a command that prints it, or `NIER_CCFLARE_KEY_FILE`, a file only you can read (`chmod 600`); one of the two |
 
 `meter` is a proxy that reports your usage: `/api/statusline`, `/api/agent/ledger`, `/api/agent/usage/sessions`,
-`/api/agent/usage/route` and `/api/agent/usage/totals`. Antigravity conversations also go through it. The accounts shown are those
+`/api/agent/usage/route`, `/api/agent/usage/totals` and `/api/agent/accounts` (Codex and Gemini accounts, paused ones). Antigravity conversations also go through it. The accounts shown are those
 of the ledger and of the status line together; one the status line's account list leaves out is shown as not serving.
 
 `ccflare` reads a ccflare proxy: your limits and usage from `/api/me/bar` and `/api/me/usage`, conversation costs from
