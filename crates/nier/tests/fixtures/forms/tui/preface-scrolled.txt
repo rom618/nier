@@ -1,0 +1,120 @@
+
+❯ which repository is change 46 on?
+
+● Bash(cd /home/dev/work/app && git status --short | head; git log --oneline -3)
+  ⎿  ab12cd34 Keep the old system running
+     … +22 lines (ctrl+o to expand)
+  ⎿  Allowed by PermissionRequest hook
+
+● Step 1 of the plan. Both proposals are ready for you. The first one keeps the current layout and only moves the two buttons to the top of the page, so nobody has to learn anything new; the second
+  one splits the page in two columns and needs about a day more.
+
+  Step 2 of the plan. Both proposals are ready for you. The first one keeps the current layout and only moves the two buttons to the top of the page, so nobody has to learn anything new; the second
+  one splits the page in two columns and needs about a day more.
+
+  Step 3 of the plan. Both proposals are ready for you. The first one keeps the current layout and only moves the two buttons to the top of the page, so nobody has to learn anything new; the second
+  one splits the page in two columns and needs about a day more.
+
+  Step 4 of the plan. Both proposals are ready for you. The first one keeps the current layout and only moves the two buttons to the top of the page, so nobody has to learn anything new; the second
+  one splits the page in two columns and needs about a day more.
+
+  Step 5 of the plan. Both proposals are ready for you. The first one keeps the current layout and only moves the two buttons to the top of the page, so nobody has to learn anything new; the second
+  one splits the page in two columns and needs about a day more.
+
+  Step 6 of the plan. Both proposals are ready for you. The first one keeps the current layout and only moves the two buttons to the top of the page, so nobody has to learn anything new; the second
+  one splits the page in two columns and needs about a day more.
+
+  Step 7 of the plan. Both proposals are ready for you. The first one keeps the current layout and only moves the two buttons to the top of the page, so nobody has to learn anything new; the second
+  one splits the page in two columns and needs about a day more.
+
+  Step 8 of the plan. Both proposals are ready for you. The first one keeps the current layout and only moves the two buttons to the top of the page, so nobody has to learn anything new; the second
+  one splits the page in two columns and needs about a day more.
+
+  Step 9 of the plan. Both proposals are ready for you. The first one keeps the current layout and only moves the two buttons to the top of the page, so nobody has to learn anything new; the second
+  one splits the page in two columns and needs about a day more.
+
+  Step 10 of the plan. Both proposals are ready for you. The first one keeps the current layout and only moves the two buttons to the top of the page, so nobody has to learn anything new; the second
+  one splits the page in two columns and needs about a day more.
+
+  Step 11 of the plan. Both proposals are ready for you. The first one keeps the current layout and only moves the two buttons to the top of the page, so nobody has to learn anything new; the second
+  one splits the page in two columns and needs about a day more.
+
+  Step 12 of the plan. Both proposals are ready for you. The first one keeps the current layout and only moves the two buttons to the top of the page, so nobody has to learn anything new; the second
+  one splits the page in two columns and needs about a day more.
+
+  Step 13 of the plan. Both proposals are ready for you. The first one keeps the current layout and only moves the two buttons to the top of the page, so nobody has to learn anything new; the second
+  one splits the page in two columns and needs about a day more.
+
+  Step 14 of the plan. Both proposals are ready for you. The first one keeps the current layout and only moves the two buttons to the top of the page, so nobody has to learn anything new; the second
+  one splits the page in two columns and needs about a day more.
+
+  Step 15 of the plan. Both proposals are ready for you. The first one keeps the current layout and only moves the two buttons to the top of the page, so nobody has to learn anything new; the second
+  one splits the page in two columns and needs about a day more.
+
+  Step 16 of the plan. Both proposals are ready for you. The first one keeps the current layout and only moves the two buttons to the top of the page, so nobody has to learn anything new; the second
+  one splits the page in two columns and needs about a day more.
+
+  Step 17 of the plan. Both proposals are ready for you. The first one keeps the current layout and only moves the two buttons to the top of the page, so nobody has to learn anything new; the second
+  one splits the page in two columns and needs about a day more.
+
+  Step 18 of the plan. Both proposals are ready for you. The first one keeps the current layout and only moves the two buttons to the top of the page, so nobody has to learn anything new; the second
+  one splits the page in two columns and needs about a day more.
+
+  Step 19 of the plan. Both proposals are ready for you. The first one keeps the current layout and only moves the two buttons to the top of the page, so nobody has to learn anything new; the second
+  one splits the page in two columns and needs about a day more.
+
+  Step 20 of the plan. Both proposals are ready for you. The first one keeps the current layout and only moves the two buttons to the top of the page, so nobody has to learn anything new; the second
+  one splits the page in two columns and needs about a day more.
+
+  Step 21 of the plan. Both proposals are ready for you. The first one keeps the current layout and only moves the two buttons to the top of the page, so nobody has to learn anything new; the second
+  one splits the page in two columns and needs about a day more.
+
+  Step 22 of the plan. Both proposals are ready for you. The first one keeps the current layout and only moves the two buttons to the top of the page, so nobody has to learn anything new; the second
+  one splits the page in two columns and needs about a day more.
+
+  Step 23 of the plan. Both proposals are ready for you. The first one keeps the current layout and only moves the two buttons to the top of the page, so nobody has to learn anything new; the second
+  one splits the page in two columns and needs about a day more.
+
+  Step 24 of the plan. Both proposals are ready for you. The first one keeps the current layout and only moves the two buttons to the top of the page, so nobody has to learn anything new; the second
+  one splits the page in two columns and needs about a day more.
+
+  Step 25 of the plan. Both proposals are ready for you. The first one keeps the current layout and only moves the two buttons to the top of the page, so nobody has to learn anything new; the second
+  one splits the page in two columns and needs about a day more.
+
+  Step 26 of the plan. Both proposals are ready for you. The first one keeps the current layout and only moves the two buttons to the top of the page, so nobody has to learn anything new; the second
+  one splits the page in two columns and needs about a day more.
+
+  Step 27 of the plan. Both proposals are ready for you. The first one keeps the current layout and only moves the two buttons to the top of the page, so nobody has to learn anything new; the second
+  one splits the page in two columns and needs about a day more.
+
+  Step 28 of the plan. Both proposals are ready for you. The first one keeps the current layout and only moves the two buttons to the top of the page, so nobody has to learn anything new; the second
+  one splits the page in two columns and needs about a day more.
+
+  Step 29 of the plan. Both proposals are ready for you. The first one keeps the current layout and only moves the two buttons to the top of the page, so nobody has to learn anything new; the second
+  one splits the page in two columns and needs about a day more.
+
+  Step 30 of the plan. Both proposals are ready for you. The first one keeps the current layout and only moves the two buttons to the top of the page, so nobody has to learn anything new; the second
+  one splits the page in two columns and needs about a day more.
+
+  xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx
+  · summary
+
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+  Ask  Release   Staging wiki   Downtime   Submit
+
+  │  Release: I merge the program first and its installer after it, and then I install it on the test machine? Each merge restarts the service; it lets the requests in progress finish, for up to 5
+  │ minutes. The old system keeps running until the review.
+  ❯ 1. Yes, merge and install (Recommended)
+       Both changes go in, then the program is installed next to the old one.
+    2. Only the first one
+       The program is merged and the service restarts once.
+    3. Not now
+       Both requests stay open.
+    4. Type something else
+
+  ↑/↓ to navigate · ←/→ to switch · enter to select · esc to cancel
+
+
+
+
+

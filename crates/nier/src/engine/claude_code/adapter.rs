@@ -8,7 +8,8 @@ use super::transcript::project_dir;
 use super::winsettings;
 use crate::config::PermissionJudge;
 use crate::engine::profile::FALLBACK_PREFIX as NAME_PREFIX;
-use crate::engine::{ContextRead, Engine, SessionRead, EngineError, EngineEvent, EngineResult, InputBox, Key, WorkerHandle, WorkerSpec, handoff_prompt};
+use crate::engine::{Access, ContextRead, Engine, SessionRead, EngineError, EngineEvent, EngineResult, InputBox, Key, WorkerHandle, WorkerSpec, handoff_prompt};
+use crate::platform::{resolved, spellings};
 use async_trait::async_trait;
 use serde_json::json;
 use std::path::{Path, PathBuf};
@@ -110,13 +111,11 @@ pub struct ClaudeCodeEngine {
 
 pub fn secret_deny_rules(secrets: &[PathBuf], home: Option<&Path>) -> Vec<String> {
     let mut rules = rules_as_written(secrets, home);
-    // Through a link, Claude Code sees the real location and a command may name either.
-    if cfg!(unix) {
-        let real: Vec<PathBuf> = secrets.iter().map(|p| crate::platform::real_path(p)).collect();
-        for rule in rules_as_written(&real, home.map(crate::platform::real_path).as_deref()) {
-            if !rules.contains(&rule) {
-                rules.push(rule);
-            }
+    // Claude Code sees where a link leads, and a command may name either spelling.
+    let real: Vec<PathBuf> = secrets.iter().map(|p| resolved(p)).collect();
+    for rule in rules_as_written(&real, home.map(resolved).as_deref()) {
+        if !rules.contains(&rule) {
+            rules.push(rule);
         }
     }
     rules
@@ -152,8 +151,8 @@ pub const NIER_MCP_RULE: &str = "mcp__nier__*";
 
 pub fn settings_json(nier_exe: &Path, cwd: &Path, extra_allow: &[String], deny: &[String], disabled_plugins: &[String], plugin_dirs: &[PathBuf], judge: PermissionJudge) -> String {
     let (hook, status) = winsettings::commands(nier_exe);
-    let handoffs = format!("{}/handoffs/**", winsettings::rule_path(&cwd.to_string_lossy()));
-    let mut allow = vec![format!("Write({handoffs})"), format!("Edit({handoffs})"), NIER_MCP_RULE.to_string()];
+    let handoffs = spellings(cwd).into_iter().map(|at| format!("{}/handoffs/**", winsettings::rule_path(&at.to_string_lossy())));
+    let mut allow: Vec<String> = handoffs.flat_map(|h| [format!("Write({h})"), format!("Edit({h})")]).chain([NIER_MCP_RULE.to_string()]).collect();
     allow.extend(extra_allow.iter().cloned());
     let mut settings = json!({
         "permissions": {"allow": allow, "deny": deny},
@@ -188,6 +187,8 @@ pub fn claude_command(cfg: &AdapterConfig, spec: &WorkerSpec, settings: &Path, m
     let mut command = vec![cfg.claude_bin.clone(), "--settings".into(), settings.to_string_lossy().into_owned()];
     if spec.ephemeral {
         command.extend(["--strict-mcp-config", "--tools", "", "--disable-slash-commands"].map(String::from));
+    } else if let Some(limits) = &spec.limits {
+        command.extend((limits.access == Access::Read).then(|| "--strict-mcp-config".to_string()));
     } else {
         command.extend(["--mcp-config".to_string(), mcp.to_string_lossy().into_owned()]);
     }
@@ -307,7 +308,7 @@ impl ClaudeCodeEngine {
             }
         };
         let rules = spec.write_rules()?;
-        let command = claude_command(&self.cfg, spec, settings, mcp, fork.as_deref(), rules.as_deref());
+        let command = super::limits::command(&self.cfg, spec, settings, mcp, fork.as_deref(), rules.as_deref())?;
         let created = self.tmux(tmux::new_session(&spec.name, &spec.cwd.to_string_lossy(), &self.worker_env(spec), &command), None).await?;
         if !created.success {
             return Err(EngineError::Failed("tmux new-session failed".into()));
@@ -401,7 +402,7 @@ impl Engine for ClaudeCodeEngine {
         }
         let session = new_session_uuid();
         let rules = spec.write_rules()?;
-        let command = claude_command(&self.cfg, &spec, &settings, &mcp, Some(&session), rules.as_deref());
+        let command = super::limits::command(&self.cfg, &spec, &settings, &mcp, Some(&session), rules.as_deref())?;
         let created = self.tmux(tmux::new_session(&spec.name, &spec.cwd.to_string_lossy(), &self.worker_env(&spec), &command), None).await?;
         if !created.success {
             return Err(EngineError::Failed("tmux new-session failed".into()));
@@ -559,6 +560,10 @@ impl Engine for ClaudeCodeEngine {
 
     async fn alive(&self, handle: &WorkerHandle) -> bool {
         self.tmux(tmux::has_session(&handle.name), None).await.map(|o| o.success).unwrap_or(false)
+    }
+
+    async fn process(&self, handle: &WorkerHandle) -> Option<u32> {
+        tmux::pane_pid(self.tmux.as_ref(), &handle.name).await
     }
 
     async fn session_id(&self, handle: &WorkerHandle) -> Option<String> {

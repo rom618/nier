@@ -32,9 +32,9 @@ test.describe("pool usage (ccflare)", () => {
       /Today, Claude\s*38\.0% of an account · 4\.10 € excl. tax/,
       /This week \(since Monday\)\s*115\.0% of an account · 13\.03 € excl. tax/,
       /Last 7 days\s*210\.0%/,
-      /Pool, Claude\s*390% left, 100% is one account's week · 5 of 7 accounts serving · lasts until reset/,
-      /Pool, OpenAI\s*0% left, 100% is one account's week .* runs dry around/,
-      /Pool, Gemini\s*97% left, 100% is one account's week .* lasts until reset/,
+      /Pool, Claude\s*390% left, 100% = one account's full week · 5 of 7 accounts serving · lasts until reset/,
+      /Pool, OpenAI\s*0% left, 100% = one account's full week .* runs dry around.* the pool runs dry before the weekly reset/,
+      /Pool, Gemini\s*97% left, 100% = one account's full week .* lasts until reset/,
       /Your caps\s*none/,
     ]);
   });
@@ -50,16 +50,14 @@ test.describe("pool usage (ccflare)", () => {
     await expect(page.locator("#utip .ur").last()).toHaveText(/Your caps\s*weekly 92\.0% used/);
   });
 
-  test("UC-accounts-11: on the phone a plan with no reading yet leaves the strip empty, and a tap says why", async ({ page, isMobile }) => {
+  test("UC-accounts-11: on the phone a plan with no reading yet says so in words, never a figure", async ({ page, isMobile }) => {
     test.skip(!isMobile, "phone only");
     await start(page);
     const strip = page.locator("#ustrip");
     for (const unread of [false, true]) {
       await post(page, "/dev/usage", { model: "tokens", unread });
       await page.reload();
-      await expect(strip.locator(".ub")).toHaveCount(unread ? 0 : 2);
-      await expect(strip).toHaveText("");
-      expect((await strip.boundingBox())!.height).toBe(6);
+      await expect(strip).toHaveText(unread ? /^Claude\s*not read yet$/ : /^Claude\s*59% left$/);
     }
     await strip.click();
     await expect(page.locator("#utip")).toContainText("no reading yet");
@@ -89,6 +87,16 @@ test.describe("pool usage (ccflare)", () => {
     await expect(page.locator("#utip .ur").first()).toHaveText(/All engines\s*today 38\.0%/);
     const tip = (await page.locator("#utip").boundingBox())!;
     expect(tip.x + tip.width).toBeLessThanOrEqual(360);
+  });
+
+  test("UC-accounts-15: a pool with no account serving says so in the header and in the conversation", async ({ page }) => {
+    await start(page);
+    await post(page, "/dev/usage", { model: "pool", claude: { serving: 0, total: 0, status: "red", why: "no account of the pool is serving" } });
+    await page.reload();
+    const figure = page.locator(page.viewportSize()!.width < 768 ? '#ustrip [data-family="claude"] .uv' : '#upool [data-col="pool"] [data-family="claude"] .uv');
+    await expect(figure).toHaveText("no account");
+    await expect(figure).toHaveClass(/red/);
+    await expect(page.locator("#noAccount")).toHaveText("No Claude account is available: no account of the pool is serving");
   });
 
   test("UC-stats-1: the Stats page follows the family tab: its days split by topic, the pool, its topics with model bars", async ({ page }) => {
@@ -135,5 +143,37 @@ test.describe("pool usage (ccflare)", () => {
     await expect(page.locator("#modelLegend")).toHaveCount(0);
     await expect(first.locator(".split i")).toHaveCount(3, { timeout: 8000 });
     await expect(page.locator("#modelLegend")).toHaveText(/Opus.*Sonnet.*Haiku/);
+  });
+
+  test("UC-stats-3: a plain subscription shows the engine's week split as about, and money once a plan price is typed", async ({ page }) => {
+    await start(page);
+    await post(page, "/dev/usage", { model: "sign_in" });
+    await page.reload();
+    await page.locator("#statsBtn").click();
+    await expect(page.locator("#weekCard b")).toHaveText("41.0%");
+    await expect(page.locator("#topicTable .shead .num")).toHaveText("about %");
+    await expect(page.locator("#topicTable .total .num")).toHaveText("41.0");
+    await expect(page.locator("#topicTable .total .eur").first()).toHaveText("");
+
+    await page.locator("#gear").click();
+    const price = page.getByRole("spinbutton", { name: "Claude plan price" });
+    await price.fill("100");
+    await price.press("Tab");
+    await expect.poll(async () => (await (await page.request.get("/api/plan-prices")).json()) as unknown).toEqual([{ engine: "claude", price: 100, currency: "$" }]);
+    await page.locator("#statsBtn").click();
+    await expect(page.locator("#topicTable .total .eur").first()).toHaveText("9.26");
+    await expect(page.locator("#weekCard")).toContainText("$9.26");
+  });
+
+  test("UC-stats-3: an API key shows money as about and no share of a limit", async ({ page }) => {
+    await start(page);
+    await post(page, "/dev/usage", { model: "api_key" });
+    await page.reload();
+    await page.locator("#statsBtn").click();
+    await expect(page.locator("#weekCard")).toContainText("$32.50");
+    await expect(page.locator("#topicTable .total .num")).toHaveText("–");
+    await expect(page.locator("#v-stats")).toContainText("Nothing is kept warm with this sign-in.");
+    await page.locator("#gear").click();
+    await expect(page.getByRole("spinbutton")).toHaveCount(0);
   });
 });

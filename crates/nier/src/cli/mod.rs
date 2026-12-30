@@ -5,7 +5,9 @@ pub mod logs;
 #[cfg(any(target_os = "macos", all(test, unix)))]
 pub mod mac;
 pub mod mcp;
+pub mod mcp_agents;
 pub mod mcp_capture;
+mod mcp_sent;
 pub mod mirror;
 pub mod migrate;
 pub mod open;

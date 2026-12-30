@@ -1,5 +1,6 @@
 pub mod activity;
 pub mod agent;
+pub mod agent_runs;
 pub mod auth;
 pub mod boot;
 pub mod chat;
@@ -21,8 +22,10 @@ pub mod items;
 pub mod pending;
 pub mod perm_rules;
 pub mod phones;
+pub mod plan_prices;
 pub mod reader;
 pub mod roadmap;
+pub mod rules;
 pub mod slots;
 pub mod subagents;
 pub mod tasks;

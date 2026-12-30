@@ -3,6 +3,7 @@ pub mod ask;
 pub mod confine;
 mod dialog_text;
 pub mod landing;
+mod limits;
 pub mod pane;
 pub mod plan;
 pub mod subagents;

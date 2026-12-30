@@ -1,5 +1,5 @@
-use super::handle;
 use super::proc::start_time;
+use super::{dirs, handle};
 use std::ffi::{OsString, c_void};
 use std::io;
 use std::os::windows::ffi::OsStringExt;
@@ -19,8 +19,9 @@ use windows_sys::Win32::System::Threading::{
 /// A console program started with this gets a console of its own that shows no window.
 pub use windows_sys::Win32::System::Threading::CREATE_NO_WINDOW;
 
+/// This very release, not the `current` link: an update that switches the link still restarts and rolls back with it.
 pub fn default_bin() -> String {
-    std::env::current_exe().map_or_else(|_| "nier.exe".into(), |exe| exe.to_string_lossy().into_owned())
+    std::env::current_exe().map_or_else(|_| "nier.exe".into(), |exe| dirs::canonical(&exe).unwrap_or(exe).to_string_lossy().into_owned())
 }
 
 pub fn command(bin: &str, args: &[&str]) -> Command {

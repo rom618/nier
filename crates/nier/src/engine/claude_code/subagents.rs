@@ -379,6 +379,29 @@ pub fn transcript(projects_dir: &Path, cwd: &Path, session: &str, agent_id: &str
     transcript_in(&subagents_dir(projects_dir, cwd, session), agent_id)
 }
 
+/// What an agent said and the tools it ran, each with what the tool answered.
+pub fn steps_of(events: impl IntoIterator<Item = EngineEventKind>) -> Vec<Step> {
+    let mut steps: Vec<Step> = Vec::new();
+    let mut by_tool: std::collections::HashMap<String, usize> = std::collections::HashMap::new();
+    for kind in events {
+        match kind {
+            EngineEventKind::AssistantText { text, .. } => steps.push(Step { m: Some(text), ..Default::default() }),
+            EngineEventKind::ToolCall { id, name, input } => {
+                by_tool.insert(id, steps.len());
+                steps.push(Step { tool: Some(name), arg: Some(tool_arg(&input)), ..Default::default() });
+            }
+            EngineEventKind::ToolResult { tool_use_id, content, .. } => {
+                if let Some(i) = by_tool.get(&tool_use_id) {
+                    steps[*i].res = Some(summary_of(&content));
+                    steps[*i].out = Some(clip_chars(&content, 20_000));
+                }
+            }
+            _ => {}
+        }
+    }
+    steps
+}
+
 pub fn transcript_in(dir: &Path, agent_id: &str) -> Option<Vec<Step>> {
     if !agent_id.chars().all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_') {
         return None;
@@ -386,27 +409,7 @@ pub fn transcript_in(dir: &Path, agent_id: &str) -> Option<Vec<Step>> {
     let path = dir.join(format!("agent-{agent_id}.jsonl"));
     let text = std::fs::read_to_string(path).ok()?;
     let mut parser = Parser::new();
-    let mut steps: Vec<Step> = Vec::new();
-    let mut by_tool: std::collections::HashMap<String, usize> = std::collections::HashMap::new();
-    for line in text.lines() {
-        for e in parser.parse_line(line) {
-            match e.kind {
-                EngineEventKind::AssistantText { text, .. } => steps.push(Step { m: Some(text), ..Default::default() }),
-                EngineEventKind::ToolCall { id, name, input } => {
-                    by_tool.insert(id, steps.len());
-                    steps.push(Step { tool: Some(name), arg: Some(tool_arg(&input)), ..Default::default() });
-                }
-                EngineEventKind::ToolResult { tool_use_id, content, .. } => {
-                    if let Some(i) = by_tool.get(&tool_use_id) {
-                        steps[*i].res = Some(summary_of(&content));
-                        steps[*i].out = Some(clip_chars(&content, 20_000));
-                    }
-                }
-                _ => {}
-            }
-        }
-    }
-    Some(steps)
+    Some(steps_of(text.lines().flat_map(|line| parser.parse_line(line)).map(|e| e.kind)))
 }
 
 #[cfg(test)]
@@ -426,6 +429,18 @@ mod tests {
         std::fs::write(sub.join("agent-abc123.jsonl"), lines.iter().map(|l| l.to_string()).collect::<Vec<_>>().join("\n") + "\n").unwrap();
         std::fs::write(sub.join("agent-abc123.meta.json"), json!({"agentType": "Explore", "description": "Find the bug", "model": "haiku", "finished": false}).to_string()).unwrap();
         sub
+    }
+
+    #[test]
+    fn the_steps_of_a_runs_events_are_those_of_its_transcript() {
+        let dir = tempfile::tempdir().unwrap();
+        let sub = fixture(dir.path());
+        let text = std::fs::read_to_string(sub.join("agent-abc123.jsonl")).unwrap();
+        let mut parser = Parser::new();
+        let steps = steps_of(text.lines().flat_map(|line| parser.parse_line(line)).map(|e| e.kind).collect::<Vec<_>>());
+        assert_eq!(Some(&steps), transcript_in(&sub, "abc123").as_ref());
+        let told: Vec<_> = steps.iter().map(|s| (s.m.as_deref(), s.tool.as_deref(), s.arg.as_deref(), s.res.as_deref())).collect();
+        assert_eq!(told, [(Some("looking"), None, None, None), (None, Some("Grep"), Some("bug"), Some("2 lines"))]);
     }
 
     #[test]

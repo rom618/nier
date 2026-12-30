@@ -6,6 +6,16 @@ pub fn worker_name(engine: &str, worker_id: i64) -> String {
     format!("{prefix}{worker_id}")
 }
 
+pub fn run_name(engine: &str, run_id: i64) -> String {
+    let prefix = profile_of(engine).map_or(profile::FALLBACK_PREFIX, |p| p.name_prefix);
+    format!("{prefix}sub-{run_id}")
+}
+
+pub fn run_id_of(name: &str) -> Option<i64> {
+    let rest = name.strip_prefix(profile::FALLBACK_PREFIX)?;
+    rest.strip_prefix("sub-").or_else(|| rest.split_once("-sub-").map(|(_, id)| id))?.parse().ok()
+}
+
 pub struct MultiEngine {
     claude: Arc<dyn Engine>,
     pi: Arc<dyn Engine>,
@@ -104,6 +114,14 @@ impl Engine for MultiEngine {
         self.route(&handle.name).session_id(handle).await
     }
 
+    async fn applied(&self, handle: &WorkerHandle) -> Option<Applied> {
+        self.route(&handle.name).applied(handle).await
+    }
+
+    async fn process(&self, handle: &WorkerHandle) -> Option<u32> {
+        self.route(&handle.name).process(handle).await
+    }
+
     async fn context(&self, handle: &WorkerHandle, cwd: &Path) -> Option<ContextRead> {
         self.route(&handle.name).context(handle, cwd).await
     }
@@ -197,5 +215,10 @@ mod tests {
         assert_eq!(worker_name("codex", 4), "nier-codex-4");
         assert_eq!(worker_name("agy", 4), "nier-agy-4");
         assert_eq!(worker_name("unknown", 4), "nier-4");
+        for engine in ["claude-code", "pi", "codex", "agy"] {
+            assert_eq!(run_id_of(&run_name(engine, 12)), Some(12), "{engine}");
+            assert_eq!(run_id_of(&worker_name(engine, 12)), None, "{engine}");
+        }
+        assert_eq!(run_name("codex", 4), "nier-codex-sub-4");
     }
 }

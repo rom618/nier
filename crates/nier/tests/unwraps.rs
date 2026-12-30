@@ -17,6 +17,7 @@ const ALLOWED: &[(&str, usize)] = &[
     ("services/bugs.rs", 2),
     ("services/disk.rs", 12),
     ("services/pending.rs", 3),
+    ("services/rule_texts.rs", 1),
     ("services/side.rs", 1),
     ("services/transcripts.rs", 4),
     ("services/update.rs", 3),

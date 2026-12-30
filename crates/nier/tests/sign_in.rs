@@ -73,6 +73,21 @@ async fn send_status(caller: &SocketCaller, rate_limits: Option<Value>) {
 }
 
 #[tokio::test]
+async fn the_cost_figure_of_a_status_line_is_kept_with_an_api_key_and_never_with_a_subscription() {
+    for (sign_in, rows) in [(SIGNED_IN, 0_i64), (r#"echo '{"loggedIn": true, "authMethod": "api_key"}'"#, 1)] {
+        let (env, _tools) = env_with_claude(sign_in).await;
+        let caller = status_line(&env).await;
+        sqlx::query("UPDATE workers SET session_id = 'sess' WHERE id = 77").execute(&env.state.pool).await.unwrap();
+        read(&env).await;
+        let body = json!({"model_id": "claude-opus-5-5", "model_name": "Opus", "effort": "", "ctx_used": 10, "ctx_size": 100, "ctx_pct": 10.0, "cache_warm": false, "cache_expires_at": null, "cost_usd": 0.75});
+        let (s, v) = caller.call("POST", "/internal/status", Some(body)).await.unwrap();
+        assert_eq!(s, 200, "{v}");
+        let kept: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM engine_costs").fetch_one(&env.state.pool).await.unwrap();
+        assert_eq!(kept, rows);
+    }
+}
+
+#[tokio::test]
 async fn a_claude_sign_in_shows_the_limits_its_status_line_gave_and_keeps_them_over_a_restart() {
     let (env, _tools) = env_with_claude(SIGNED_IN).await;
     let caller = status_line(&env).await;
@@ -104,10 +119,10 @@ async fn a_claude_sign_in_shows_the_limits_its_status_line_gave_and_keeps_them_o
 
 #[tokio::test]
 async fn signed_out_an_api_key_and_no_limits_given_say_so_without_a_figure() {
-    for (body, kind, why) in [
-        ("echo '{\"loggedIn\": false, \"authMethod\": \"none\"}'; exit 1", "signed_out", "signed out: run `claude auth login`"),
-        ("echo '{\"loggedIn\": true, \"authMethod\": \"api_key\"}'", "api_key", "API key: paid by use, no limit to show"),
-        ("echo 'settings.json is not valid' >&2; exit 2", "failed", "could not be read: settings.json is not valid"),
+    for (body, kind, why, status) in [
+        ("echo '{\"loggedIn\": false, \"authMethod\": \"none\"}'; exit 1", "signed_out", "signed out: run `claude auth login`", "red"),
+        ("echo '{\"loggedIn\": true, \"authMethod\": \"api_key\"}'", "api_key", "API key: paid by use, no limit to show", "unknown"),
+        ("echo 'settings.json is not valid' >&2; exit 2", "failed", "could not be read: settings.json is not valid", "unknown"),
     ] {
         let (env, _tools) = env_with_claude(body).await;
         sqlx::query("INSERT INTO limit_readings (engine, window_key, used_pct, resets_at, read_at) VALUES ('claude', '7d', 10, 4000000000000, 1)").execute(&env.state.pool).await.unwrap();
@@ -121,7 +136,7 @@ async fn signed_out_an_api_key_and_no_limits_given_say_so_without_a_figure() {
             sqlx::query("DELETE FROM limit_readings").execute(&env.state.pool).await.unwrap();
         }
         let claude = read(&env).await;
-        assert_eq!((claude["accounts"][0]["state"]["kind"].as_str(), claude["why"].as_str(), claude["left_pct"].as_f64(), claude["status"].as_str()), (Some(kind), Some(why), None, Some("unknown")), "{claude}");
+        assert_eq!((claude["accounts"][0]["state"]["kind"].as_str(), claude["why"].as_str(), claude["left_pct"].as_f64(), claude["status"].as_str()), (Some(kind), Some(why), None, Some(status)), "{claude}");
         let left: i64 = sqlx::query_scalar("SELECT count(*) FROM limit_readings").fetch_one(&env.state.pool).await.unwrap();
         assert_eq!(left, i64::from(kind == "api_key"), "readings are deleted on a sign-out");
     }

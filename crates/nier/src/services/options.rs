@@ -3,6 +3,8 @@ use crate::config::{Config, UsageConfig};
 use crate::db::options::{self as q, OptionRow};
 use crate::engine::{EngineKind, profile};
 use crate::error::{ServiceError, ServiceResult};
+use crate::services::rule_texts::{self, Rule};
+use crate::services::rules;
 use crate::util::sync::lock;
 use serde::Serialize;
 use std::collections::HashMap;
@@ -13,6 +15,10 @@ const FORM: &str = "";
 const AUTO_ITEMS: &str = "auto-items";
 const USAGE: &str = "usage";
 const WARMING: &str = "warming";
+const CODING: &str = "coding";
+/// Heads the id of a coding rule asked about on its own, as one that came with an update.
+const NEW_CODING: &str = "coding-";
+const CODING_GROUP: &str = "Work";
 const WARMING_WITH_SOURCE: &str = "Keeps a paused conversation ready for up to 5 hours; uses a little quota, never when your limits are high or unknown";
 const AT_ONCE: &str = "applies at once";
 const NEW_ONLY: &str = "applies to new conversations, running ones go on";
@@ -24,6 +30,7 @@ enum Feature {
     Usage,
     Notifications,
     Warming,
+    Coding,
 }
 
 struct Entry {
@@ -37,7 +44,7 @@ struct Entry {
 }
 
 /// Only what exists is listed: a part built later enters here and is then new to every computer.
-static ENTRIES: [Entry; 7] = [
+static ENTRIES: [Entry; 8] = [
     Entry { id: AUTO_ITEMS, group: "Knowledge", name: "Automatic items", description: "What a reply asks of you is added to your list", when: AT_ONCE, feature: Feature::AutoItems },
     Entry { id: EngineKind::Codex.id(), group: "Engines", name: "Codex", description: "Run conversations with Codex", when: NEW_ONLY, feature: Feature::Engine(EngineKind::Codex) },
     Entry { id: "antigravity", group: "Engines", name: "Antigravity", description: "Run conversations with Antigravity", when: NEW_ONLY, feature: Feature::Engine(EngineKind::Agy) },
@@ -45,6 +52,7 @@ static ENTRIES: [Entry; 7] = [
     Entry { id: USAGE, group: "Usage", name: "Usage bar and Stats", description: "How much of your quota is used", when: AT_ONCE, feature: Feature::Usage },
     Entry { id: "notifications", group: "Comfort", name: "Desktop notifications", description: "A notice when a topic needs you or a reply stays unread", when: AT_ONCE, feature: Feature::Notifications },
     Entry { id: WARMING, group: "Comfort", name: "Keep conversations warm", description: "Keeps a paused conversation ready for up to 2 hours; uses a little quota, never when your limits are high or unknown", when: AT_ONCE, feature: Feature::Warming },
+    Entry { id: CODING, group: CODING_GROUP, name: "Coding", description: "Rules for coding work, chosen one by one", when: NEW_ONLY, feature: Feature::Coding },
 ];
 
 #[derive(Debug, Serialize, ToSchema)]
@@ -90,6 +98,7 @@ fn start(config: &Config, feature: Feature) -> Start {
         // A preference of each app, which the server never sees.
         Feature::Notifications => Start { existing: None, new: true },
         Feature::Warming => Start::same(true),
+        Feature::Coding => Start::same(false),
     }
 }
 
@@ -179,17 +188,39 @@ pub fn warming_on(state: &AppState) -> bool {
 pub async fn view(state: &AppState) -> ServiceResult<OptionsView> {
     let existing = q::existing_install(&state.pool).await?;
     let saved = q::list(&state.pool, FORM).await?;
-    let options = ENTRIES.iter().filter(|entry| listed(&state.config, entry.feature)).map(|entry| option_view(&state.config, entry, saved.iter().find(|row| row.id == entry.id), existing)).collect();
+    let mut options: Vec<OptionView> = ENTRIES.iter().filter(|entry| listed(&state.config, entry.feature)).map(|entry| option_view(&state.config, entry, saved.iter().find(|row| row.id == entry.id), existing)).collect();
+    // Coding is on when a rule is chosen: nothing of it is stored here.
+    let coding = rules::coding_on(state).await?;
+    options.iter_mut().filter(|o| o.id == CODING).for_each(|o| o.ticked = Some(coding));
+    options.extend(rules::new_coding(state).await?.into_iter().map(|rule| new_rule_view(&state.config, rule)));
     Ok(OptionsView { options })
 }
 
+fn new_rule_view(config: &Config, rule: &Rule) -> OptionView {
+    let unavailable = rules::unavailable(config, rule).map(|u| u.why);
+    OptionView { id: format!("{NEW_CODING}{}", rule.id), group: CODING_GROUP.into(), name: rule.title.clone(), description: rule.why.clone(), default: false, ticked: Some(false), shown: false, unavailable, set_by: None }
+}
+
 pub async fn save(state: &AppState, id: &str, ticked: Option<bool>) -> ServiceResult<OptionsView> {
+    if let Some(rule) = id.strip_prefix(NEW_CODING).and_then(|id| rule_texts::coding().iter().find(|r| r.id == id)) {
+        rules::set_coding(state, rule, ticked == Some(true)).await?;
+        return view(state).await;
+    }
     let entry = ENTRIES.iter().find(|entry| entry.id == id).ok_or(ServiceError::NotFound)?;
     if ticked == Some(true)
         && let Some(why) = unavailable(&state.config, entry.feature)
     {
         return Err(ServiceError::BadRequest(why));
     }
+    let ticked = match entry.feature {
+        Feature::Coding => {
+            if ticked == Some(false) {
+                rules::coding_off(state).await?;
+            }
+            None
+        }
+        _ => ticked,
+    };
     q::save(&state.pool, FORM, entry.id, ticked, None).await?;
     load(state).await;
     view(state).await

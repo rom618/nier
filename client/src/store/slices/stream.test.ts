@@ -31,6 +31,7 @@ describe("a new phone", () => {
   it("is announced in the window", () => {
     handleStream({ type: "phone", data: { name: "Phone" } });
     expect(store.getState().toast?.text).toBe("A phone was connected: Phone");
+    expect(store.getState().phoneJoined).toEqual({ name: "Phone" });
   });
 });
 

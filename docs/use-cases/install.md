@@ -4,7 +4,7 @@ A machine that does not build Nier itself runs `install.sh`: it downloads the re
 systemd units, writes `nier.env`, trusts the Nier folders in Claude Code, and optionally adds the
 desktop launcher and the MCP server. Running it again changes nothing that is already right. After
 the first install, versions change through `nier update apply` or the Update button.
-`install.sh uninstall` takes the program away again and keeps the conversations.
+`install.sh uninstall` takes the program and its caches away again and keeps your data.
 On Windows `install.ps1` downloads the release and `nier setup` does the rest (UC-install-19 and
 following; [setup](../setup.md#windows)).
 
@@ -70,8 +70,9 @@ following; [setup](../setup.md#windows)).
 - UC-install-24 Uninstall: `install.sh uninstall` stops and disables the units that are links into
   `~/.local/lib/nier` (the mirror push included), removes those links, the launcher with the
   installer's marker, the icons and `~/.local/bin` links that lead into the folder, the user-scope
-  MCP server that runs `~/.local/bin/nier`, then the folder. `nier.env` and the data folders stay.
-  A second run changes nothing and exits 0.
+  MCP server that runs `~/.local/bin/nier`, the desktop window's folders (`app.nier.client` in
+  `~/.local/share`, `~/.cache` and `~/.config`), then the folder. `nier.env` and the data folders stay.
+  The last line says what is kept and where. A second run changes nothing and exits 0.
 - UC-install-25 Programs running from `~/.local/lib/nier` (the desktop window, `nier mcp`) are
   ended; no other program is. `uninstall --dry-run` prints `would: ...` and changes nothing.
 - UC-install-26 Uninstall and what is not the installer's: a launcher without the marker, a file or
@@ -82,8 +83,9 @@ following; [setup](../setup.md#windows)).
 - UC-install-29 Uninstall refuses a `NIER_UPDATE_DIR` that is relative, holds the home folder or
   holds no release, before changing anything.
 - UC-install-30 Uninstall removes the copy of the program that the server made in
-  `~/.cache/nier/bin` and nothing else there, then names each thing it leaves that exists, one
-  `left:` line each: the cache, the folders of the desktop window, the copies of `~/.claude.json`.
+  `~/.cache/nier/bin`, and the whole of `~/.cache/nier` when no file is left in it: a work folder or
+  a repository clone that holds a file stays, it may hold work found nowhere else. It then names each
+  thing it leaves that exists, one `left:` line each: the cache, the copies of `~/.claude.json`.
 
 ## Windows
 
@@ -103,8 +105,10 @@ following; [setup](../setup.md#windows)).
   same advice.
 - UC-install-22 Wrong sha256: nothing is installed.
 - UC-install-23 Uninstall (Settings > Apps or `nier setup uninstall`): Nier and its agents' terminals
-  are stopped and what install added is removed; the data folders stay. `--purge` removes them, and
-  the desktop client's web view data (`%LOCALAPPDATA%\app.nier.client`).
+  are stopped and what install added is removed, with the desktop client's web view data
+  (`%LOCALAPPDATA%\app.nier.client`), the copy of the program in `.cache\nier\bin` and, when no
+  file is left in it, `.cache\nier`. The data folders stay and the last line says which; `--purge`
+  removes them.
   A program still running from a release stops the removal of the programs, with its folder named.
 
 

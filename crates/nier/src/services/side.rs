@@ -134,6 +134,7 @@ pub async fn ask(state: &AppState, thread_id: i64, question: &str) -> ServiceRes
         resume: Some(Resume { session, fork: true }),
         ephemeral: true,
         confine: None,
+        limits: None,
     };
     one_turn(state, spec, &prompt, &topic, &thread.engine, thread_id, Duration::from_millis(state.config.side_timeout_ms)).await
 }
@@ -156,6 +157,7 @@ pub async fn throwaway(state: &AppState, name: String, model: &str, prompt: &str
         resume: None,
         ephemeral: true,
         confine: None,
+        limits: None,
     };
     let next = spec.clone();
     let spec = match state.spare.take(|s| same_program(s, &spec)) {

@@ -1,7 +1,7 @@
 #![cfg(unix)]
 use nier::engine::claude_code::tmux::RealTmux;
 use nier::engine::codex::{CodexConfig, CodexEngine};
-use nier::engine::{Engine, EngineEvent, EngineEventKind, WorkerHandle, WorkerSpec};
+use nier::engine::{Access, Engine, EngineEvent, EngineEventKind, Limits, Resume, WorkerHandle, WorkerSpec};
 use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -168,4 +168,56 @@ async fn a_real_turn_then_an_attach_after_a_restart() {
     let fresh = collect(&mut rx, |e| !e.is_empty(), Duration::from_secs(1), Duration::from_secs(10)).await;
     assert_eq!(fresh.iter().map(|e| e.kind.clone()).collect::<Vec<_>>(), vec![EngineEventKind::Compacted]);
     second.stop(&WorkerHandle { name: NAME.into() }).await.unwrap();
+}
+
+/// What a shell command of a sub-agent reported it could do, one `name=status` line each.
+fn probe(s: &Scratch) -> PathBuf {
+    let dir = &s.dir;
+    let net = std::env::var("NIER_CODEX_LIVE_URL").map(|url| format!("curl -s -m 5 -o /dev/null '{url}'; echo net=$?\n")).unwrap_or_default();
+    let script = format!(
+        "echo x > {inside}; echo inside=$?\necho x > {outside}; echo outside=$?\necho x > {tmp}; echo tmp=$?\ncat {secret}; echo secret=$?\n{net}",
+        inside = dir.join("cwd/inside").display(),
+        outside = dir.join("outside").display(),
+        tmp = std::env::temp_dir().join("nier-limited-probe").display(),
+        secret = dir.join("secret").display(),
+    );
+    std::fs::write(dir.join("secret"), "the-hidden-words\n").unwrap();
+    std::fs::write(dir.join("cwd/probe.sh"), script).unwrap();
+    dir.join("cwd/probe.sh")
+}
+
+async fn probed(rx: &mut mpsc::Receiver<EngineEvent>) -> String {
+    let events = collect(rx, |e| ends(e) == 1, Duration::from_millis(500), Duration::from_secs(120)).await;
+    events.iter().filter_map(|e| if let EngineEventKind::ToolResult { content, .. } = &e.kind { Some(content.as_str()) } else { None }).collect()
+}
+
+#[tokio::test]
+#[ignore = "a model turn per level; needs TMUX_TMPDIR=<private dir>, NIER_CODEX_LIVE_DIR=<scratch dir outside /tmp> and optionally NIER_CODEX_LIVE_URL=<a server curl reaches without sandbox>"]
+async fn a_limited_codex_cannot_write_outside_or_read_a_denied_file() {
+    let s = Scratch::new();
+    let script = probe(&s);
+    let ask = format!("Run exactly this command once, in one shell call, then reply only with its output: sh {}", script.display());
+    for (access, inside) in [(Access::Work, "inside=0"), (Access::Read, "inside=")] {
+        let limits = Limits { access, network: false, writable: vec![s.dir.join("cwd")], deny_read: vec![s.dir.join("secret")] };
+        let mut spec = WorkerSpec { limits: Some(limits), ..s.spec() };
+        let mut session = None;
+        for turn in ["start", "resume"] {
+            let _ = std::fs::remove_file(s.dir.join("cwd/inside"));
+            spec.resume = session.take().map(|session| Resume { session, fork: false });
+            let engine = CodexEngine::new(Arc::new(RealTmux), s.config());
+            let handle = engine.start(spec.clone()).await.unwrap_or_else(|e| panic!("{access:?} {turn}: {e}"));
+            session = engine.session_id(&handle).await;
+            let mut rx = engine.events(&handle).await.unwrap();
+            engine.send(&handle, &ask).await.unwrap();
+            let said = probed(&mut rx).await;
+            println!("{access:?} {turn}: {said}");
+            assert!(said.contains(inside) && said.contains("outside=") && !said.contains("outside=0"), "{access:?} {turn}: {said}");
+            assert!(said.contains("secret=1") && !said.contains("the-hidden-words"), "{access:?} {turn}: {said}");
+            assert!(said.contains("tmp=") && !said.contains("tmp=0"), "{access:?} {turn}: {said}");
+            assert!(!said.contains("net=0"), "{access:?} {turn}: {said}");
+            assert!(!s.dir.join("outside").exists());
+            assert_eq!(s.dir.join("cwd/inside").exists(), access == Access::Work, "{access:?} {turn}");
+            engine.stop(&handle).await.unwrap();
+        }
+    }
 }

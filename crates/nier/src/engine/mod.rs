@@ -4,6 +4,8 @@ pub mod codex;
 pub mod common;
 pub mod fake;
 pub mod kind;
+pub mod limits;
+pub mod list_prices;
 pub mod multi;
 pub mod parse;
 pub mod pi;
@@ -16,6 +18,7 @@ use std::path::{Path, PathBuf};
 use tokio::sync::mpsc;
 
 pub use kind::EngineKind;
+pub use limits::{Access, Limits};
 pub use profile::{EngineProfile, profile_of};
 
 pub fn transcript_parser(engine: &str) -> Option<Box<dyn parse::LineParser + Send>> {
@@ -85,6 +88,10 @@ pub enum EngineError {
     NotReady(u64),
     #[error("handoff file was not written")]
     HandoffMissing,
+    #[error("the sandbox asked is not in force: {0}")]
+    NoSandbox(String),
+    #[error("signed out: {0}")]
+    SignedOut(String),
 }
 
 pub type EngineResult<T> = Result<T, EngineError>;
@@ -106,6 +113,8 @@ pub struct WorkerSpec {
     pub ephemeral: bool,
     /// Rules refused to this worker, which also writes files only in its working directories.
     pub confine: Option<Vec<String>>,
+    /// `None` for a conversation.
+    pub limits: Option<Limits>,
 }
 
 pub const RULES_FILE: &str = "rules.md";
@@ -179,8 +188,17 @@ pub enum FailKind {
 pub fn fail_kind_of_start(error: &EngineError) -> FailKind {
     match error {
         EngineError::Failed(_) | EngineError::NoWorker(_) | EngineError::StartBlocked | EngineError::NotReady(_) => FailKind::StartFailed,
+        EngineError::NoSandbox(_) => FailKind::NoSandbox,
+        EngineError::SignedOut(_) => FailKind::SignedOut,
         EngineError::HandoffMissing => FailKind::Other,
     }
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct MeterWindow {
+    pub minutes: i64,
+    pub used_pct: f64,
+    pub resets_at: Option<i64>,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -192,6 +210,8 @@ pub enum EngineEventKind {
     ToolResult { tool_use_id: String, content: String, is_error: bool },
     ShellOutput { stdout: String, stderr: String, cwd: Option<String> },
     Usage { model: String, input: i64, cache_write: i64, cache_read: i64, output: i64, message_id: String },
+    /// What the engine says of the account's plan and limits; never written as an event.
+    Limits { plan: Option<String>, windows: Vec<MeterWindow> },
     Compacted,
     TurnEnd,
     Notice { text: String },
@@ -244,6 +264,14 @@ pub struct SessionRead {
     pub last_ts: Option<i64>,
 }
 
+/// What an engine said it applied when it started.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Applied {
+    /// The permission profile it took that was not the one asked.
+    pub managed_profile: Option<String>,
+    pub network: Option<bool>,
+}
+
 #[async_trait]
 pub trait Engine: Send + Sync {
     fn capabilities(&self, engine: &str) -> &'static [&'static str] {
@@ -281,6 +309,14 @@ pub trait Engine: Send + Sync {
     async fn stop(&self, handle: &WorkerHandle) -> EngineResult<()>;
     async fn alive(&self, handle: &WorkerHandle) -> bool;
     async fn session_id(&self, handle: &WorkerHandle) -> Option<String>;
+    /// `None` from an engine that says nothing about it.
+    async fn applied(&self, _handle: &WorkerHandle) -> Option<Applied> {
+        None
+    }
+    /// The process at the root of what the worker runs, where the engine knows it.
+    async fn process(&self, _handle: &WorkerHandle) -> Option<u32> {
+        None
+    }
     async fn context(&self, _handle: &WorkerHandle, _cwd: &Path) -> Option<ContextRead> {
         None
     }
@@ -301,6 +337,8 @@ mod tests {
             assert_eq!(fail_kind_of_start(&error), FailKind::StartFailed, "{error}");
         }
         assert_eq!(fail_kind_of_start(&EngineError::HandoffMissing), FailKind::Other);
+        assert_eq!(fail_kind_of_start(&EngineError::NoSandbox("x".into())), FailKind::NoSandbox);
+        assert_eq!(fail_kind_of_start(&EngineError::SignedOut("x".into())), FailKind::SignedOut);
         assert_eq!(serde_json::to_value(FailKind::ModelUnknown).unwrap(), serde_json::json!("model_unknown"));
     }
 

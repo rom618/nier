@@ -8,6 +8,7 @@ import { SlotBar } from "./components/SlotBar";
 import { MetaMenu } from "./components/MetaMenu";
 import { MoveSheet } from "./components/MoveSheet";
 import { SplitSheet } from "./components/SplitSheet";
+import { Rules } from "./components/Rules";
 import { Settings } from "./components/Settings";
 import { ClosedModal } from "./components/ClosedList";
 import { Viewers } from "./components/FilePreview";
@@ -101,7 +102,7 @@ export function App() {
         </div>
       )}
       <main>
-        {view === "chat" ? <ChatScreen /> : view === "stats" ? <Stats /> : view === "reader" ? <Reader /> : view === "settings" ? <Settings /> : view === "roadmap" ? <Roadmap /> : <Sort />}
+        {view === "chat" ? <ChatScreen /> : view === "stats" ? <Stats /> : view === "reader" ? <Reader /> : view === "settings" ? <Settings /> : view === "roadmap" ? <Roadmap /> : view === "rules" ? <Rules /> : <Sort />}
       </main>
       {mobile && <SlotBar />}
       {(modal === "switcher" || modal === "newTopic") && <Switcher naming={modal === "newTopic"} />}

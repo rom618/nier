@@ -138,6 +138,8 @@ fn unwrap_block(block: &[&str], width: usize) -> String {
     lines.join("\n").trim().to_string()
 }
 
+const SUMMARY_MARK: &str = "·\u{a0}summary";
+
 /// The assistant text drawn above an open `Ask · ` dialog, which Claude Code writes to its transcript only after the question is answered.
 pub fn text_above_dialog(pane: &str) -> Option<String> {
     let lines: Vec<&str> = pane.lines().collect();
@@ -159,7 +161,7 @@ pub fn text_above_dialog(pane: &str) -> Option<String> {
     while start > 0 && blocks[start - 1][0].starts_with("● ") && !is_tool_block(&blocks[start - 1]) && !is_background_notice(&blocks[start - 1]) {
         start -= 1;
     }
-    let text = blocks[start..end].iter().map(|b| unwrap_block(b, width)).filter(|t| !t.is_empty()).collect::<Vec<_>>().join("\n\n");
+    let text = blocks[start..end].iter().map(|b| unwrap_block(b, width).trim_end_matches(SUMMARY_MARK).trim_end().to_string()).filter(|t| !t.is_empty()).collect::<Vec<_>>().join("\n\n");
     (!text.is_empty()).then_some(text)
 }
 
@@ -211,11 +213,18 @@ mod tests {
 
     #[test]
     fn the_text_above_a_dialog_is_read_from_real_panes() {
-        for name in ["preface-dialog-open", "preface-hook-holding"] {
+        for name in ["preface-dialog-open", "preface-hook-holding", "preface-tabs", "preface-single", "preface-scrolled"] {
             let pane = fixture(&format!("{name}.txt"));
             assert!(dialog_shown(&pane), "{name}");
             assert_eq!(text_above_dialog(&pane).unwrap(), fixture(&format!("{name}.expected.txt")), "{name}");
         }
+    }
+
+    #[test]
+    fn a_dialog_with_tools_between_the_last_text_and_it_has_no_text_above() {
+        let pane = fixture("preface-none.txt");
+        assert!(dialog_shown(&pane));
+        assert_eq!(text_above_dialog(&pane), None);
     }
 
     #[test]

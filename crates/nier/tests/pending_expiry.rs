@@ -524,9 +524,26 @@ async fn an_early_answer_whose_hook_never_comes_back_is_said_and_no_longer_kept(
     pending::answer(&r.state, form, AnswerIn { answers: Some([("Pick a color?".to_string(), "Blue".to_string())].into()), ..Default::default() }, "sess").await.unwrap();
     pending::expire_unheld(&r.state).await.unwrap();
     pending::expire_unheld(&r.state).await.unwrap();
+    let answers = |t: &str| t.contains(&format!("Answers to question #{form}: 1: Blue"));
+    let shown = |events: &[Value], kind: &str| events.iter().filter(|e| e["kind"] == kind && e["body"]["text"].as_str().is_some_and(answers)).count();
+    common::wait_for("the agent's reply to the answers", async || shown(&env.events(r.thread).await, "assistant_text") > 0).await;
+    env.settle(r.thread).await;
     let events = env.events(r.thread).await;
     let wanted = nier::services::pending_answer::undelivered_notice("Run Bash: make deploy");
     assert_eq!(notices(&events).iter().filter(|n| **n == wanted).count(), 1, "{:?}", notices(&events));
-    assert_eq!(events.iter().filter(|e| e["body"]["text"].as_str().is_some_and(|t| t.contains(&format!("Answers to question #{form}: 1: Blue")))).count(), 1);
+    assert_eq!(shown(&events, "user_text"), 1);
+    assert_eq!(env.engine.sent(&format!("nier-{}", r.worker)).iter().filter(|t| answers(t)).count(), 1);
     assert!(pq::list_early(&env.state.pool).await.unwrap().is_empty());
+}
+
+#[tokio::test]
+async fn a_hook_back_after_its_answers_went_as_a_message_does_not_give_them_a_second_time() {
+    let env = common::env().await;
+    let r = cut_by_a_restart(&env, "question", &pending::ask_form(&form_asked("h1")).unwrap()).await;
+    pending::answer(&r.state, r.id, AnswerIn { answers: Some([("Pick a color?".to_string(), "Blue".to_string())].into()), ..Default::default() }, "sess").await.unwrap();
+    pending::expire_unheld(&r.state).await.unwrap();
+    env.wait_sent(&format!("nier-{}", r.worker), 3).await;
+    let decision = asks_again(&r, form_asked("h1")).await;
+    assert!(!decision.allow && decision.updated_input.is_none(), "{decision:?}");
+    assert_eq!(decision.message.as_deref(), Some(nier::services::pending_answer::ALREADY_SENT));
 }

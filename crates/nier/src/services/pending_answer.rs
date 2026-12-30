@@ -10,6 +10,7 @@ use serde_json::{Value, json};
 
 /// How long a permission hook keeps trying to reach Nier again (a restart), and how long a restarted Nier waits for it before expiring what it held.
 pub const HOOK_RECONNECT: std::time::Duration = std::time::Duration::from_secs(120);
+pub const ALREADY_SENT: &str = "The person's answers to these questions were already sent to you as a message.";
 pub const WHY_NOT_ASKED_AGAIN: &str = "the agent did not ask again after Nier restarted";
 
 pub fn held_by_hook(row: &PendingRow) -> bool {
@@ -53,7 +54,11 @@ pub async fn send_form(state: &AppState, row: &PendingRow, payload: &Value, a: &
         tracing::warn!(error = %e, pending_id = row.id, "the question dialog was not closed before the answers were sent");
     }
     let (paste, context) = form_answers_paste(row.id, payload, a);
-    state.send_answer(row.thread_id, paste.as_deref(), &context).await.is_ok()
+    let sent = state.send_answer(row.thread_id, paste.as_deref(), &context).await.is_ok();
+    if sent && let Err(e) = q::set_sent_as_message(&state.pool, row.id).await {
+        tracing::warn!(error = %e, pending_id = row.id, "answers sent as a message were not marked");
+    }
+    sent
 }
 
 async fn remember_rules(state: &AppState, thread_id: i64, payload: &Value) -> ServiceResult<()> {
@@ -78,6 +83,9 @@ pub async fn answer_for(state: &AppState, worker_id: i64, hook_id: &str) -> Serv
     tracing::info!(target: "applog", component = "pending", thread = row.thread_id, worker = worker_id, pending = row.id, first, "early answer handed to its hook");
     if stored.get("overtaken").is_some() {
         return Ok(Some(takeover_decision(stored["seen"] != json!(false))));
+    }
+    if stored["sent_as_message"] == json!(true) {
+        return Ok(Some(Decision { allow: false, message: Some(ALREADY_SENT.into()), ..Default::default() }));
     }
     let a: AnswerIn = serde_json::from_value(stored).map_err(|e| ServiceError::Internal(e.to_string()))?;
     let payload: Value = serde_json::from_str(&row.payload_json).unwrap_or(Value::Null);

@@ -10,6 +10,10 @@ export function activeOf(a: SubAgent, now: number): number {
   return (a.active_ms + open) / 1000;
 }
 
+export function answeredBy(a: SubAgent): string | null {
+  return a.answered_by && !a.answered_by.includes(a.model) ? a.answered_by : null;
+}
+
 export function agentTimeTitle(a: SubAgent, now: number): string {
   const turns = `${a.turns} turn${a.turns === 1 ? "" : "s"}`;
   return [
@@ -27,7 +31,7 @@ export interface AgentNode {
 }
 
 export function runs(node: AgentNode): boolean {
-  return node.a.state === "running" || node.children.some(runs);
+  return node.a.state === "running" || node.a.state === "queued" || node.children.some(runs);
 }
 
 export function buildTree(agents: SubAgent[]): AgentNode[] {

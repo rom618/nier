@@ -298,7 +298,7 @@ async fn migrate_topic(state: &AppState, opts: &Opts, log: &mut Log, t: &q::Topi
     let old = PathBuf::from(&t.folder);
     let areas = topic_files::Areas::of_default(&state.config, t.id);
     let new = areas.folder.clone();
-    if t.folder == new.to_string_lossy() {
+    if worktrees::real(&old) == worktrees::real(&new) {
         return Ok(TopicResult::Skipped);
     }
     let base = old.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
@@ -440,7 +440,7 @@ fn memory_moves(state: &AppState, legacy: &Path, map: &HashMap<String, Target>, 
             map.iter().find(|(name, _)| [legacy.to_path_buf(), worktrees::real(legacy)].iter().any(|at| project_dir_name(&at.join(name)) == dir)).map(|(_, t)| t.new_root.clone())
         };
         let Some(new_cwd) = from_sessions.or_else(from_name) else { continue };
-        let target = project_dir_name(&new_cwd);
+        let target = project_dir_name(&worktrees::real(&new_cwd));
         if target != dir {
             out.push((dir, target));
         }
@@ -450,12 +450,12 @@ fn memory_moves(state: &AppState, legacy: &Path, map: &HashMap<String, Target>, 
 
 async fn orphans(state: &AppState, opts: &Opts, log: &mut Log, found: &[crate::services::transcripts::Found], map: &mut HashMap<String, Target>) -> ServiceResult<()> {
     let legacy = legacy_dir(&state.config)?;
-    let mut counts: BTreeMap<String, usize> = BTreeMap::new();
+    let (mut counts, folders) = (BTreeMap::<String, usize>::new(), crate::services::transcripts::Folders::of_topics(&state.pool).await?);
     for f in found {
         let Some(cwd) = f.start_cwd.as_deref() else { continue };
         let Ok(rel) = worktrees::real(Path::new(cwd)).strip_prefix(worktrees::real(legacy)).map(Path::to_path_buf) else { continue };
         let Some(name) = rel.components().next().map(|c| c.as_os_str().to_string_lossy().into_owned()) else { continue };
-        if legacy.join(&name).exists() || q::topic_by_folder_prefix(&state.pool, &legacy.join(&name).to_string_lossy()).await?.is_some() {
+        if legacy.join(&name).exists() || crate::services::transcripts::topic_for_cwd(&legacy.join(&name).to_string_lossy(), &folders).is_some() {
             continue;
         }
         let n = counts.entry(name).or_insert(0);
@@ -543,7 +543,7 @@ pub async fn run(state: &AppState, procs: &dyn ProcessLister, opts: &Opts) -> Se
             log.push(format!("IMPORT {n} new folders"));
         }
     }
-    let mut topics: Vec<q::TopicRow> = q::list_topics(&state.pool).await?.into_iter().filter(|t| Path::new(&t.folder).parent() == Some(legacy)).collect();
+    let mut topics: Vec<q::TopicRow> = q::list_topics(&state.pool).await?.into_iter().filter(|t| Path::new(&t.folder).parent().is_some_and(|p| worktrees::real(p) == worktrees::real(legacy))).collect();
     topics.sort_by_key(|t| t.id);
     if let Some(only) = &opts.only {
         topics.retain(|t| &t.name == only || Path::new(&t.folder).file_name().is_some_and(|n| n.to_string_lossy() == *only));

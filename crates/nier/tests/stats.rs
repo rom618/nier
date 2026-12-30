@@ -22,7 +22,8 @@ impl JsonApi for FakeSource {
         }
         if path == "/api/statusline" {
             return Ok(json!({"pool": {"accounts": [
-                {"name": "Account A", "fiveHour": {"usedPct": 40.04, "resetAt": "2026-11-30T11:20:00.000Z"}, "sevenDay": {"usedPct": 97, "resetAt": "2026-11-30T22:00:00.000Z"}}
+                {"name": "Account A", "fiveHour": {"usedPct": 40.04, "resetAt": "2026-11-30T11:20:00.000Z"}, "sevenDay": {"usedPct": 97, "resetAt": "2026-11-30T22:00:00.000Z"}},
+                {"name": "Account B"}
             ]}}));
         }
         if path.starts_with("/api/agent/usage/totals?account=Account%20A&") {
@@ -302,12 +303,32 @@ async fn without_a_usage_source_stats_and_cost_count_the_tokens_of_nier_itself()
 }
 
 #[tokio::test]
+async fn a_sub_agent_of_a_nier_conversation_adds_to_its_topic_day_and_model() {
+    let env = common::env_with(|c| c.usage = nier::config::UsageConfig::None).await;
+    let thread = env.new_thread("garden").await;
+    let now = nier::db::now_ms();
+    record(&env, thread, 1, now, "session-garden", "claude-opus-5-5", [100, 0, 0, 0]).await;
+    for (id, agent, origin) in [(1, "a1", "nier"), (2, "a2", "terminal")] {
+        sqlx::query("INSERT INTO transcripts (id, engine, session_id, agent_id, path, origin, state, topic_id, thread_id, started, scanned) VALUES (?, 'claude-code', 'session-garden', ?, '', ?, 'linked', (SELECT topic_id FROM threads WHERE id = ?), ?, ?, ?)")
+            .bind(id).bind(agent).bind(origin).bind(thread).bind(thread).bind(now).bind(now).execute(&env.state.pool).await.unwrap();
+        sqlx::query("INSERT INTO file_usage (transcript_id, slot, model, input, cache_write, cache_read, output) VALUES (?, ?, 'claude-sonnet-5-6', 40, 1, 7, 2)").bind(id).bind(now - now % 600_000).execute(&env.state.pool).await.unwrap();
+    }
+    let (s, v) = env.call("GET", "/api/stats", None).await;
+    assert_eq!(s, 200, "{v}");
+    let claude = &v["page"]["groups"][0];
+    assert_eq!((claude["tokens"].as_i64(), claude["cache_read_tokens"].as_i64(), claude["days"][6]["tokens"].as_i64()), (Some(143), Some(7), Some(143)), "a terminal session is left out: {claude}");
+    assert_eq!(claude["topics"][0]["models"][1]["tokens"].as_i64(), Some(43));
+}
+
+#[tokio::test]
 async fn the_token_query_reads_the_usage_records_by_their_index() {
     let env = common::env().await;
     let sql = sqlx::AssertSqlSafe(format!("EXPLAIN QUERY PLAN {}", nier::db::warmups::TOKENS_BY_DAY));
     let plan: Vec<(i64, i64, i64, String)> = sqlx::query_as(sql).bind(0_i64).bind(None::<i64>).bind(0_i64).bind(0_i64).fetch_all(&env.state.pool).await.unwrap();
     let plan: Vec<String> = plan.into_iter().map(|row| row.3).collect();
-    assert!(plan.iter().any(|line| line.starts_with("SEARCH e USING INDEX events_usage")), "{plan:?}");
+    for index in ["SEARCH e USING INDEX events_usage", "SEARCH f USING INDEX file_usage_slot"] {
+        assert!(plan.iter().any(|line| line.starts_with(index)), "{plan:?}");
+    }
 }
 
 const MIDNIGHT_SINCE: [f64; 7] = [20.0, 18.0, 15.0, 9.0, 9.5, 4.0, 1.0];
@@ -458,4 +479,208 @@ async fn an_engine_tab_holds_no_one_two_or_six_accounts() {
             assert_eq!(g["outside"].as_array().unwrap().len(), 2);
         }
     }
+}
+
+/// The answers of a meter, as given: the month ledger, the live status line and the account settings (None: refused).
+struct MeterAnswers {
+    ledger: Value,
+    statusline: Value,
+    settings: Arc<Mutex<Option<Value>>>,
+}
+
+#[async_trait]
+impl JsonApi for MeterAnswers {
+    async fn get(&self, path: &str) -> Result<Value, String> {
+        if path == "/api/statusline" {
+            return Ok(self.statusline.clone());
+        }
+        if path.starts_with("/api/agent/ledger") {
+            return Ok(self.ledger.clone());
+        }
+        if path == "/api/agent/accounts" {
+            return self.settings.lock().unwrap().clone().ok_or_else(|| "the source answered 403".into());
+        }
+        Ok(json!({"sessions": [], "accounts": []}))
+    }
+}
+
+async fn meter_env(ledger: Value, statusline: Value) -> common::Env {
+    meter_env_with(ledger, statusline, None).await
+}
+
+async fn meter_env_with(ledger: Value, statusline: Value, settings: Option<Value>) -> common::Env {
+    let mut env = common::env().await;
+    env.state.usage = Arc::new(Meter::new(Arc::new(MeterAnswers { ledger, statusline, settings: Arc::new(Mutex::new(settings)) })));
+    env
+}
+
+fn ledger_of(names: &[&str]) -> Value {
+    let account = |name: &&str| json!({"account": name, "month": {"capacityPoints": 400.0, "usedPoints": 40.0, "end": 4_000_000_000_000_i64}, "runningWindow": {"usedPct": 20, "resetAt": 4_000_000_000_000_i64}});
+    json!({"accounts": names.iter().map(account).collect::<Vec<_>>()})
+}
+
+fn live(name: &str, five: f64, week: f64) -> Value {
+    json!({"name": name, "fiveHour": {"usedPct": five, "resetAt": "2096-11-30T11:20:00.000Z"}, "sevenDay": {"usedPct": week, "resetAt": "2096-12-02T22:00:00.000Z"}})
+}
+
+#[tokio::test]
+async fn the_accounts_are_those_of_both_answers_and_one_that_cannot_serve_is_shown_and_not_counted() {
+    let env = meter_env(ledger_of(&["Nova", "Vega"]), json!({"pool": {"live": 2, "total": 3, "accounts": [live("Nova", 10.0, 40.0), live("Lyra", 100.0, 30.0)]}})).await;
+    let (s, v) = env.call("GET", "/api/usage", None).await;
+    assert_eq!(s.as_u16(), 200, "{v}");
+    let engine = &v["engines"][0];
+    let shown: Vec<_> = engine["accounts"].as_array().unwrap().iter().map(|a| (a["name"].as_str().unwrap(), a["state"]["kind"].as_str().unwrap(), a["windows"].as_array().unwrap().len())).collect();
+    assert_eq!(shown, [("Nova", "read", 3), ("Vega", "not_serving", 0), ("Lyra", "read", 2)], "{engine}");
+    let out: Vec<_> = engine["out"].as_array().unwrap().iter().map(|a| (a["name"].as_str().unwrap(), a["reason"]["kind"].as_str().unwrap(), a["until"].as_i64().is_some())).collect();
+    assert_eq!(out, [("Vega", "not_serving", false), ("Lyra", "limit", true)], "{engine}");
+    assert_eq!((engine["left_pct"].as_f64(), engine["none_available"].as_bool(), engine["status"].as_str()), (Some(60.0), Some(false), Some("amber")), "{engine}");
+}
+
+#[tokio::test]
+async fn an_account_paused_or_closed_on_the_meter_is_left_out_and_one_that_stopped_by_itself_stays() {
+    let ledger = ledger_of(&["Nova", "Vega", "Lyra", "Orion"]);
+    let statusline = json!({"pool": {"live": 1, "total": 3, "accounts": [live("Nova", 10.0, 40.0)]}});
+    let settings = json!({"accounts": [
+        {"name": "Nova", "paused": false, "closed": false},
+        {"name": "Vega", "paused": true, "closed": false},
+        {"name": "Lyra", "paused": false, "closed": true},
+        {"name": "Orion", "paused": false, "closed": false}
+    ]});
+    let names = |v: &Value, list: &str| v["engines"][0][list].as_array().unwrap().iter().map(|a| a["name"].as_str().unwrap().to_string()).collect::<Vec<_>>();
+    let env = meter_env_with(ledger.clone(), statusline.clone(), Some(settings)).await;
+    let (_, v) = env.call("GET", "/api/usage", None).await;
+    assert_eq!((names(&v, "accounts"), names(&v, "out")), (vec!["Nova".to_string(), "Orion".into()], vec!["Orion".to_string()]), "{v}");
+
+    let env = meter_env_with(ledger, statusline, None).await;
+    let (s, v) = env.call("GET", "/api/usage", None).await;
+    assert_eq!((s.as_u16(), names(&v, "out")), (200, vec!["Vega".to_string(), "Lyra".into(), "Orion".into()]), "without the settings nothing is hidden: {v}");
+}
+
+#[tokio::test]
+async fn the_gemini_and_codex_accounts_of_the_meter_get_their_own_engine() {
+    let week = |used: Value, reset: &str| json!({"usedPct": used, "resetAt": reset});
+    let none = json!({"usedPct": null, "resetAt": null});
+    let account = |name: &str, kind: &str, five: &Value, seven: Value| json!({"name": name, "kind": kind, "paused": false, "closed": false, "suspended": null, "fiveHour": five, "sevenDay": seven});
+    let far = "2096-12-02T22:00:00.000Z";
+    let mut paused = account("Orion", "codex", &none, week(json!(5), far));
+    paused["paused"] = json!(true);
+    let mut suspended = account("Rigel", "codex", &none, week(json!(5), far));
+    suspended["suspended"] = json!({"reason": "terms", "since": null});
+    let settings = json!({"accounts": [
+        account("Nova", "claude", &none, week(json!(40), far)),
+        account("Lyra", "gemini", &none, week(json!(25), far)),
+        account("Vega", "codex", &week(json!(10), far), week(json!(30), far)),
+        account("Deneb", "codex", &none, week(json!(null), "2020-01-01T00:00:00.000Z")),
+        paused,
+        suspended,
+        account("Local", "local", &none, none.clone())
+    ]});
+    let env = meter_env_with(ledger_of(&["Nova"]), json!({"pool": {"accounts": [live("Nova", 10.0, 40.0)]}}), Some(settings)).await;
+    let (_, v) = env.call("GET", "/api/usage", None).await;
+    let engines: Vec<_> = v["engines"].as_array().unwrap().iter().map(|e| (e["key"].as_str().unwrap(), e["from"].as_str().unwrap(), e["left_pct"].as_f64(), e["accounts"].as_array().unwrap().iter().map(|a| a["name"].as_str().unwrap()).collect::<Vec<_>>())).collect();
+    assert_eq!(engines, [
+        ("claude", "proxy", Some(60.0), vec!["Nova"]),
+        ("codex", "proxy", Some(170.0), vec!["Vega", "Deneb", "Rigel"]),
+        ("antigravity", "proxy", Some(75.0), vec!["Lyra"])
+    ], "a week past its reset counts as unused, a paused account is left out: {v}");
+    assert_eq!(v["engines"][1]["out"][0]["name"].as_str(), Some("Rigel"), "{v}");
+}
+
+#[tokio::test]
+async fn a_meter_that_no_longer_gives_its_accounts_says_so_for_the_engines_it_gave() {
+    let far = "2096-12-02T22:00:00.000Z";
+    let answers = Arc::new(Mutex::new(Some(json!({"accounts": [{"name": "Lyra", "kind": "gemini", "fiveHour": null, "sevenDay": {"usedPct": 25, "resetAt": far}}]}))));
+    let mut env = common::env().await;
+    env.state.usage = Arc::new(Meter::new(Arc::new(MeterAnswers { ledger: ledger_of(&["Nova"]), statusline: json!({"pool": {"accounts": [live("Nova", 10.0, 40.0)]}}), settings: answers.clone() })));
+    let states = |v: &Value| v["engines"].as_array().unwrap().iter().map(|e| format!("{} {}", e["key"].as_str().unwrap(), e["accounts"][0]["state"]["kind"].as_str().unwrap())).collect::<Vec<_>>();
+    let (_, v) = env.call("GET", "/api/usage", None).await;
+    assert_eq!(states(&v), ["claude read", "antigravity read"], "{v}");
+    *answers.lock().unwrap() = None;
+    let (_, v) = env.call("GET", "/api/usage", None).await;
+    assert_eq!(states(&v), ["claude read", "antigravity failed"], "{v}");
+}
+
+#[tokio::test]
+async fn no_account_at_all_is_said_in_words_and_is_no_error_and_no_bug() {
+    let env = meter_env(ledger_of(&[]), json!({"pool": {"live": 0, "total": 0, "accounts": []}})).await;
+    let (s, v) = env.call("GET", "/api/usage", None).await;
+    assert_eq!(s.as_u16(), 200, "{v}");
+    let engine = &v["engines"][0];
+    assert_eq!((engine["accounts"].as_array().map(Vec::len), engine["left_pct"].as_f64(), engine["none_available"].as_bool(), engine["status"].as_str()), (Some(0), None, Some(true), Some("red")), "{engine}");
+    assert_eq!(engine["why"].as_str(), Some("no account on the usage service: add one there or sign one in"));
+    let (s, v) = env.call("GET", "/api/stats", None).await;
+    assert_eq!(s.as_u16(), 200, "{v}");
+    nier::services::warming::refresh_limits(&env.state, nier::db::now_ms()).await;
+    assert_eq!(env.sink.count_of(nier::services::bugs::BugKind::LimitsUnavailable), 0);
+    let limits = env.state.usage.limits(nier::db::now_ms()).await.expect("no account is an answer, not a failure");
+    assert!(limits.exhausted && limits.refuse.is_some(), "{limits:?}");
+    let thread = env.new_thread("job").await;
+    let (s, v) = env.call("POST", &format!("/api/threads/{thread}/messages"), Some(json!({"text": "hi"}))).await;
+    assert!(s.is_success(), "a message is still sent: {v}");
+}
+
+#[tokio::test]
+async fn every_account_out_gives_no_account_available_with_when_one_comes_back() {
+    let env = meter_env(ledger_of(&["Nova", "Vega"]), json!({"pool": {"live": 0, "total": 2, "accounts": [live("Vega", 100.0, 30.0)]}})).await;
+    let (_, v) = env.call("GET", "/api/usage", None).await;
+    let engine = &v["engines"][0];
+    assert_eq!((engine["left_pct"].as_f64(), engine["none_available"].as_bool(), engine["status"].as_str(), engine["why"].as_str()), (None, Some(true), Some("red"), Some("no account available")), "{engine}");
+    let out: Vec<_> = engine["out"].as_array().unwrap().iter().map(|a| (a["name"].as_str().unwrap(), a["reason"]["kind"].as_str().unwrap())).collect();
+    assert_eq!(out, [("Nova", "not_serving"), ("Vega", "limit")]);
+    assert!(env.state.usage.limits(nier::db::now_ms()).await.expect("an answer").exhausted);
+}
+
+#[tokio::test]
+async fn a_status_line_without_an_account_list_says_nothing_about_who_serves() {
+    let env = meter_env(ledger_of(&["Nova"]), json!({})).await;
+    let (_, v) = env.call("GET", "/api/usage", None).await;
+    let engine = &v["engines"][0];
+    assert_eq!((engine["accounts"][0]["state"]["kind"].as_str(), engine["left_pct"].as_f64(), engine["none_available"].as_bool()), (Some("read"), Some(80.0), Some(false)), "{engine}");
+}
+
+async fn run_of(env: &common::Env, thread: i64, session: &str, model: &str, ts: i64, [input, cache_write, cache_read, output]: [i64; 4]) -> i64 {
+    use nier::db::agent_runs as runs;
+    use nier::engine::{EngineEvent, EngineEventKind};
+    let asked = runs::NewRun { thread_id: thread, parent_run: None, depth: 1, engine: "codex".into(), model: "gpt-example".into(), effort: None, title: "look".into(), prompt: "look".into(), cwd: "/".into(), access: "read".into(), network: false, agreed_words: None, queued: false };
+    let pool = &env.state.pool;
+    let id = runs::insert(pool, &asked, ts).await.unwrap();
+    runs::set_session(pool, id, session).await.unwrap();
+    let usage = EngineEventKind::Usage { model: model.into(), input, cache_write, cache_read, output, message_id: "m1".into() };
+    runs::append(pool, id, &EngineEvent { uuid: Some("u1".into()), ts: Some(ts), kind: usage }, ts).await.unwrap();
+    runs::to_state(pool, id, &["running"], "done", None, ts).await.unwrap();
+    id
+}
+
+async fn said_by_engine(env: &common::Env) -> Vec<(String, i64, i64)> {
+    let (_, v) = env.call("GET", "/api/stats", None).await;
+    let groups = v["page"]["groups"].as_array().unwrap();
+    groups.iter().map(|g| (g["key"].as_str().unwrap().to_string(), g["tokens"].as_i64().unwrap(), g["cache_read_tokens"].as_i64().unwrap())).collect()
+}
+
+#[tokio::test]
+async fn a_topics_tokens_hold_what_its_sub_agents_used_under_their_engine_and_model() {
+    let env = common::env_with(|c| c.usage = nier::config::UsageConfig::None).await;
+    let garden = env.new_thread("garden").await;
+    let today = nier::db::item_wake::local_midnights(&env.state.pool, nier::db::now_ms(), 7).await.unwrap()[6];
+    record(&env, garden, 101, today, "session-garden", "claude-opus-5-5", [100, 200, 5000, 30]).await;
+    let id = run_of(&env, garden, "session-run", "gpt-6-astra", today, [50, 0, 400, 5]).await;
+    let topic = nier::db::topics::get_topic_by_name(&env.state.pool, "garden").await.unwrap().unwrap().id;
+    nier::db::transcripts::upsert_nier(&env.state.pool, "codex", "session-run", topic, garden, "/", today).await.unwrap();
+
+    assert_eq!(said_by_engine(&env).await, [("claude".to_string(), 330, 5000), ("codex".to_string(), 55, 400)]);
+    let (_, v) = env.call("GET", "/api/stats", None).await;
+    let codex = &v["page"]["groups"][1]["topics"][0];
+    assert_eq!((codex["name"].as_str(), codex["models"][0]["tokens"].as_i64()), (Some("garden"), Some(55)), "{codex}");
+    let listed = nier::db::warmups::sessions_by_topic(&env.state.pool, today).await.unwrap();
+    assert_eq!(listed.iter().filter(|(_, session)| session == "session-run").count(), 1, "{listed:?}");
+    let sums = nier::db::warmups::real_usage_by_session(&env.state.pool).await.unwrap();
+    let of_run: Vec<_> = sums.iter().filter(|s| s.session_id == "session-run").map(|s| (s.topic_id, s.input, s.cache_write, s.cache_read, s.output)).collect();
+    assert_eq!(of_run, [(topic, 50, 0, 400, 5)]);
+    let (_, cost) = env.call("POST", &format!("/api/threads/{garden}/command"), Some(json!({"name": "cost"}))).await;
+    assert!(cost["note"].as_str().unwrap().contains("385 new tokens"), "{cost}");
+
+    for table in ["agent_run_events WHERE run_id", "agent_runs WHERE id"] {
+        sqlx::query(sqlx::AssertSqlSafe(format!("DELETE FROM {table} = {id}"))).execute(&env.state.pool).await.unwrap();
+    }
+    assert_eq!(said_by_engine(&env).await, [("claude".to_string(), 330, 5000)]);
 }

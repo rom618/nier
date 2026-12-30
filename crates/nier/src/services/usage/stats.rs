@@ -1,26 +1,43 @@
 use crate::AppState;
 use crate::db::warmups as q;
 pub use crate::db::warmups::WarmupRow;
+use crate::engine::profile::METER_KINDS;
 use crate::error::{ServiceError, ServiceResult};
 use crate::services::model::worker::token_weight;
 use crate::services::usage::account_page::{AccountInput, DayUsage, TopicPoints, claude_group};
 use crate::services::usage::day_points::{DAYS, DayCache};
 use crate::services::usage::{AccountState, AccountUsage, EngineUsage, JsonApi, LimitWindow, Limits, StatsGroup, StatsPage, StatsView, TopicCost, UsageFrom, UsageSource};
+use crate::util::sync::lock;
 use async_trait::async_trait;
 use serde::Serialize;
 use serde_json::Value;
 use std::collections::HashMap;
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 use utoipa::ToSchema;
 
 pub struct Meter {
     api: Arc<dyn JsonApi>,
     days: DayCache,
+    /// The engines besides Claude of the last account list the meter gave.
+    others: Mutex<Vec<&'static str>>,
 }
 
 impl Meter {
     pub fn new(api: Arc<dyn JsonApi>) -> Self {
-        Self { api, days: DayCache::default() }
+        Self { api, days: DayCache::default(), others: Mutex::new(Vec::new()) }
+    }
+
+    fn other_engines(&self, settings: &Result<Vec<Value>, String>, now_ms: i64) -> Vec<EngineUsage> {
+        let mut known = lock(&self.others);
+        let found: Vec<(&'static str, Vec<AccountUsage>)> = match settings {
+            Ok(list) => METER_KINDS.iter().map(|(kind, key)| (*key, accounts_of_kind(list, kind, now_ms))).filter(|(_, accounts)| !accounts.is_empty()).collect(),
+            Err(why) => {
+                let failed = AccountUsage { name: None, state: AccountState::Failed { message: format!("the usage service did not give its accounts: {why}") }, windows: Vec::new(), read_at: None };
+                known.iter().map(|key| (*key, vec![failed.clone()])).collect()
+            }
+        };
+        *known = found.iter().map(|(key, _)| *key).collect();
+        found.into_iter().map(|(key, accounts)| EngineUsage::of_accounts(key, UsageFrom::Proxy, accounts, now_ms)).collect()
     }
 }
 
@@ -30,7 +47,11 @@ impl UsageSource for Meter {
         "meter"
     }
     async fn usage(&self, _: &AppState, now_ms: i64) -> ServiceResult<Vec<EngineUsage>> {
-        Ok(vec![EngineUsage::of_accounts("claude", UsageFrom::Proxy, accounts(self.api.as_ref(), now_ms).await?, now_ms)])
+        let settings = account_settings(self.api.as_ref()).await;
+        let claude = accounts(self.api.as_ref(), settings.as_deref().unwrap_or_default(), now_ms).await?;
+        let mut engines = vec![EngineUsage::of_accounts("claude", UsageFrom::Proxy, claude, now_ms)];
+        engines.extend(self.other_engines(&settings, now_ms));
+        Ok(engines)
     }
     async fn stats(&self, state: &AppState, now_ms: i64) -> ServiceResult<StatsView> {
         let groups = stats(self.api.as_ref(), &self.days, state, now_ms as f64).await?;
@@ -44,8 +65,15 @@ impl UsageSource for Meter {
     }
     async fn limits(&self, now_ms: i64) -> Result<Limits, String> {
         let body = self.api.get("/api/statusline").await?;
-        let doc = crate::services::warming::limits_from_statusline(&body, now_ms).ok_or("no pool limits in the answer")?;
-        Ok(Limits { refuse: (!crate::services::warming::guards_allow(&doc.to_string(), now_ms / 1000)).then(|| "a pool window of the meter is at 90% or more".to_string()), exhausted: body.pointer("/pool/live").and_then(Value::as_i64) == Some(0) && f(&body, "/pool/total") > 0.0 })
+        let Some(doc) = crate::services::warming::limits_from_statusline(&body, now_ms) else {
+            let settings = account_settings(self.api.as_ref()).await.unwrap_or_default();
+            let accounts = accounts(self.api.as_ref(), &settings, now_ms).await.map_err(|e| e.to_string())?;
+            if EngineUsage::of_accounts("claude", UsageFrom::Proxy, accounts, now_ms).none_available {
+                return Ok(Limits { refuse: Some("no account of the meter is available".into()), exhausted: true });
+            }
+            return Err("no pool limits in the answer".into());
+        };
+        Ok(Limits { refuse: (!crate::services::warming::guards_allow(&doc.to_string(), now_ms / 1000)).then(|| "a pool window of the meter is at 90% or more".to_string()), exhausted: body.pointer("/pool/live").and_then(Value::as_i64) == Some(0) })
     }
     fn limits_file_fallback(&self) -> bool {
         true
@@ -77,24 +105,73 @@ fn time_at(v: &Value, path: &str) -> Option<i64> {
     v.pointer(path).and_then(Value::as_f64).map(|ms| ms as i64)
 }
 
-pub async fn accounts(api: &dyn JsonApi, now_ms: i64) -> ServiceResult<Vec<AccountUsage>> {
+/// Every account of the meter with its kind, its switches and its two windows.
+async fn account_settings(api: &dyn JsonApi) -> Result<Vec<Value>, String> {
+    let body = api.get("/api/agent/accounts").await?;
+    Ok(body.get("accounts").and_then(Value::as_array).cloned().unwrap_or_default())
+}
+
+/// Paused or closed by hand on the meter.
+fn switched_off(account: &Value) -> bool {
+    ["paused", "closed"].iter().any(|key| account.get(key).and_then(Value::as_bool) == Some(true))
+}
+
+fn accounts_of_kind(settings: &[Value], kind: &str, now_ms: i64) -> Vec<AccountUsage> {
+    let text = |a: &Value, key: &str| a.get(key).and_then(Value::as_str).map(String::from);
+    let mine = settings.iter().filter(|a| text(a, "kind").as_deref() == Some(kind) && !switched_off(a));
+    mine.map(|a| {
+        let suspended = a.get("suspended").is_some_and(|s| !s.is_null());
+        let windows = if suspended { Vec::new() } else { [("5h", "fiveHour"), ("7d", "sevenDay")].into_iter().filter_map(|(key, field)| idle_window(key, a.get(field), now_ms)).collect() };
+        AccountUsage { name: text(a, "name"), state: if suspended { AccountState::NotServing } else { AccountState::Read }, windows, read_at: None }
+    })
+    .collect()
+}
+
+/// The meter reads these accounts only when they serve: a window past its reset has had no use since.
+fn idle_window(key: &str, w: Option<&Value>, now_ms: i64) -> Option<LimitWindow> {
+    let resets_at = w?.get("resetAt").and_then(Value::as_str).and_then(crate::engine::claude_code::transcript::parse_timestamp_ms);
+    if resets_at.is_some_and(|at| at <= now_ms) {
+        return Some(LimitWindow { key: key.into(), used_pct: 0.0, resets_at: None });
+    }
+    window(key, w)
+}
+
+async fn accounts(api: &dyn JsonApi, settings: &[Value], now_ms: i64) -> ServiceResult<Vec<AccountUsage>> {
     let ledger = ledger(api).await?;
     let statusline = api.get("/api/statusline").await.ok();
-    let live: Vec<Value> = statusline.as_ref().and_then(|s| s.pointer("/pool/accounts")).and_then(Value::as_array).cloned().unwrap_or_default();
+    let listed = statusline.as_ref().and_then(|s| s.pointer("/pool/accounts")).and_then(Value::as_array);
+    let live: Vec<Value> = listed.cloned().unwrap_or_default();
+    let name_in = |v: &Value, key: &str| v.get(key).and_then(Value::as_str).unwrap_or("").to_string();
     let mut out = Vec::new();
-    for a in ledger.get("accounts").and_then(Value::as_array).cloned().unwrap_or_default() {
-        let name = a.get("account").and_then(Value::as_str).unwrap_or("").to_string();
-        let live_acc = live.iter().find(|l| l.get("name").and_then(Value::as_str) == Some(name.as_str()));
+    let held = ledger.get("accounts").and_then(Value::as_array).cloned().unwrap_or_default();
+    for a in &held {
+        let name = name_in(a, "account");
+        let live_acc = live.iter().find(|l| name_in(l, "name") == name);
+        if listed.is_some() && live_acc.is_none() {
+            if settings.iter().any(|a| name_in(a, "name") == name && switched_off(a)) {
+                continue;
+            }
+            out.push(AccountUsage { name: Some(name), state: AccountState::NotServing, windows: Vec::new(), read_at: Some(now_ms) });
+            continue;
+        }
         let mut windows = Vec::new();
         windows.extend(window("5h", live_acc.and_then(|l| l.get("fiveHour"))));
         match window("7d", live_acc.and_then(|l| l.get("sevenDay"))) {
             Some(w) => windows.push(w),
-            None => windows.push(LimitWindow { key: "7d".into(), used_pct: f(&a, "/runningWindow/usedPct"), resets_at: time_at(&a, "/runningWindow/resetAt") }),
+            None => windows.push(LimitWindow { key: "7d".into(), used_pct: f(a, "/runningWindow/usedPct"), resets_at: time_at(a, "/runningWindow/resetAt") }),
         }
-        let capacity = f(&a, "/month/capacityPoints");
+        let capacity = f(a, "/month/capacityPoints");
         if capacity > 0.0 {
-            windows.push(LimitWindow { key: "month".into(), used_pct: (f(&a, "/month/usedPoints") / capacity * 1000.0).round() / 10.0, resets_at: time_at(&a, "/month/end") });
+            windows.push(LimitWindow { key: "month".into(), used_pct: (f(a, "/month/usedPoints") / capacity * 1000.0).round() / 10.0, resets_at: time_at(a, "/month/end") });
         }
+        out.push(AccountUsage { name: Some(name), state: AccountState::Read, windows, read_at: Some(now_ms) });
+    }
+    for l in &live {
+        let name = name_in(l, "name");
+        if held.iter().any(|a| name_in(a, "account") == name) {
+            continue;
+        }
+        let windows = [window("5h", l.get("fiveHour")), window("7d", l.get("sevenDay"))].into_iter().flatten().collect();
         out.push(AccountUsage { name: Some(name), state: AccountState::Read, windows, read_at: Some(now_ms) });
     }
     Ok(out)
@@ -115,6 +192,10 @@ pub struct AccountCache {
     pub offline_at: std::sync::atomic::AtomicI64,
     /// A Claude Code answer came with a status line that had no limits.
     pub status_without_limits: std::sync::atomic::AtomicBool,
+    /// The last check of Claude's sign-in found an API key.
+    pub api_key: std::sync::atomic::AtomicBool,
+    /// The plan the last Codex conversation was told, `apiKey` for a key.
+    pub codex_plan: std::sync::Mutex<Option<String>>,
 }
 
 impl AccountCache {

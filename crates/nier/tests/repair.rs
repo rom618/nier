@@ -18,8 +18,7 @@ async fn rig() -> Rig {
     .await;
     let thread = env.new_thread("job").await;
     env.call("POST", &format!("/api/threads/{thread}/messages"), Some(json!({"text": "boot"}))).await;
-    env.wait_events(thread, 2).await;
-    env.settle(thread).await;
+    env.idle(thread).await;
     let name = env.engine.names()[0].clone();
     env.engine.set_no_echo(true);
     Rig { env, thread, name }
@@ -143,7 +142,7 @@ async fn a_message_sent_less_than_the_wait_ago_is_not_touched() {
     let env = common::env_with(|c| c.undelivered_secs = 30).await;
     let thread = env.new_thread("job").await;
     env.call("POST", &format!("/api/threads/{thread}/messages"), Some(json!({"text": "boot"}))).await;
-    env.wait_events(thread, 2).await;
+    env.idle(thread).await;
     env.engine.set_no_echo(true);
     env.call("POST", &format!("/api/threads/{thread}/messages"), Some(json!({"text": "fresh"}))).await;
     env.settle(thread).await;
@@ -236,7 +235,8 @@ async fn nothing_is_resent_or_marked_red_while_catching_up_and_a_late_echo_is_cl
 #[tokio::test]
 async fn a_replayed_turn_end_flushes_nothing_and_one_flush_follows_the_catch_up_when_idle() {
     let r = rig().await;
-    r.env.idle(r.thread).await;
+    // The lane is a queue: once this message is delivered, no flush of an earlier turn end is left in it.
+    type_without_echo(&r, "an old question").await;
     nier::services::held::hold(&r.env.state, r.thread, "held text", None).await.unwrap();
     let flushed = || r.env.engine.sent(&r.name).iter().filter(|t| t.contains("held text")).count();
     r.env.engine.push(&r.name, EngineEventKind::CatchUp { restore_until: 0, until: 100 });
@@ -246,13 +246,12 @@ async fn a_replayed_turn_end_flushes_nothing_and_one_flush_follows_the_catch_up_
     r.env.engine.push(&r.name, EngineEventKind::TurnEnd);
     r.env.engine.push(&r.name, EngineEventKind::Followed { offset: 100 });
     common::wait_for("the replayed turn handled", async || r.env.state.workers.get(r.thread).unwrap().read(|s| s.catch_up.as_ref().is_some_and(|c| c.offset == 100))).await;
-    tokio::time::sleep(std::time::Duration::from_millis(300)).await;
+    nier::services::delivery::flush(&r.env.state, r.thread).await;
     assert_eq!(flushed(), 0);
     assert_eq!(sweep(&r, 600_000).await.repaired, 0);
     assert_eq!(flushed(), 0, "the sweeper does not flush the held text either");
 
     r.env.engine.push(&r.name, EngineEventKind::CaughtUp);
-    common::wait_for("the held text sent", async || flushed() == 1).await;
-    tokio::time::sleep(std::time::Duration::from_millis(200)).await;
+    common::wait_for("the held text sent and cleared", async || nier::db::held::list(&r.env.state.pool, r.thread).await.unwrap().is_empty()).await;
     assert_eq!(flushed(), 1);
 }

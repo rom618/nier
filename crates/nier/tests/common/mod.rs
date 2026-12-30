@@ -80,7 +80,7 @@ pub async fn env_with(tune: impl FnOnce(&mut Config)) -> Env {
     let mut config = Config::for_dir(dir.path());
     tune(&mut config);
     let config = Arc::new(config);
-    std::fs::write(&config.claude_json_path, serde_json::json!({"projects": {nier::util::winpath::forward(&dir.path().to_string_lossy()): {"hasTrustDialogAccepted": true}}}).to_string()).unwrap();
+    std::fs::write(&config.claude_json_path, serde_json::json!({"projects": {nier::util::winpath::forward(&nier::platform::resolved(dir.path()).to_string_lossy()): {"hasTrustDialogAccepted": true}}}).to_string()).unwrap();
     std::fs::create_dir_all(&config.topics_dir).unwrap();
     let pool = db::connect(&config.db_path).await.unwrap();
     let engine = Arc::new(FakeEngine::new());
@@ -189,6 +189,7 @@ impl Env {
         panic!("messages of thread {thread} stayed queued");
     }
 
+    /// The last turn is over, its end handled: a stored answer comes before that, and a turn left open holds the next repair.
     pub async fn idle(&self, thread: i64) {
         for _ in 0..400 {
             let busy = self.state.lanes.busy(thread)

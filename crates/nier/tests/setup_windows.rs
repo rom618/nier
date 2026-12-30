@@ -369,9 +369,16 @@ fn install_twice_status_then_uninstall_keeps_only_the_data_and_purge_removes_it(
 
     let web_view = profile.at(r"AppData\Local\app.nier.client");
     std::fs::create_dir_all(web_view.join("EBWebView")).unwrap();
+    let work = profile.at(r".cache\nier\topics\1\work\notes.md");
+    std::fs::create_dir_all(work.parent().unwrap()).unwrap();
+    std::fs::write(&work, "x").unwrap();
     let out = profile.ok(&["setup", "uninstall"]);
     profile.assert_uninstalled();
-    assert!(web_view.is_dir() && !profile.at("mcp.txt").exists(), "{out}");
+    assert!(!web_view.exists() && !profile.at("mcp.txt").exists(), "{out}");
+    assert!(!profile.at(r".cache\nier\bin").exists() && work.is_file(), "{out}");
+    for named in [r".local\share\nier", r".config\nier", r".local\state\nier", r".cache\nier", r"conversations in %USERPROFILE%\.claude"] {
+        assert!(out.contains(named), "{named}: {out}");
+    }
     // Claude Code lives in the folder setup added: taking it out of PATH would lose the command `claude`.
     assert!(out.contains("stays in your PATH") && bin.join("claude.exe").is_file(), "{out}");
     for kept in [r".local\share\nier\nier.db", r".config\nier\nier.env", r".local\state\nier\client-token", r".local\share\nier\topics", ".claude.json"] {
@@ -382,7 +389,6 @@ fn install_twice_status_then_uninstall_keeps_only_the_data_and_purge_removes_it(
     for gone in [r".local\share\nier", r".cache\nier", r".config\nier", r".local\state\nier"] {
         assert!(!profile.at(gone).exists(), "{gone}: {purged}");
     }
-    assert!(!web_view.exists(), "{purged}");
     assert!(profile.at(".claude.json").is_file() && bin.join("claude.exe").is_file());
     for text in [&first, &second, &status, &out, &purged] {
         assert!(!text.contains(SECRET), "{text}");
@@ -593,6 +599,15 @@ fn an_update_that_fails_rolls_back_and_the_next_one_replaces_the_running_program
     until("the old server", 60, || healthy(profile.port, nier::BUILD_ID).then_some(()));
     assert_eq!(read(&profile.lib().join(r"current\BUILD")).trim(), nier::BUILD_ID);
     assert_eq!(std::fs::read(profile.lib().join("nierw.exe")).unwrap(), std::fs::read(NIERW).unwrap(), "a release that failed leaves the supervisor alone");
+
+    // Typed in a terminal, the program runs through the link that the update switches.
+    publish(&feed, &dir, "broken000002", &dir.join("broken.exe"));
+    let (ok, out) = run(profile.command(profile.lib().join(r"current\nier.exe")).args(["update", "apply"]));
+    assert!(!ok, "{out}");
+    let state: serde_json::Value = serde_json::from_str(&read(&profile.lib().join("update-state.json"))).unwrap();
+    assert_eq!((state["build"].as_str(), state["state"].as_str(), state["step"].as_str()), (Some("broken000002"), Some("rolled_back"), Some("health")), "{state}\n{out}");
+    until("the old server after a typed update", 60, || healthy(profile.port, nier::BUILD_ID).then_some(()));
+    assert_eq!(read(&profile.lib().join(r"current\BUILD")).trim(), nier::BUILD_ID);
 
     // An installation made before the key existed gets it from the server that starts.
     profile.registry().delete_key(APP_ID_KEY).unwrap();

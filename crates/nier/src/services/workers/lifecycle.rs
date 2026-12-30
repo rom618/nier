@@ -244,8 +244,8 @@ pub(super) async fn start_worker_inner(state: &AppState, thread: &topics_q::Thre
         tracing::warn!(error = %e, topic = topic.id, "topic layout not created before worker start");
     }
     let confine = crate::services::chat_guard::confine(state, &topic).await?;
+    if let Some(text) = confine.as_ref().and_then(|_| crate::services::chat_guard::unguarded(&thread.engine)) { notice_once(state, thread.id, &text).await?; }
     let repos = if confine.is_some() { None } else { crate::services::folder_trust::repos_for_worker(state, &thread.engine).await };
-    let scratch = areas.scratch;
     let name = crate::engine::multi::worker_name(&thread.engine, worker_id);
     let spec_had_bootstrap = text.is_some();
     let agent_key = crate::services::agent_keys::create_for_worker(&state.pool, worker_id).await?;
@@ -265,11 +265,12 @@ pub(super) async fn start_worker_inner(state: &AppState, thread: &topics_q::Thre
         settings_dir: state.config.workers_dir.join(worker_id.to_string()),
         bootstrap: text,
         rules,
-        extra_dirs: std::iter::once(scratch).chain(repos).collect(),
+        extra_dirs: std::iter::once(areas.scratch).chain(repos).collect(),
         allow_rules: crate::services::perm_rules::allow_list(state, topic.id).await?,
         resume: resume.map(|session| crate::engine::Resume { session, fork: false }),
         ephemeral: false,
         confine,
+        limits: None,
     };
     let handle = match state.engine.start(spec).await {
         Ok(h) => h,
@@ -398,6 +399,9 @@ pub async fn rebuild(state: &AppState) -> ServiceResult<()> {
             let cause = if alive { "its topic no longer exists" } else { "its tmux session was gone when nier restarted" };
             log_died(row.thread_id, row.id, row.session_id.as_deref(), if alive { "topic_gone" } else { "gone_at_restart" }, mid_turn);
             let context = if mid_turn { Some(died_context(state, row.id, cause).await) } else { None };
+            if !alive {
+                crate::services::cut_answer::lost_with_worker(state, row.thread_id, row.id, row.last_activity).await?;
+            }
             if let Err(e) = set_dead(state, row.id).await {
                 tracing::warn!(worker = row.id, error = %e, "gone worker not marked dead");
             }

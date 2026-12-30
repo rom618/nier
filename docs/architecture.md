@@ -144,6 +144,10 @@ Rules: [permissions](use-cases/permissions.md), [forms](use-cases/forms.md).
 - Tasks can follow one another or wait for a date. A loop, or finishing before what comes first, is refused. When a date comes, Nier wakes
   the agent, at most 3 times a day.
 - An answer that does not block the agent goes with the user's next message, or at once with "Send now".
+- Answers to the questions of one conversation given one after the other reach the agent in one message: while another question is
+  still open, an answer waits up to 2 seconds for the next one.
+- An answer is stored before it is sent, and sending it does not depend on the window's request. One the agent did not get is shown as
+  waiting to be sent, and Nier sends it again by itself.
 - A proposal (create, split, merge, move) changes nothing until accepted, and shows what it will do.
 - Scripts run only from the user's click. The path is never pasted into a shell line. A script outlives a restart of Nier, and its
   output goes to a log next to it.
@@ -178,7 +182,7 @@ Rules: [agent API](use-cases/agent-api.md).
 - The app sends the token of `~/.local/state/nier/client-token`. A browser uses single sign-on; a phone goes through a proxy secret and can only read, or is paired with phone access.
 - Phone access is off unless `NIER_PHONE_URL` is set. Off, no phone pairs or connects, no phone key is read and the phone routes answer 404, except that the computer's own key still lists and removes phones (`GET /api/phones`, `DELETE /api/phones/{id}`). On, a phone's key and a pairing code (`/auth/phone`) are taken only from a caller that can be a phone: not an agent's process, and through the proxy on this computer, which must name (`X-Forwarded-For`) a Tailscale address that is not this computer's. Pairing asks Tailscale whose device it is: it must belong to the same Tailscale user as this computer (a tagged device or computer is refused), and the window announces each new phone. An agent on another device of that network, or one that can act as root here (`sudo`, the `docker` group), is not told apart from a phone. An agent's detached process (`setsid`, `systemd-run`) is not recognised and can pass as a phone if it has a key or a code; serve nothing else on that `ts.net` name, since a browser sends the phone's cookie to every port of it.
 - A phone's key is tied to the Tailscale addresses of its phone, IPv4 and IPv6, asked from `tailscale whois` at pairing: another device using it is refused, and `GET /api/phones` shows when and from where (`refused_at`, `refused_from`). If those addresses change (Tailscale reinstalled, device removed from the network and added again), remove the phone and add it again.
-- Whoever holds the unlocked phone can make an agent run commands as you; Remove stops the phone, not the agents it started. The routes a phone may call are listed in `services/phone_rights.rs`, any other one answering 403 `computer-only`; no script, no Allow always, no permission mode, engine or model, no shell line or slash command.
+- Whoever holds the unlocked phone can make an agent run commands as you; Remove stops the phone, not the agents it started. The routes a phone may call are listed in `services/phone_rights.rs`, any other one answering 403 `computer-only`; no script, no Allow always, no permission mode, engine or model, no shell line or slash command. It accepts, refuses and undoes proposals, sort proposals included, as the computer does.
 - Requests with the app's token are refused when they come from an agent's process. The token, the agent key and the proxy secret are also denied
   to Claude Code in its settings.
 - HTML previews use a random address valid once, for 60 seconds, in a sandbox.

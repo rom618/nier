@@ -29,6 +29,7 @@ pub struct ModelChoice {
 pub struct Answer {
     pub state: EngineState,
     pub models: Result<Vec<ModelChoice>, String>,
+    pub full_only: bool,
 }
 
 pub type Slot = Arc<tokio::sync::Mutex<Option<(Instant, Answer)>>>;
@@ -132,9 +133,9 @@ async fn ask_engine(state: &AppState, kind: EngineKind) -> Answer {
         EngineKind::Codex => probe::codex(&state.config.codex_bin).await,
         EngineKind::Pi | EngineKind::Agy => Err(format!("Nier cannot read {label}'s state yet.")),
     };
-    let (engine_state, found) = match probed {
-        Ok((engine_state, found)) => (engine_state, Ok(found)),
-        Err(why) => (EngineState::Unknown { why: why.clone() }, Err(why)),
+    let (engine_state, found, full_only) = match probed {
+        Ok((engine_state, found, full_only)) => (engine_state, Ok(found), full_only),
+        Err(why) => (EngineState::Unknown { why: why.clone() }, Err(why), false),
     };
     let models = match (kind, &engine_state) {
         // Claude Code keeps its fixed list when the engine gives none.
@@ -143,7 +144,7 @@ async fn ask_engine(state: &AppState, kind: EngineKind) -> Answer {
         (_, EngineState::SignedOut { how }) => Err(format!("{label} is signed out. The person must sign in: `{how}`.")),
         _ => found.map(choices),
     };
-    Answer { state: engine_state, models }
+    Answer { state: engine_state, models, full_only }
 }
 
 async fn probed(state: &AppState, kind: EngineKind, refresh: bool) -> Answer {
@@ -152,6 +153,10 @@ async fn probed(state: &AppState, kind: EngineKind, refresh: bool) -> Answer {
 
 pub async fn state(state: &AppState, engine: EngineKind, refresh: bool) -> EngineState {
     probed(state, engine, refresh).await.state
+}
+
+pub async fn full_only(state: &AppState, engine: EngineKind) -> bool {
+    probed(state, engine, false).await.full_only
 }
 
 pub async fn list(state: &AppState, engine: &str, refresh: bool) -> Result<Vec<ModelChoice>, String> {
@@ -167,7 +172,7 @@ pub async fn list(state: &AppState, engine: &str, refresh: bool) -> Result<Vec<M
         Some(command) => command.clone(),
         None => return Ok(Vec::new()),
     };
-    cached(state, engine, refresh, async { Answer { state: EngineState::Ready, models: run(&command, engine).await } }).await.models
+    cached(state, engine, refresh, async { Answer { state: EngineState::Ready, models: run(&command, engine).await, full_only: false } }).await.models
 }
 
 #[cfg(test)]

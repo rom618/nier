@@ -100,8 +100,6 @@ pub struct Config {
     /// Captures work on Linux only; a field so that a test can be another system.
     pub capture_here: bool,
     pub docker_bin: String,
-    /// The folders above that are reached through a link, as (as written, real).
-    pub linked: Vec<(PathBuf, PathBuf)>,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -349,7 +347,16 @@ fn read_secret(path: &std::path::Path) -> Option<String> {
     std::fs::read_to_string(path).ok().map(|v| v.trim().to_string()).filter(|v| !v.is_empty())
 }
 
+pub fn default_key_file() -> PathBuf {
+    crate::platform::dirs::home_opt().unwrap_or_else(|| PathBuf::from(".")).join(".config/nier/agent-key")
+}
+
 impl Config {
+    /// The files that hold Nier's secrets, which no worker may read.
+    pub fn secret_files(&self) -> [PathBuf; 3] {
+        [self.client_token_path.clone(), default_key_file(), self.gate_secret_file.clone()]
+    }
+
     pub fn from_env() -> Self {
         let home = home();
         let runtime = dirs::runtime_dir().unwrap_or_else(|| std::env::temp_dir());
@@ -422,31 +429,14 @@ impl Config {
             mirror_host_label: env_opt("NIER_MIRROR_HOST_LABEL"), agent_rules_file: env_opt("NIER_AGENT_RULES_FILE").map(PathBuf::from),
             permission_judge: parse_permission_judge(std::env::var("NIER_PERMISSION_JUDGE").ok().as_deref()).unwrap_or_else(|e| bad_setting("NIER_PERMISSION_JUDGE", &e)),
             update_url: env_opt("NIER_UPDATE_URL").map(|v| v.trim_end_matches('/').to_string()),
-            systemctl_bin: service::default_bin(), capture: std::env::var("NIER_CAPTURE").is_ok_and(|v| v == "on"), capture_here: cfg!(target_os = "linux"), docker_bin: "docker".into(), linked: Vec::new(),
+            systemctl_bin: service::default_bin(), capture: std::env::var("NIER_CAPTURE").is_ok_and(|v| v == "on"), capture_here: cfg!(target_os = "linux"), docker_bin: "docker".into(),
             update_dir: env_path("NIER_UPDATE_DIR", || home.join(".local/lib/nier")),
             web_dir: resolve_web_dir(std::env::var_os("NIER_WEB_DIR").map(PathBuf::from), std::env::current_exe().ok().and_then(|p| dirs::canonical(&p).ok()).as_deref(), &PathBuf::from(concat!(env!("CARGO_MANIFEST_DIR"), "/../../client/dist"))),
             mirror: std::env::args().nth(1).as_deref() == Some("serve") && std::env::args().any(|a| a == "--mirror"),
             sort_weekly: std::env::var("NIER_SORT_WEEKLY").is_ok_and(|v| v == "1"),
             sort_model: std::env::var("NIER_SORT_MODEL").unwrap_or_else(|_| "opus".into()),
             todo_owner: std::env::var("NIER_TODO_OWNER").ok().filter(|v| !v.is_empty()).or_else(|| std::env::var("USER").ok().filter(|v| !v.is_empty())).unwrap_or_default(),
-        }.resolved()
-    }
-
-    /// Claude Code sees a linked folder by its real path (`getcwd`), so Nier compares and hands over that spelling. Not on Windows, which gives a process the path as written.
-    pub fn resolved(mut self) -> Self {
-        if cfg!(unix) {
-            for dir in [&mut self.topics_dir, &mut self.scratch_dir, &mut self.repos_dir, &mut self.workers_dir] {
-                let real = crate::platform::real_path(dir);
-                if real != *dir {
-                    self.linked.push((std::mem::replace(dir, real.clone()), real));
-                }
-            }
         }
-        self
-    }
-
-    pub fn as_written<'a>(&'a self, dir: &'a std::path::Path) -> &'a std::path::Path {
-        self.linked.iter().find(|(_, real)| real == dir).map_or(dir, |(written, _)| written)
     }
 
     /// The address a phone uses, or none when phone access is off. Plain http is taken only for this machine.

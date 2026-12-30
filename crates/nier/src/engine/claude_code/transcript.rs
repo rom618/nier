@@ -119,7 +119,7 @@ fn line_start(file: &mut std::fs::File, pos: u64) -> std::io::Result<u64> {
 }
 
 pub fn project_dir(projects_dir: &Path, cwd: &Path) -> PathBuf {
-    projects_dir.join(project_dir_name(cwd))
+    projects_dir.join(project_dir_name(&crate::platform::resolved(cwd)))
 }
 
 fn days_from_civil(y: i64, m: i64, d: i64) -> i64 {
@@ -283,9 +283,12 @@ fn connection_cut(line: &Value) -> bool {
     line.get("isApiErrorMessage").and_then(Value::as_bool) == Some(true) && (is("error", "server_error") || is("apiError", "connection_failed"))
 }
 
-fn api_fail_kind(error: &str) -> FailKind {
+/// The code `rate_limit` also covers a temporary refusal: only these words of Claude Code say a quota is used up.
+const USED_UP: [&str; 3] = ["You've hit your ", "You've reached your ", "You're out of "];
+
+fn api_fail_kind(error: &str, said: &str) -> FailKind {
     match error {
-        "rate_limit" => FailKind::Quota,
+        "rate_limit" if USED_UP.iter().any(|words| said.starts_with(words)) => FailKind::Quota,
         "authentication_failed" => FailKind::SignedOut,
         "model_not_found" => FailKind::ModelUnknown,
         _ => FailKind::Other,
@@ -434,7 +437,7 @@ impl Parser {
             ));
         }
         if v.get("isApiErrorMessage").and_then(Value::as_bool) == Some(true) {
-            let kind = api_fail_kind(v.get("error").and_then(Value::as_str).unwrap_or(""));
+            let kind = api_fail_kind(v.get("error").and_then(Value::as_str).unwrap_or(""), &said);
             out.push(EngineEvent::new(None, EngineEventKind::Failed { kind, text: said }));
         }
         out
@@ -712,6 +715,10 @@ mod tests {
     fn an_api_error_answer_stays_an_answer_and_also_says_why_it_failed() {
         let cases = [
             ("rate_limit", 429, "You've hit your session limit", FailKind::Quota),
+            ("rate_limit", 429, "You've reached your Fable limit for this week. Switch models?", FailKind::Quota),
+            ("rate_limit", 429, "You're out of usage credits. /model to switch models.", FailKind::Quota),
+            ("rate_limit", 429, "API Error: Server is temporarily limiting requests (not your usage limit) · Rate limited", FailKind::Other),
+            ("rate_limit", 429, "API Error: Request rejected (429) · this may be a temporary capacity issue", FailKind::Other),
             ("authentication_failed", 401, "Failed to authenticate. API Error: 401 Invalid bearer token", FailKind::SignedOut),
             ("model_not_found", 404, "There's an issue with the selected model (claude-example-1).", FailKind::ModelUnknown),
             ("unknown", 408, "API Error: 408 Request Timeout", FailKind::Other),

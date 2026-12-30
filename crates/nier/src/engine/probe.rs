@@ -1,6 +1,7 @@
 //! Asks an installed engine for its models and account, without any model call.
 
 use super::family_of;
+use crate::engine::codex::PROFILE;
 use serde::Serialize;
 use serde_json::{Value, json};
 use std::path::Path;
@@ -29,7 +30,8 @@ pub struct Found {
     pub efforts: Vec<String>,
 }
 
-pub type Probe = Result<(EngineState, Vec<Found>), String>;
+/// The state, the models, and whether the engine only runs with `full` access here.
+pub type Probe = Result<(EngineState, Vec<Found>, bool), String>;
 
 struct Talk {
     child: Child,
@@ -79,7 +81,7 @@ impl Talk {
 
 fn not_started(bin: &str, error: std::io::Error) -> Probe {
     if error.kind() == std::io::ErrorKind::NotFound {
-        return Ok((EngineState::NotInstalled, Vec::new()));
+        return Ok((EngineState::NotInstalled, Vec::new(), false));
     }
     Err(format!("`{bin}` did not start: {error}"))
 }
@@ -111,11 +113,23 @@ async fn codex_hello(talk: &mut Talk) -> Result<(), String> {
     talk.say(json!({"method": "initialized"})).await
 }
 
+/// Whether the administrator's requirements would replace the profile a limited sub-agent takes.
+async fn codex_full_only(talk: &mut Talk) -> bool {
+    match talk.ask(100, "configRequirements/read", json!({})).await {
+        Ok(answer) => answer.pointer("/result/requirements/allowedPermissionProfiles").and_then(Value::as_object).is_some_and(|allowed| allowed.get(PROFILE) != Some(&Value::Bool(true))),
+        // The start itself still refuses a profile that was replaced.
+        Err(why) => {
+            tracing::warn!(error = why, "codex did not give its requirements");
+            false
+        }
+    }
+}
+
 async fn codex_talk(talk: &mut Talk) -> Probe {
     codex_hello(talk).await?;
     let account = talk.ask(2, "account/read", json!({"refreshToken": false})).await?;
     if account["result"]["account"].is_null() && account["result"]["requiresOpenaiAuth"] == true {
-        return Ok((EngineState::SignedOut { how: "codex login".into() }, Vec::new()));
+        return Ok((EngineState::SignedOut { how: "codex login".into() }, Vec::new(), false));
     }
     let mut found = Vec::new();
     let mut params = json!({});
@@ -128,7 +142,7 @@ async fn codex_talk(talk: &mut Talk) -> Probe {
     if found.is_empty() {
         return Err("codex listed no models".into());
     }
-    Ok((EngineState::Ready, found))
+    Ok((EngineState::Ready, found, codex_full_only(talk).await))
 }
 
 pub async fn codex(bin: &str) -> Probe {
@@ -211,5 +225,5 @@ pub async fn claude_within(bin: &str, limit: Duration) -> Probe {
     let answer = tokio::time::timeout(limit, both).await;
     talk.end().await;
     let (found, state) = answer.map_err(|_| late(bin, limit))?;
-    Ok((state, found?))
+    Ok((state, found?, false))
 }

@@ -107,6 +107,8 @@ async fn import_into(cfg: &Config, opts: &ImportOpts, pool: &db::Pool, root: &Pa
         dst_topics: cfg.topics_dir.to_string_lossy().into_owned(),
         src_scratch: manifest.source_scratch.clone(),
         dst_scratch: cfg.scratch_dir.to_string_lossy().into_owned(),
+        src_topics_real: manifest.source_topics_real.clone(),
+        src_scratch_real: manifest.source_scratch_real.clone(),
         src_projects: manifest.source_projects.clone(),
         dst_projects: cfg.claude_projects_dir.to_string_lossy().into_owned(),
         topics: HashMap::new(),
@@ -368,7 +370,7 @@ async fn import_rows(tx: &mut q::Tx, root: &Path, map: &mut PathMap, report: &mu
 
     for mut row in read_rows(&db_file(root, "transcripts"))? {
         let old = get_i64(&row, "id").unwrap_or(0);
-        row.remove("id");
+        ["id", "usage_offset", "usage_last", "usage_model"].iter().for_each(|column| drop(row.remove(*column)));
         let (path, cwd) = (get_str(&row, "path").unwrap_or("").to_string(), get_str(&row, "start_cwd").map(str::to_string));
         let engine = get_str(&row, "engine").unwrap_or("").to_string();
         let agent_empty = get_str(&row, "agent_id").unwrap_or("").is_empty();

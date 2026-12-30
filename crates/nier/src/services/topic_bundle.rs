@@ -30,6 +30,9 @@ pub struct Manifest {
     pub source_home: String,
     pub source_topics: String,
     pub source_scratch: String,
+    /// Where the two folders above lead when a link is on their way, which is what engines record. Absent from older bundles.
+    pub source_topics_real: Option<String>,
+    pub source_scratch_real: Option<String>,
     pub source_projects: String,
     pub schema_version: i64,
     pub build: String,
@@ -57,7 +60,7 @@ fn separator_of(dst: &str) -> char {
     if cfg!(windows) && dst.contains('\\') { '\\' } else { '/' }
 }
 
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, Default)]
 pub struct PathMap {
     pub src_home: String,
     pub dst_home: String,
@@ -65,14 +68,21 @@ pub struct PathMap {
     pub dst_topics: String,
     pub src_scratch: String,
     pub dst_scratch: String,
+    pub src_topics_real: Option<String>,
+    pub src_scratch_real: Option<String>,
     pub src_projects: String,
     pub dst_projects: String,
     pub topics: HashMap<i64, i64>,
 }
 
 impl PathMap {
+    fn topics_sources(&self) -> impl Iterator<Item = &String> {
+        [Some(&self.src_topics), self.src_topics_real.as_ref()].into_iter().flatten()
+    }
+
     pub fn rewrite(&self, path: &str) -> String {
-        for (src, dst) in [(&self.src_topics, &self.dst_topics), (&self.src_scratch, &self.dst_scratch)] {
+        let scratch = [Some(&self.src_scratch), self.src_scratch_real.as_ref()].into_iter().flatten().map(|src| (src, &self.dst_scratch));
+        for (src, dst) in self.topics_sources().map(|src| (src, &self.dst_topics)).chain(scratch) {
             let Some(rest) = under(path, src) else { continue };
             let tail = rest.trim_start_matches(is_separator);
             let (first, after) = tail.split_at(tail.find(is_separator).unwrap_or(tail.len()));
@@ -90,19 +100,24 @@ impl PathMap {
         project_dir_name(Path::new(path))
     }
 
+    /// As Claude Code will name a folder of this computer; `encode` is for the paths of the computer the bundle comes from.
+    fn encode_here(path: &str) -> String {
+        project_dir_name(&crate::platform::resolved(Path::new(path)))
+    }
+
     pub fn project_dir(&self, old_dir: &str, start_cwd: Option<&str>) -> String {
         if let Some(cwd) = start_cwd.filter(|c| Self::encode(c) == old_dir) {
-            return Self::encode(&self.rewrite(cwd));
+            return Self::encode_here(&self.rewrite(cwd));
         }
-        for (old, new) in &self.topics {
-            let from = Self::encode(&format!("{}/{old}", self.src_topics.trim_end_matches('/')));
+        for (src, (old, new)) in self.topics_sources().flat_map(|src| self.topics.iter().map(move |ids| (src, ids))) {
+            let from = Self::encode(&format!("{}/{old}", src.trim_end_matches('/')));
             if let Some(rest) = old_dir.strip_prefix(&from).filter(|r| r.is_empty() || r.starts_with('-')) {
-                return format!("{}{rest}", Self::encode(&format!("{}/{new}", self.dst_topics.trim_end_matches('/'))));
+                return format!("{}{rest}", Self::encode_here(&format!("{}/{new}", self.dst_topics.trim_end_matches('/'))));
             }
         }
         let home = Self::encode(&self.src_home);
         match old_dir.strip_prefix(&home).filter(|r| r.is_empty() || r.starts_with('-')) {
-            Some(rest) => format!("{}{rest}", Self::encode(&self.dst_home)),
+            Some(rest) => format!("{}{rest}", Self::encode_here(&self.dst_home)),
             None => old_dir.to_string(),
         }
     }
@@ -370,10 +385,19 @@ mod tests {
             dst_topics: "/home/anna/.local/share/nier/topics".into(),
             src_scratch: "/home/ann/.cache/nier/topics".into(),
             dst_scratch: "/home/anna/.cache/nier/topics".into(),
+            src_topics_real: None,
+            src_scratch_real: None,
             src_projects: "/home/ann/.claude/projects".into(),
             dst_projects: "/home/anna/.claude/projects".into(),
             topics: HashMap::from([(102, 7)]),
         }
+    }
+
+    #[test]
+    fn a_bundle_of_a_published_version_is_still_read() {
+        let published = r#"{"format":1,"source_host":"a","source_home":"/home/ann","source_topics":"/t","source_scratch":"/s","source_projects":"/p","schema_version":1,"build":"b","exported_at":1,"with_scratch":false,"topics":[],"tables":{}}"#;
+        let manifest: Manifest = serde_json::from_str(published).unwrap();
+        assert_eq!((manifest.source_topics_real, manifest.source_scratch_real), (None, None));
     }
 
     #[test]

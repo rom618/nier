@@ -3,6 +3,8 @@ import { createRoot } from "react-dom/client";
 import { App } from "./App";
 import { snapAfterWheel } from "./logic/scrollSnap";
 import { OptionsWindow } from "./components/OptionsWindow";
+import { PairPhone } from "./components/PairPhone";
+import { pairCodeOf } from "./logic/phones";
 import "@fontsource/source-sans-3/400.css";
 import "@fontsource/source-sans-3/600.css";
 import "./tokens.css";
@@ -18,9 +20,21 @@ document.addEventListener("visibilitychange", away);
 away();
 snapAfterWheel(document);
 
+const pairing = pairCodeOf(location.hash);
+if (pairing !== null) history.replaceState(null, "", location.pathname + location.search);
+window.addEventListener("hashchange", () => {
+  if (pairCodeOf(location.hash) !== null) location.reload();
+});
+
 createRoot(document.getElementById("root")!).render(
   <StrictMode>
-    <App />
-    <OptionsWindow />
+    {pairing === null ? (
+      <>
+        <App />
+        <OptionsWindow />
+      </>
+    ) : (
+      <PairPhone code={pairing} />
+    )}
   </StrictMode>,
 );

@@ -57,6 +57,9 @@ pub async fn record(state: &AppState, rate_limits: Option<&Value>, answered: boo
     }
     for w in windows {
         limits::save(&state.pool, ENGINE, &w.key, w.used_pct, w.resets_at, read_at).await?;
+        if let (WEEK, Some(end)) = (w.key.as_str(), w.resets_at) {
+            limits::step(&state.pool, ENGINE, end, w.used_pct, read_at).await?;
+        }
     }
     Ok(())
 }
@@ -131,6 +134,7 @@ impl SignInReader for ClaudeReader {
         if found == Some(None) {
             return None;
         }
+        state.accounts.api_key.store(found == Some(Some(AccountState::ApiKey)), Ordering::Relaxed);
         let rows = match limits::read(&state.pool, ENGINE).await {
             Ok(rows) => rows,
             Err(e) => return Some(account(AccountState::Failed { message: e.to_string() }, Vec::new(), None)),

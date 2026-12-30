@@ -43,6 +43,11 @@ pub struct ItemRow {
     pub progress: Option<i64>,
     pub task_note: Option<String>,
     pub during_item: Option<i64>,
+    /// The extra line sent with the answer.
+    pub also: Option<String>,
+    /// Set on a row being sent whose answer is older than the last message the agent got.
+    #[sqlx(default)]
+    pub answered_on: Option<String>,
     pub created: i64,
     pub updated: i64,
 }
@@ -161,7 +166,7 @@ macro_rules! item_select {
     ($tail:literal) => {
         concat!(
             "SELECT id, kind, text, short, topic_id, thread_id, blocking, state, choice, note, choices_json, allow_other, pending_id, cmd, name, what, sudo, body, \
-             source_file, source_line, source_text, run_state, exit_code, log_path, closed_line, closed_fail, result_json, target_topic_id, owner, closed_by, origin, event_id, not_before, woken_at, (SELECT group_concat(after_id) FROM item_links WHERE item_links.item_id = items.id) AS after_ids, task_state, progress, task_note, during_item, created, updated FROM items ",
+             source_file, source_line, source_text, run_state, exit_code, log_path, closed_line, closed_fail, result_json, target_topic_id, owner, closed_by, origin, event_id, not_before, woken_at, (SELECT group_concat(after_id) FROM item_links WHERE item_links.item_id = items.id) AS after_ids, task_state, progress, task_note, during_item, also, created, updated FROM items ",
             $tail
         )
     };
@@ -256,11 +261,20 @@ pub async fn blocking_open_count(pool: &Pool, thread_id: i64) -> Result<i64, DbE
 }
 
 pub async fn select(pool: &Pool, id: i64, choice: Option<&str>, note: Option<&str>, now: i64) -> Result<bool, DbError> {
-    Ok(sqlx::query("UPDATE items SET state = 'selected', choice = ?, note = ?, updated = ? WHERE id = ? AND state = 'open'").bind(choice).bind(note).bind(now).bind(id).execute(pool).await?.rows_affected() == 1)
+    select_with_also(pool, id, choice, note, None, now).await
+}
+
+pub async fn select_with_also(pool: &Pool, id: i64, choice: Option<&str>, note: Option<&str>, also: Option<&str>, now: i64) -> Result<bool, DbError> {
+    Ok(sqlx::query("UPDATE items SET state = 'selected', choice = ?, note = ?, also = ?, updated = ? WHERE id = ? AND state = 'open'").bind(choice).bind(note).bind(also).bind(now).bind(id).execute(pool).await?.rows_affected() == 1)
+}
+
+/// When an answer was given, as a message says it.
+pub async fn answered_label(pool: &Pool, ms: i64) -> Result<String, DbError> {
+    sqlx::query_scalar("SELECT strftime('%d/%m at %H:%M', ?, 'unixepoch', 'localtime')").bind(ms / 1000).fetch_one(pool).await
 }
 
 pub async fn undo(pool: &Pool, id: i64, now: i64) -> Result<bool, DbError> {
-    Ok(sqlx::query("UPDATE items SET state = 'open', choice = NULL, note = NULL, updated = ? WHERE id = ? AND state = 'selected'").bind(now).bind(id).execute(pool).await?.rows_affected() == 1)
+    Ok(sqlx::query("UPDATE items SET state = 'open', choice = NULL, note = NULL, also = NULL, updated = ? WHERE id = ? AND state = 'selected'").bind(now).bind(id).execute(pool).await?.rows_affected() == 1)
 }
 
 pub async fn close(pool: &Pool, id: i64, line: &str, fail: bool, by: By, now: i64) -> Result<(), DbError> {
@@ -420,6 +434,10 @@ pub async fn made_for_person_since(pool: &Pool, topic_id: i64, thread_id: i64, s
         .bind(since)
         .fetch_all(pool)
         .await
+}
+
+pub async fn answered_since(pool: &Pool, thread_id: i64, since: i64) -> Result<Vec<ItemRow>, DbError> {
+    sqlx::query_as(item_select!("WHERE thread_id = ? AND kind = 'question' AND state = 'closed' AND closed_by = 'person' AND updated >= ? ORDER BY id")).bind(thread_id).bind(since).fetch_all(pool).await
 }
 
 pub async fn auto_items_on(pool: &Pool, topic_id: i64) -> Result<bool, DbError> {

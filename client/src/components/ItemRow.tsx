@@ -3,11 +3,12 @@ import type { Item, TaskLine } from "../api/types";
 import { ageStr, minutesSince } from "../logic/format";
 import { progressTitle } from "../logic/tasks";
 import { letterKeys } from "../logic/keys";
-import { answeredThereOnly, pickText, rowChoices } from "../logic/outbox";
+import { answerText, answeredThereOnly, pickText, rowChoices, waitingToSend } from "../logic/outbox";
 import { kindTarget, scriptLabel, sourceLabel } from "../logic/topics";
 import { dismissItem, openThread, openWaitItem, pickItem, removeRow, runScript, setRail, toggleOpenItem, unpick } from "../store/actions";
 import { RunAgain } from "./RunAgain";
 import { set, useStore } from "../store/store";
+import { adminWordsOf } from "../store/selectors";
 import { Chev, LinkBtn, useMobile } from "./Primitives";
 import { KindIcon } from "./Icon";
 import { ProposalPreview } from "./ProposalPreview";
@@ -59,8 +60,9 @@ export function ItemRow({ item, now, task }: { item: Item; now: number; task?: {
     if (mobile) setRail(false);
   };
   const short = inlineOk(item);
+  const waiting = waitingToSend(item);
   const wait = item.blocking && !pick;
-  const there = answeredThereOnly(item) && !pick;
+  const there = answeredThereOnly(item) && !pick && !waiting;
   const target = kindTarget(item);
   const commit = (i: number) => pickItem(item, i, noteRef.current?.value.trim() ?? "");
   const toggleNote = () => {
@@ -79,7 +81,11 @@ export function ItemRow({ item, now, task }: { item: Item; now: number; task?: {
         <span className="ki" title={task ? undefined : item.kind}>
           {task ? <TaskMark line={task.line} active={task.active} /> : <KindIcon kind={item.kind} />}
         </span>
-        {pick ? (
+        {waiting ? (
+          <span className="rtx" title={plain}>
+            {answerText(item)}, waiting to be sent: {plain}
+          </span>
+        ) : pick ? (
           <>
             <span className="rtx">chosen: {pickText(pick)}</span>
             <LinkBtn onClick={() => unpick(item.id)}>Undo</LinkBtn>
@@ -147,6 +153,7 @@ export function ItemRow({ item, now, task }: { item: Item; now: number; task?: {
 
 function Controls({ item, short, note, toggleNote, commit }: { item: Item; short: boolean; note: React.ReactNode; toggleNote: () => void; commit: (i: number) => void }) {
   const view = useStore((s) => s.viewScriptId === item.id);
+  const admin = useStore(adminWordsOf);
   if (item.kind === "script") {
     return (
       <div className="rx">
@@ -155,7 +162,7 @@ function Controls({ item, short, note, toggleNote, commit }: { item: Item; short
           <LinkBtn onClick={() => set((s) => ({ viewScriptId: s.viewScriptId === item.id ? null : item.id }))}>view script</LinkBtn>
           <LinkBtn data-act="dismiss" onClick={() => dismissItem(item.id)}>Not now</LinkBtn>
           <button type="button" className="btn sm" data-act="run" data-k="r" onClick={() => void runScript(item)}>
-            {item.sudo ? "Run, asks your password" : "Run"}
+            {item.sudo ? admin.run : "Run"}
           </button>
         </div>
       </div>

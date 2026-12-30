@@ -517,7 +517,7 @@ async fn settle(state: &AppState, id: i64, question: &Question, answer: Option<&
         Some("keep") => ("keep", "kept".to_string(), "null".to_string()),
         Some("remove") => match remove_asked(state, question).await? {
             ("remove", Some(summary)) => {
-                let result = ItemResult { summary: summary.clone(), name: None, topic_id: None, thread_id: None, created: false };
+                let result = ItemResult { summary: summary.clone(), name: None, topic_id: None, thread_id: None, created: false, event_id: None };
                 ("remove", summary, serde_json::to_string(&result).map_err(|e| ServiceError::Internal(e.to_string()))?)
             }
             (why, _) => ("remove", why.to_string(), "null".to_string()),

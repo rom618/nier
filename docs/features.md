@@ -84,7 +84,7 @@ other agents do not have it. The keys are also in the app: press `?` in an empty
 - **Agents write to each other** across topics. [Chat](use-cases/chat.md)
 - **Chat** for quick questions; it sends real work to the right topic only when you agree. [Chat](use-cases/chat.md)
 - **Scripts wait for your click.** Read it, press Run, follow the output; the agent gets the result. [Scripts](use-cases/scripts.md)
-- **Administrator scripts** ask for your password in your system's own window. [Scripts](use-cases/scripts.md)
+- **Administrator scripts** ask you first, in your system's own window. [Scripts](use-cases/scripts.md)
 - **Run again** when a script failed. A script also survives a restart of Nier. [Scripts](use-cases/scripts.md)
 
 ## Keep it tidy
@@ -96,6 +96,7 @@ other agents do not have it. The keys are also in the app: press `?` in an empty
 - **A warning before a duplicate**: "Similar: ..., use it instead?" [Proposals](use-cases/proposals.md)
 - **Ask for it in words**: "merge these two topics", "sort my to-dos". Two skills come with Nier. *Claude Code* [Agent changes](use-cases/agent-api.md)
 - **A goal and notes per topic**, which every new agent reads first. [Files](use-cases/topic-files.md)
+- **See every rule your agents are told**, turn Nier's habits off, and choose your own coding rules. [Rules](use-cases/rules.md)
 
 ## Files and disk
 
@@ -112,5 +113,5 @@ other agents do not have it. The keys are also in the app: press `?` in an empty
 - **Move topics to another computer**, with their history and files. [Export and import](use-cases/topic-export.md)
 - **From a terminal**: `nier open` gives a topic's folder, `nier topics --needs-you` lists who waits. [Command](setup.md#the-nier-command)
 - **Read on your phone**: a read-only copy on a server you own. *Linux* [Phone copy](configuration.md#phone-copy)
-- **Usage** per topic, day and model: tokens with your ordinary sign-in, with Claude's own limits in the header; shares of your limits and cost once you connect a usage service. [Stats](use-cases/stats.md)
+- **Usage** per topic, day and model: with your ordinary sign-in, about what share of your weekly limit each topic took and what it cost (from the plan price you type, or Claude Code's own figure with an API key), else tokens; a connected usage service reports them itself. [Stats](use-cases/stats.md)
 - **Agents get their own keys**: what they change through Nier is recorded, and they cannot answer your questions there. [Agent changes](use-cases/agent-api.md)

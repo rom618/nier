@@ -6,7 +6,7 @@ import { type FormState, choicesOf, chatOffered, cursorOf, formSends, initialFor
 import { promptChat, promptClamp, promptFree, promptGo, promptTab, dismissItem, runScript, sendAnswers } from "../store/actions";
 import { promptKey } from "../keyboard";
 import { scriptLabel } from "../logic/topics";
-import { blockerList, blockersOf } from "../store/selectors";
+import { adminWordsOf, blockerList, blockersOf } from "../store/selectors";
 import { getState, set, useStore } from "../store/store";
 import { Btn, useNow } from "./Primitives";
 import { DiffView } from "./DiffView";
@@ -37,6 +37,7 @@ export function Prompt() {
   const { items, form } = usePrompt();
   const now = useNow(30000);
   const viewScript = useStore((s) => s.viewScriptId);
+  const admin = useStore(adminWordsOf);
   const itemNote = useStore((s) => s.itemNote);
   const inputRef = useRef<HTMLTextAreaElement>(null);
   const boxRef = useRef<HTMLDivElement>(null);
@@ -193,7 +194,7 @@ export function Prompt() {
               <>
                 <div className="actions practs">
                   <Btn small variant="primary" onClick={() => void runScript(item)}>
-                    {item.sudo ? "Run as root" : "Run"}
+                    {item.sudo ? admin.promptRun : "Run"}
                   </Btn>
                   <Btn
                     small
@@ -208,7 +209,7 @@ export function Prompt() {
                   <Btn small variant="ghost" data-act="dismiss" onClick={() => dismissItem(item.id)}>
                     Not now
                   </Btn>
-                  {item.sudo && <span className="prw">asks your password first</span>}
+                  {item.sudo && <span className="prw">{admin.asks}</span>}
                 </div>
                 {(itemNote[item.id] || item.run_note) && <div className="fst">{itemNote[item.id] || item.run_note}</div>}
                 {viewScript === item.id && <ScriptText item={item} />}

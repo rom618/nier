@@ -195,7 +195,7 @@ async fn history_returns_whole_messages_in_time_order_and_one_event_by_id_inside
     let tool = mcp::call_tool("history_event", &json!({"id": id}), &c).await;
     assert_eq!(tool["isError"], false);
     assert!(tool["content"][0]["text"].as_str().unwrap().ends_with(long.as_str()));
-    assert_eq!(mcp::call_tool("history_event", &json!({}), &c).await["isError"], true);
+    assert_eq!(mcp::call_tool("history_event", &json!({}), &c).await["content"][0]["text"], "no answer in that topic yet");
     let (_, v) = c.call("GET", "/internal/history?q=postgres", None).await.unwrap();
     assert!(v["hits"].as_array().unwrap().is_empty());
     let foreign: i64 = sqlx::query_scalar("SELECT id FROM events WHERE body_json LIKE '%postgres%'").fetch_one(&rig.env.state.pool).await.unwrap();
@@ -314,7 +314,7 @@ async fn mcp_server_talks_to_the_socket() {
     assert_eq!(replies.len(), 7);
     assert_eq!(replies[0]["result"]["serverInfo"]["name"], "nier");
     let names: Vec<&str> = replies[1]["result"]["tools"].as_array().unwrap().iter().map(|t| t["name"].as_str().unwrap()).collect();
-    assert_eq!(names, ["signal", "history_search", "history_event", "topic_items", "topic_list", "message_topic", "search_all", "task_add", "task_set", "task_list"]);
+    assert_eq!(names, ["signal", "history_search", "history_event", "topic_items", "topic_list", "message_topic", "search_all", "task_add", "task_set", "task_list", "agent_models", "agent_start", "agent_wait", "agent_send", "agent_stop"]);
     assert_eq!(replies[2]["result"]["isError"], false);
     assert_eq!(replies[3]["result"]["isError"], true);
     assert!(replies[4]["result"]["content"][0]["text"].as_str().unwrap().contains("(seq 1, "), "{:?}", replies[4]);
@@ -1044,4 +1044,64 @@ async fn uc_tasks_8_task_add_and_task_update_keep_the_list_for_an_engine_without
     assert_eq!((list[0]["text"].as_str(), list[0]["state"].as_str(), list[0]["progress"].as_i64()), (Some("write the report"), Some("done"), Some(5)));
     let (s, _) = c.call("POST", "/internal/button", Some(json!({"verb": "task-update", "text": "x", "data": {"id": 9, "status": "done"}}))).await.unwrap();
     assert_eq!(s, 400);
+}
+
+#[tokio::test]
+async fn the_list_of_route_cards_is_chats_alone() {
+    let rig = rig().await;
+    nier::services::topics::ensure_chat(&rig.env.state).await.unwrap();
+    let chat = rig.env.call("GET", "/api/chat", None).await.1["thread_id"].as_i64().unwrap();
+    add_worker(&rig.env, chat, 78, "tok-chat").await;
+    let listed = async |token: &str| {
+        let tools = mcp::handle(&json!({"jsonrpc": "2.0", "id": 1, "method": "tools/list"}), &caller(&rig, token)).await.unwrap();
+        tools["result"]["tools"].as_array().unwrap().iter().any(|t| t["name"] == "list_sent")
+    };
+    assert!(listed("tok-chat").await);
+    assert!(!listed("tok-alpha").await);
+    let (status, _) = caller(&rig, "tok-alpha").call("GET", "/internal/sent", None).await.unwrap();
+    assert_eq!(status, 403);
+    let call = json!({"jsonrpc": "2.0", "id": 2, "method": "tools/call", "params": {"name": "list_sent", "arguments": {}}});
+    let out = mcp::handle(&call, &caller(&rig, "tok-chat")).await.unwrap();
+    assert_eq!(out["result"]["content"][0]["text"], "nothing sent by a route card");
+}
+
+#[tokio::test]
+async fn chat_reads_a_message_of_any_topic_that_is_not_private() {
+    let rig = rig().await;
+    let said = async |thread: i64| {
+        let line = nier::services::conversation::Append { thread_id: thread, kind: "user_text", role: "user", body: json!({"text": "the invoices"}), internal: false, source_uuid: None, ts: None };
+        nier::services::conversation::append(&rig.env.state, line).await.unwrap().unwrap().id
+    };
+    let open = said(rig.thread).await;
+    let diary = rig.env.new_thread("diary").await;
+    sqlx::query("UPDATE topics SET private = 1 WHERE name = 'diary'").execute(&rig.env.state.pool).await.unwrap();
+    let private = said(diary).await;
+    nier::services::topics::ensure_chat(&rig.env.state).await.unwrap();
+    let chat = rig.env.call("GET", "/api/chat", None).await.1["thread_id"].as_i64().unwrap();
+    add_worker(&rig.env, chat, 78, "tok-chat").await;
+    let beta = rig.env.new_thread("beta").await;
+    add_worker(&rig.env, beta, 79, "tok-beta").await;
+    for (token, id, expected) in [("tok-chat", open, 200), ("tok-chat", private, 404), ("tok-beta", open, 404), ("tok-alpha", open, 200)] {
+        let (status, _) = caller(&rig, token).call("GET", &format!("/internal/history/event?id={id}"), None).await.unwrap();
+        assert_eq!(status, expected, "{token} reading {id}");
+    }
+    let answered = |thread: i64, text: String| {
+        let line = nier::services::conversation::Append { thread_id: thread, kind: "assistant_text", role: "assistant", body: json!({"text": text}), internal: false, source_uuid: None, ts: None };
+        nier::services::conversation::append(&rig.env.state, line)
+    };
+    for n in 1..=6 {
+        answered(rig.thread, format!("answer {n}")).await.unwrap();
+    }
+    answered(diary, "a secret".into()).await.unwrap();
+    let ask = async |token: &str, topic: Value| {
+        let call = json!({"jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": {"name": "history_event", "arguments": {"topic": topic}}});
+        let out = mcp::handle(&call, &caller(&rig, token)).await.unwrap();
+        out["result"]["content"][0]["text"].as_str().unwrap().to_string()
+    };
+    let read = ask("tok-chat", json!("alpha")).await;
+    assert!(!read.contains("answer 1") && !read.contains("the invoices") && read.find("answer 2").unwrap() < read.find("answer 6").unwrap(), "{read}");
+    assert_eq!(ask("tok-alpha", Value::Null).await, read, "without a topic, its own");
+    for (token, topic) in [("tok-chat", "diary"), ("tok-beta", "alpha")] {
+        assert_eq!(ask(token, json!(topic)).await, "no such message that this conversation may read", "{token} reading {topic}");
+    }
 }

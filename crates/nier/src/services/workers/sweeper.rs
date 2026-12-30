@@ -51,12 +51,15 @@ pub async fn sweep_once(state: &AppState, now: i64) -> SweepReport {
         }
     }
     crate::services::held::sweep(state, now).await;
+    if let Err(e) = crate::services::item_answers::sweep_answers(state, now).await {
+        tracing::warn!(error = %e, "waiting answers not examined");
+    }
     if let Err(e) = crate::services::agent_keys::revoke_orphan_worker_keys(&state.pool).await {
         tracing::warn!(error = %e, "worker keys without a live worker were not revoked");
     }
     let live = q::all_live(&state.pool).await.unwrap_or_default();
     for name in state.engine.live_names().await {
-        if live.iter().any(|w| w.tmux_name == name) || state.workers.is_side(&name) {
+        if live.iter().any(|w| w.tmux_name == name) || state.workers.is_side(&name) || of_a_run(state, &name, now).await {
             continue;
         }
         let _ = state.engine.kill(&name).await;
@@ -86,6 +89,15 @@ pub async fn sweep_once(state: &AppState, now: i64) -> SweepReport {
     }
     clear_quiet_chat(state, now).await;
     report
+}
+
+/// How long after its end a sub-agent's session is left to whoever is stopping it.
+const RUN_END_GRACE_MS: i64 = 60_000;
+
+async fn of_a_run(state: &AppState, name: &str, now: i64) -> bool {
+    let Some(id) = crate::engine::multi::run_id_of(name) else { return false };
+    // Unreadable counts as kept: a session killed by mistake cannot be given back.
+    !matches!(crate::db::agent_runs::kept(&state.pool, id, now - RUN_END_GRACE_MS).await, Ok(false))
 }
 
 /// A restart leaves behind the side question, reading or spare worker the previous server had open: nobody waits for it any more.

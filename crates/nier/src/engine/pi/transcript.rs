@@ -16,7 +16,7 @@ pub fn sessions_subdir(cwd: &Path) -> String {
 }
 
 pub fn session_dir(sessions_root: &Path, cwd: &Path) -> PathBuf {
-    sessions_root.join(sessions_subdir(cwd))
+    sessions_root.join(sessions_subdir(&crate::platform::resolved(cwd)))
 }
 
 pub fn session_file(dir: &Path, session_id: &str) -> Option<PathBuf> {

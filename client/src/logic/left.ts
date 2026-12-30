@@ -1,4 +1,5 @@
-import type { PoolFamily, UsageAccount, UsageView } from "../api/types";
+import type { AccountUsage, EngineUsage, LimitWindow, OutAccount, PoolFamily, UsageView } from "../api/types";
+import { familyOf } from "./pool";
 
 export function relative(ms: number): string {
   const mins = Math.floor(Math.max(0, ms) / 60_000);
@@ -6,26 +7,111 @@ export function relative(ms: number): string {
   return mins >= 60 ? `${Math.floor(mins / 60)}h ${mins % 60}m` : `${mins}m`;
 }
 
+export function when(ms: number, now: number): string {
+  const sameDay = new Date(ms).toDateString() === new Date(now).toDateString();
+  return new Date(ms).toLocaleString(undefined, { ...(!sameDay && { weekday: "short" }), hour: "2-digit", minute: "2-digit" });
+}
+
 export const poolFamilies = (usage: UsageView): PoolFamily[] => usage.engines.flatMap((e) => (e.pool ? [e.pool] : []));
+
+/** The engines the header counts itself, the pool's having their own grid. */
+export const ownEngines = (usage: UsageView): EngineUsage[] => usage.engines.filter((e) => !e.pool);
+
+export const currentEngine = (usage: UsageView, engine: string | null, provider: string | null): EngineUsage | undefined => usage.engines.find((e) => e.key === familyOf(engine, provider));
+
+/** An engine without a figure takes room only when the open conversation uses it, or when a usage service has no account left for it; the hover lists them all. */
+export function shownEngines(list: EngineUsage[], current: string | undefined): EngineUsage[] {
+  const shown = list.filter((e) => e.left_pct !== null || e.key === current || (e.none_available && e.from !== "sign_in"));
+  return shown.length ? shown : list.slice(0, 1);
+}
+
+const STATE_WORDS: Record<AccountUsage["state"]["kind"], string> = {
+  read: "not read yet",
+  waiting: "not read yet",
+  signed_out: "signed out",
+  api_key: "API key",
+  not_given: "no limits given",
+  not_serving: "not serving",
+  failed: "unknown",
+};
+
+/** Why a plain sign-in cannot serve: it is the engine's only account, so the engine is named instead of an account. */
+const ownOut = (e: EngineUsage) => (e.from === "sign_in" ? e.out[0] : undefined);
+
+export function figure(e: EngineUsage): string {
+  if (e.none_available) {
+    const kind = ownOut(e)?.reason.kind;
+    return kind === "signed_out" ? "signed out" : kind === "limit" ? "limit reached" : "no account available";
+  }
+  if (e.left_pct !== null) return `${Math.round(e.left_pct)}% left`;
+  return e.accounts[0] ? STATE_WORDS[e.accounts[0].state.kind] : "not read yet";
+}
+
+export function tone(e: Pick<EngineUsage, "status" | "none_available">): "" | "amber" | "red" {
+  if (e.none_available || e.status === "red") return "red";
+  return e.status === "amber" ? "amber" : "";
+}
+
+export const offCount = (e: EngineUsage) => (e.none_available ? 0 : e.out.length);
+
+const WINDOW_NAMES: Record<string, string> = { "5h": "5 h", "7d": "week" };
+
+export const stands = (w: LimitWindow, now: number) => w.resets_at === null || w.resets_at > now;
+
+export interface Bar {
+  key: string;
+  label: string;
+  left: number;
+  used: number;
+}
+
+/** The two bars of an account, filled with what is left; a window past its reset has no figure. */
+export function bars(a: AccountUsage, now: number): Bar[] {
+  const live = a.windows.filter((w) => stands(w, now));
+  const main = live.filter((w) => w.key in WINDOW_NAMES);
+  return (main.length ? main : live.slice(0, 2)).map((w) => ({ key: w.key, label: WINDOW_NAMES[w.key] ?? w.key, left: Math.max(0, Math.round(100 - w.used_pct)), used: w.used_pct }));
+}
+
+/** With one account there is no choice to make; with several, only the one the service says served this conversation. */
+export function servingAccount(e: EngineUsage | undefined, active: string | null): AccountUsage | undefined {
+  if (!e || e.pool) return undefined;
+  return e.accounts.length === 1 ? e.accounts[0] : e.accounts.find((a) => a.name !== null && a.name === active);
+}
+
+export function outWords(o: OutAccount, now: number): string {
+  if (o.reason.kind === "signed_out") return `signed out: run \`${o.reason.how}\``;
+  if (o.reason.kind === "not_serving") return "not serving: the usage service does not list it among its live accounts, check it there";
+  const limit = `${o.reason.window === "5h" ? "5-hour" : "weekly"} limit reached`;
+  return o.until === null ? limit : `${limit}, resets ${when(o.until, now)}`;
+}
+
+function outShort(o: OutAccount, now: number): string {
+  if (o.reason.kind === "signed_out") return "is signed out";
+  if (o.reason.kind === "not_serving") return "is not serving";
+  return o.until === null ? "is at its limit" : `resets at ${when(o.until, now)}`;
+}
+
+/** What the conversation says when its engine has no account to answer with; the message can still be sent. */
+export function noAccountLine(e: EngineUsage | undefined, now: number): string | null {
+  if (!e?.none_available) return null;
+  const own = ownOut(e);
+  if (own?.reason.kind === "signed_out") return `${e.label} is signed out: run \`${own.reason.how}\``;
+  if (own?.reason.kind === "limit") return `${e.label}'s limit is reached${own.until === null ? "" : `, it resets at ${when(own.until, now)}`}`;
+  const who = e.out.map((o) => `${o.name ?? "this sign-in"} ${outShort(o, now)}`).join(", ");
+  const why = who || (e.pool ? e.pool.why : e.why);
+  return `No ${e.label} account is available${why ? `: ${why}` : ""}`;
+}
 
 const OLD_MS = 15 * 60_000;
 
-const clock = (ms: number) => new Date(ms).toLocaleTimeString(undefined, { hour: "2-digit", minute: "2-digit" });
-
-/** A plain sign-in is read now and then: its window past the reset has no figure, and an old or missing one says so. */
-export function accountRows(usage: UsageView, now: number): UsageAccount[] {
-  return usage.engines.flatMap((e) =>
-    e.accounts.map((a) => {
-      const own = e.from === "sign_in";
-      const past = own ? a.windows.filter((w) => w.resets_at !== null && w.resets_at <= now) : [];
-      const rows = a.windows.filter((w) => !past.includes(w)).map((w) => ({ l: w.key, p: w.used_pct, r: w.resets_at === null ? "" : relative(w.resets_at - now) }));
-      const notes = [
-        ...past.map((w) => `${w.key} reset at ${clock(w.resets_at!)}, not read since`),
-        ...(own && a.windows.length === 0 && e.why ? [e.why] : []),
-        ...(own && a.read_at !== null && now - a.read_at > OLD_MS ? [`read at ${clock(a.read_at)}`] : []),
-        ...(!own && a.state.kind === "failed" && e.why ? [e.why] : []),
-      ];
-      return { name: a.name ?? e.label, rows, ...(notes.length > 0 && { notes }) };
-    }),
-  );
+/** What an account without an "out" reason has to say: why it has no figure, or how old its reading is. */
+export function accountNotes(e: EngineUsage, a: AccountUsage, now: number): string[] {
+  const out = e.out.find((o) => o.name === a.name);
+  if (out) return [outWords(out, now)];
+  if (a.state.kind === "failed") return [`could not be read: ${a.state.message.split("\n")[0]}`];
+  if (a.state.kind !== "read") return [e.accounts.length === 1 && e.why ? e.why : STATE_WORDS[a.state.kind]];
+  if (a.windows.length === 0) return [e.why ?? "no limit was read"];
+  if (e.from !== "sign_in") return [];
+  const past = a.windows.filter((w) => !stands(w, now)).map((w) => `${WINDOW_NAMES[w.key] ?? w.key} reset at ${when(w.resets_at!, now)}, not read since`);
+  return a.read_at !== null && now - a.read_at > OLD_MS ? [...past, `read at ${when(a.read_at, now)}`] : past;
 }

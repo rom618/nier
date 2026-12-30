@@ -117,7 +117,7 @@ pub fn apply_topic(areas: &Areas, moves: &mut [LargeMove]) {
 pub async fn run(state: &AppState, dry_run: bool) -> ServiceResult<LargeReport> {
     let mut moves = Vec::new();
     for t in q::list_topics(&state.pool).await? {
-        if !Path::new(&t.folder).starts_with(&state.config.topics_dir) {
+        if !crate::platform::within(Path::new(&t.folder), &state.config.topics_dir) {
             continue;
         }
         let areas = Areas::of(&state.config, t.id, &t.folder);

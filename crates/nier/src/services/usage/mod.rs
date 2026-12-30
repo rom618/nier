@@ -1,10 +1,15 @@
 pub mod account_page;
 pub mod ccflare;
 pub mod claude_limits;
+pub mod codex_limits;
 pub mod day_points;
+pub mod engine_cost;
+pub mod plan_price;
 pub mod pool_page;
 pub mod router;
 pub mod sign_in;
+pub mod sign_in_page;
+pub mod split;
 pub mod stats;
 pub mod token_page;
 pub mod view;
@@ -136,6 +141,16 @@ pub enum TopicCost {
     Points(f64),
     Share { account_pct: f64, eur: f64 },
     Tokens { by_model: Vec<(String, i64)>, cache_read: i64 },
+    /// What a plain sign-in can tell of a topic, over the days its figures really cover.
+    About { costs: Vec<AboutCost>, days: i64 },
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub enum AboutCost {
+    /// Part of one account's weekly limit, None when a model it ran has no listed price; money with its currency once a plan price is typed.
+    Share { engine: String, pct: Option<f64>, money: Option<(f64, String)> },
+    /// The engine's own cost figure, for an API key.
+    Money { usd: f64 },
 }
 
 #[derive(Clone, Debug, Serialize, ToSchema)]
@@ -174,6 +189,21 @@ pub struct StatsGroup {
     pub outside: Vec<StatsOutside>,
     pub shared: Option<StatsShared>,
     pub accounts: Vec<StatsAccountUse>,
+    /// What of a plain sign-in's figures is an estimate; absent with a usage service.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub about: Option<StatsAbout>,
+    /// False when Nier keeps nothing warm with this sign-in.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub warms: Option<bool>,
+}
+
+#[derive(Clone, Copy, Debug, Serialize, ToSchema, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum StatsAbout {
+    /// The totals are the engine's; the split per topic is an estimate.
+    Topics,
+    /// Every amount is an estimate, and there is no limit.
+    Money,
 }
 
 #[derive(Clone, Debug, Serialize, ToSchema, PartialEq)]
@@ -298,6 +328,7 @@ pub fn from_config(config: &Config) -> Arc<dyn UsageSource> {
     let mut readers: Vec<Arc<dyn sign_in::SignInReader>> = Vec::new();
     if config.sign_in_readers {
         readers.push(Arc::new(claude_limits::ClaudeReader::new(config.claude_bin.clone())));
+        readers.push(Arc::new(codex_limits::CodexReader));
     }
     Arc::new(router::Router::new(proxy, sign_in::SignIn::new(readers)))
 }

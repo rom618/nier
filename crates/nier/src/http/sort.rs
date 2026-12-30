@@ -1,9 +1,11 @@
 use crate::AppState;
 use crate::services::change_log::PERSON_ACTOR;
 use crate::error::ServiceResult;
+use crate::services::auth::Person;
+use crate::services::phone_rights;
 use crate::services::sort::{self, Edits, ProposalView, RunRow};
 use crate::services::topic_change::{self, AppliedView, UndoOut};
-use axum::Json;
+use axum::{Extension, Json};
 use axum::extract::{Path, Query, State};
 use serde::Deserialize;
 use super::agent::yes;
@@ -53,8 +55,10 @@ pub async fn list(State(state): State<AppState>, Query(q): Query<ProposalQuery>)
 }
 
 #[utoipa::path(post, path = "/api/sort/proposals/{id}/accept", params(("id" = i64, Path)), request_body = Edits, responses((status = 200, body = ProposalView), (status = 400), (status = 404), (status = 409)))]
-pub async fn accept(State(state): State<AppState>, Path(id): Path<i64>, body: Option<Json<Edits>>) -> ServiceResult<Json<ProposalView>> {
-    Ok(Json(sort::accept(&state, id, body.map(|b| b.0).unwrap_or_default()).await?))
+pub async fn accept(State(state): State<AppState>, Extension(person): Extension<Person>, Path(id): Path<i64>, body: Option<Json<Edits>>) -> ServiceResult<Json<ProposalView>> {
+    let edits = body.map(|b| b.0).unwrap_or_default();
+    phone_rights::words(&person, edits.action.iter().chain(&edits.target).map(String::as_str))?;
+    Ok(Json(sort::accept(&state, id, edits).await?))
 }
 
 #[utoipa::path(post, path = "/api/sort/proposals/{id}/refuse", params(("id" = i64, Path)), responses((status = 200, body = ProposalView), (status = 404), (status = 409)))]

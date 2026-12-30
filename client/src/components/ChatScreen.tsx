@@ -2,6 +2,7 @@ import { useEffect } from "react";
 import { setModal, setRail } from "../store/actions";
 import { useCurrent, useFirstTopic } from "../store/selectors";
 import { useStore } from "../store/store";
+import { isChatTopic } from "../logic/topics";
 import { AgentColumn, AgentView, useAgentsOpen } from "./AgentColumn";
 import { ChatEdges } from "./ChatEdges";
 import { ChatHead } from "./ChatHead";
@@ -11,6 +12,7 @@ import { MarginLater } from "./LaterList";
 import { Messages } from "./Messages";
 import { Btn } from "./Primitives";
 import { Rail } from "./Rail";
+import { SentStrip } from "./SentStrip";
 import { WalkBar } from "./WalkBar";
 
 export function ChatScreen() {
@@ -35,6 +37,7 @@ export function ChatScreen() {
       <section className={`convo${agSel ? " viewing" : ""}`} aria-label="Conversation">
         <ChatHead />
         <WalkBar />
+        {cur && isChatTopic(cur.topic) && !agSel && <SentStrip />}
         {agSel && <AgentView />}
         {cur && events ? (
           <Messages thread={cur.thread.id} events={events} activity={activity} />

@@ -1,0 +1,6 @@
+Both proposals are ready for you. The first one keeps the current layout and only moves the two buttons to the top of the page, so nobody has to learn anything new; the second one splits the page in two columns and needs about a day more.
+
+- Proposal A: buttons at the top, one column
+- Proposal B: two columns, buttons beside each section
+
+I recommend the first one, because the second can still be built on top of it later without undoing anything.

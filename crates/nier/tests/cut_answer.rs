@@ -26,8 +26,7 @@ async fn named_thread(env: &common::Env, topic: &str) -> (i64, String) {
     let before = env.engine.names();
     let thread = env.new_thread(topic).await;
     send(env, thread, "hi").await;
-    env.wait_events(thread, 2).await;
-    env.settle(thread).await;
+    env.idle(thread).await;
     let name = env.engine.names().into_iter().find(|n| !before.contains(n)).unwrap();
     env.engine.set_no_echo(true);
     (thread, name)
@@ -42,6 +41,7 @@ async fn errors(env: &common::Env, thread: i64) -> Vec<Value> {
 }
 
 async fn cut_by(env: &common::Env, thread: i64, name: &str, error: &str) -> i64 {
+    env.settle(thread).await;
     let before = errors(env, thread).await.len();
     env.engine.push(name, EngineEventKind::ToolCall { id: "t1".into(), name: "Read".into(), input: json!({}) });
     env.engine.push(name, EngineEventKind::ToolResult { tool_use_id: "t1".into(), content: "x".into(), is_error: false });
@@ -181,6 +181,7 @@ async fn an_answer_that_goes_through_gives_the_tries_back() {
     common::wait_for("told the network is back", async || woken(&env, thread).await == 1).await;
     cut_by(&env, thread, &name, OUT_OF_REACH).await;
     common::wait_for("a try", async || told(&env, thread).await == 1).await;
+    env.settle(thread).await;
     env.engine.push(&name, EngineEventKind::AssistantText { text: "Done.".into(), message_id: None, stop_reason: None });
     env.engine.push(&name, EngineEventKind::TurnEnd);
     common::wait_for("the answer", async || env.events(thread).await.iter().any(|e| e["body"]["text"] == "Done.") && !env.state.turn_active(thread)).await;
@@ -506,4 +507,83 @@ async fn a_sub_agent_stopped_on_purpose_is_never_woken() {
     common::wait_for("told", async || woken(&env, thread).await == 1).await;
     let text = wake_text(&env, thread).await;
     assert!(text.ends_with("never start a duplicate:\n- a2: Read the docs"), "{text}");
+}
+
+/// Server, terminal and agent stop together: Nier starts again over the same database and finds its worker gone.
+async fn power_cut(env: &mut common::Env, name: &str) {
+    env.engine.die(name);
+    let token = env.state.client_token.clone();
+    env.state = nier::AppState::new(env.state.pool.clone(), env.state.config.clone(), env.engine.clone(), env.sink.clone());
+    env.state.client_token = token;
+    env.state.network = Arc::new(Watch::new(Arc::new(FakeNetwork::default())));
+    nier::services::workers::rebuild(&env.state).await.unwrap();
+    cut_answer::resume(&env.state).await.unwrap();
+}
+
+async fn lost_lines(env: &common::Env, thread: i64) -> usize {
+    env.events(thread).await.iter().filter(|e| e["kind"] == "notice" && e["body"]["text"] == CUT_PREFIX).count()
+}
+
+/// The agent has read `text` and is writing its answer.
+async fn writing(env: &common::Env, thread: i64, name: &str, text: &str) {
+    send(env, thread, text).await;
+    env.settle(thread).await;
+    env.engine.push(name, EngineEventKind::UserText { text: text.into() });
+    env.wait_echoed(thread, text).await;
+}
+
+#[tokio::test]
+async fn a_reply_lost_with_every_process_is_said_and_taken_again_without_the_message_being_sent_twice() {
+    let mut env = common::env().await;
+    let (thread, name) = warm_thread(&env).await;
+    writing(&env, thread, &name, "slow").await;
+    power_cut(&mut env, &name).await;
+    common::wait_for("told", async || told(&env, thread).await == 1).await;
+    power_cut(&mut env, &name).await;
+    a_little().await;
+    assert_eq!((lost_lines(&env, thread).await, told(&env, thread).await), (1, 1));
+    assert_eq!(env.events(thread).await.iter().filter(|e| e["kind"] == "user_text" && e["body"]["text"] == "slow").count(), 1);
+}
+
+#[tokio::test]
+async fn a_tool_at_work_when_every_process_stops_is_a_lost_reply_too() {
+    let mut env = common::env().await;
+    let (thread, name) = warm_thread(&env).await;
+    writing(&env, thread, &name, "list").await;
+    env.engine.push(&name, EngineEventKind::AssistantText { text: "Let me look.".into(), message_id: None, stop_reason: Some("tool_use".into()) });
+    env.engine.push(&name, EngineEventKind::ToolCall { id: "t1".into(), name: "Read".into(), input: json!({}) });
+    common::wait_for("the call", async || env.events(thread).await.iter().any(|e| e["kind"] == "tool_call")).await;
+    power_cut(&mut env, &name).await;
+    common::wait_for("told", async || told(&env, thread).await == 1).await;
+    assert_eq!(lost_lines(&env, thread).await, 1);
+}
+
+#[tokio::test]
+async fn a_finished_or_stopped_turn_is_no_lost_reply_after_every_process_stopped() {
+    let mut env = common::env().await;
+    let (done, done_name) = named_thread(&env, "done").await;
+    writing(&env, done, &done_name, "quick").await;
+    env.engine.push(&done_name, EngineEventKind::AssistantText { text: "done".into(), message_id: None, stop_reason: Some("end_turn".into()) });
+    env.engine.push(&done_name, EngineEventKind::TurnEnd);
+    let (stopped, stopped_name) = named_thread(&env, "stopped").await;
+    writing(&env, stopped, &stopped_name, "slow").await;
+    env.engine.push(&stopped_name, EngineEventKind::UserText { text: "[Request interrupted by user]".into() });
+    common::wait_for("both turns closed", async || !env.state.turn_active(done) && !env.state.turn_active(stopped)).await;
+    env.engine.die(&done_name);
+    power_cut(&mut env, &stopped_name).await;
+    a_little().await;
+    assert_eq!((lost_lines(&env, done).await, lost_lines(&env, stopped).await), (0, 0));
+    assert_eq!((told(&env, done).await, told(&env, stopped).await), (0, 0));
+}
+
+#[tokio::test]
+async fn a_reply_lost_long_ago_is_said_and_nothing_is_started() {
+    let mut env = common::env().await;
+    let (thread, name) = warm_thread(&env).await;
+    writing(&env, thread, &name, "slow").await;
+    let worker = env.state.workers.get(thread).unwrap().worker_id;
+    sqlx::query("UPDATE workers SET last_activity = last_activity - ? WHERE id = ?").bind(cut_answer::WINDOW_MS + 1000).bind(worker).execute(&env.state.pool).await.unwrap();
+    power_cut(&mut env, &name).await;
+    a_little().await;
+    assert_eq!((lost_lines(&env, thread).await, told(&env, thread).await), (1, 0));
 }

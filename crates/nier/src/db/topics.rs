@@ -55,6 +55,8 @@ pub struct ThreadRow {
     pub engine: String,
     pub model: Option<String>,
     pub effort: Option<String>,
+    /// When the person last had this conversation in front of them.
+    pub read_at: Option<i64>,
 }
 
 macro_rules! topic_select {
@@ -65,7 +67,7 @@ macro_rules! topic_select {
 
 macro_rules! thread_select {
     ($tail:literal) => {
-        concat!("SELECT id, topic_id, parent_thread_id, title, state, depth, created, archived, engine, model, effort FROM threads ", $tail)
+        concat!("SELECT id, topic_id, parent_thread_id, title, state, depth, created, archived, engine, model, effort, read_at FROM threads ", $tail)
     };
 }
 
@@ -152,31 +154,6 @@ pub async fn insert_folder(pool: &Pool, topic_id: i64, path: &str, kind: &str, m
     Ok(())
 }
 
-/// Rows written before a linked folder was stored by its real path hold the spelling through the link.
-pub async fn respell_folders(pool: &Pool, linked: &[(std::path::PathBuf, std::path::PathBuf)]) -> Result<(), DbError> {
-    for (written, real) in linked {
-        for sql in [
-            "UPDATE topics SET folder = ?2 || substr(folder, length(?1) + 1) WHERE folder = ?1 OR substr(folder, 1, length(?1) + 1) = ?1 || '/'",
-            "UPDATE OR IGNORE topic_folders SET path = ?2 || substr(path, length(?1) + 1) WHERE path = ?1 OR substr(path, 1, length(?1) + 1) = ?1 || '/'",
-        ] {
-            sqlx::query(sql).bind(written.to_string_lossy().into_owned()).bind(real.to_string_lossy().into_owned()).execute(pool).await?;
-        }
-    }
-    Ok(())
-}
-
-pub async fn topic_by_folder_prefix(pool: &Pool, path: &str) -> Result<Option<TopicRow>, DbError> {
-    let id: Option<i64> = sqlx::query_scalar(
-        "SELECT topic_id FROM topic_folders WHERE ?1 = path OR substr(?1, 1, length(path) + 1) = path || '/' ORDER BY length(path) DESC LIMIT 1",
-    )
-    .bind(path)
-    .fetch_optional(pool)
-    .await?;
-    match id {
-        Some(id) => get_topic(pool, id).await,
-        None => Ok(None),
-    }
-}
 
 pub const LAST_LINE_SQL: &str = "SELECT json_extract(body_json, '$.text') FROM events WHERE id = (SELECT MAX((SELECT MAX(e.id) FROM events e WHERE e.thread_id = t.id AND e.transcript_id IS NULL AND e.internal = 0 AND e.rewound_at IS NULL AND e.kind IN ('user_text', 'assistant_text', 'button'))) FROM threads t WHERE t.topic_id = ?)";
 pub const THREAD_ACTIVITY_SQL: &str = "SELECT id, ts FROM (SELECT t.id AS id, (SELECT MAX(e.ts) FROM events e WHERE e.thread_id = t.id AND e.internal = 0 AND e.kind IN ('user_text', 'assistant_text', 'button')) AS ts FROM threads t WHERE t.topic_id = ?) WHERE ts IS NOT NULL ORDER BY id";

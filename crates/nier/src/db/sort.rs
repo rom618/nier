@@ -107,14 +107,18 @@ pub async fn pending_of_run(pool: &Pool, run_id: Option<i64>) -> Result<Vec<Prop
 }
 
 pub async fn first_user_of_topic(pool: &Pool, topic_id: i64, limit: i64) -> Result<Vec<String>, DbError> {
+    let folders: Vec<String> = sqlx::query_scalar("SELECT path FROM topic_folders WHERE topic_id = ?1 UNION SELECT folder FROM topics WHERE id = ?1").bind(topic_id).fetch_all(pool).await?;
+    // A session names its folder by where it leads, a topic keeps it as written.
+    let spelled: Vec<String> = folders.iter().flat_map(|f| crate::platform::spellings(f.as_ref())).map(|p| p.to_string_lossy().into_owned()).collect();
     let rows: Vec<Option<String>> = sqlx::query_scalar(
         "SELECT first_user FROM transcripts
          WHERE parent_id IS NULL AND state IN ('linked', 'unsorted') AND first_user IS NOT NULL
-           AND (topic_id = ?1 OR start_cwd IN (SELECT path FROM topic_folders WHERE topic_id = ?1 UNION SELECT folder FROM topics WHERE id = ?1))
+           AND (topic_id = ?1 OR start_cwd IN (SELECT value FROM json_each(?3)))
          ORDER BY started DESC, id DESC LIMIT ?2",
     )
     .bind(topic_id)
     .bind(limit)
+    .bind(serde_json::Value::from(spelled).to_string())
     .fetch_all(pool)
     .await?;
     Ok(rows.into_iter().flatten().filter_map(|j| serde_json::from_str::<Vec<String>>(&j).ok()).filter_map(|v| v.into_iter().next()).collect())

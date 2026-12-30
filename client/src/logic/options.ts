@@ -21,6 +21,9 @@ export interface OptionRow {
 export type Ticks = Record<string, boolean>;
 
 export const NOTIFICATIONS = "notifications";
+export const CODING = "coding";
+/** "coding", or one coding rule asked about on its own. */
+const isCoding = (id: string) => id === CODING || id.startsWith(`${CODING}-`);
 
 function lockOf(o: OptionView, app: AppFacts): OptionRow["locked"] {
   if (o.unavailable) return { tag: "not here", why: o.unavailable };
@@ -63,14 +66,24 @@ export function formTitle(rows: OptionRow[]): string {
 export const tickOf = (row: OptionRow, ticks: Ticks) => ticks[row.id] ?? row.current;
 
 export function setEvery(rows: OptionRow[], value: (row: OptionRow) => boolean): Ticks {
-  return Object.fromEntries(rows.filter((r) => !r.locked).map((r) => [r.id, value(r)]));
+  // Coding rules are proposed: "All" never chooses them.
+  return Object.fromEntries(rows.filter((r) => !r.locked && !(isCoding(r.id) && value(r))).map((r) => [r.id, value(r)]));
 }
 
-export function changeLine(rows: OptionRow[], ticks: Ticks): string {
+/** `edited`: rows that stay ticked but whose own list changed. */
+export function changeLine(rows: OptionRow[], ticks: Ticks, edited: string[] = []): string {
   const named = (on: boolean) => rows.filter((r) => tickOf(r, ticks) === on && r.current !== on).map((r) => r.name);
-  const parts = [["Adds", named(true)], ["Removes", named(false)]] as const;
+  const parts = [["Adds", named(true)], ["Removes", named(false)], ["Changes", rows.filter((r) => edited.includes(r.id)).map((r) => r.name)]] as const;
   return parts.filter(([, names]) => names.length).map(([verb, names]) => `${verb}: ${names.join(", ")}.`).join(" ") || "Nothing changes.";
 }
+
+export function applyLabel(rows: OptionRow[], ticks: Ticks, edited: string[] = []): string {
+  const n = rows.filter((r) => tickOf(r, ticks) !== r.current).length + edited.length;
+  return n ? `Save ${n} ${n === 1 ? "change" : "changes"}` : "Done";
+}
+
+/** Leaving changes no option, but what was on screen is not offered again. */
+export const seenOf = (rows: OptionRow[]): { id: string; body: OptionIn }[] => rows.filter((r) => !r.shown).map((r) => ({ id: r.id, body: {} }));
 
 /** An option that cannot be switched is only marked as seen, so it keeps following the computer. */
 export function savesOf(rows: OptionRow[], ticks: Ticks): { id: string; body: OptionIn }[] {

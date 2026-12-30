@@ -99,7 +99,8 @@ export type Block =
   | { type: "app"; key: string; id: number; seq: number; from: AppSender; label: AppLabel; text: string; delivery?: Delivery; error?: string }
   | { type: "shell"; key: string; output: ShellOutputBody }
   | { type: "agent"; key: string; ids: number[]; parts: AgentPart[] }
-  | { type: "chip"; key: string; text: string; link?: string; open?: OpenTarget }
+  | { type: "chip"; key: string; text: string; link?: string; open?: OpenTarget; ts: number }
+  | { type: "note"; key: string; text: string }
   | { type: "results"; key: string; items: ResultsItem[]; also?: string }
   | { type: "system"; key: string; text: string }
   | { type: "marker"; key: string; kind: string; text: string; ts: number; sessionId: string | null; tokens: number | null; engine: string | null }
@@ -243,15 +244,15 @@ export function groupEvents(events: ConversationEvent[], now: number): Block[] {
       }
       case "chip":
         closeAgent();
-        out.push({ type: "chip", key: `e${e.id}`, text: e.body.text, link: e.body.link, open: e.body.open });
+        out.push({ type: "chip", key: `e${e.id}`, text: e.body.text, link: e.body.link, open: e.body.open, ts: e.ts });
         break;
       case "results":
         closeAgent();
         out.push({ type: "results", key: `e${e.id}`, items: e.body.items, also: e.body.also });
         break;
-      case "system":
+      case "system": case "note":
         closeAgent();
-        out.push({ type: "system", key: `e${e.id}`, text: e.body.text });
+        out.push({ type: e.kind, key: `e${e.id}`, text: e.body.text });
         break;
       case "marker":
         closeAgent();

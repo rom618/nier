@@ -23,8 +23,12 @@ const COMPUTER: &[(&str, &str)] = &[
     ("POST", "/api/update"),
     ("GET", "/api/options"),
     ("PUT", "/api/options/{id}"),
+    ("GET", "/api/plan-prices"),
+    ("PUT", "/api/plan-prices/{engine}"),
+    ("PUT", "/api/rules/{id}"),
     ("POST", "/api/reader/{repo}/refresh"),
     ("POST", "/api/threads/{id}/background"),
+    ("POST", "/api/subagents/{id}/stop"),
     ("POST", "/api/threads/{id}/rewind"),
     ("POST", "/api/threads/{id}/resume-full"),
     ("POST", "/api/threads/{id}/command"),
@@ -51,11 +55,7 @@ const COMPUTER: &[(&str, &str)] = &[
     ("POST", "/api/upkeep/culled"),
     ("POST", "/api/sort/propose"),
     ("POST", "/api/sort/sessions/propose"),
-    ("POST", "/api/sort/accept-all"),
     ("POST", "/api/sort/weekly"),
-    ("POST", "/api/sort/proposals/{id}/accept"),
-    ("POST", "/api/sort/proposals/{id}/refuse"),
-    ("POST", "/api/sort/applied/{id}/undo"),
     ("POST", "/api/dev/root-test"),
     ("POST", "/api/slots/{n}/pin"),
 ];
@@ -70,6 +70,10 @@ const PHONE_WRITES: &[(&str, &str)] = &[
     ("POST", "/api/items/{id}/answer"),
     ("POST", "/api/items/{id}/undo"),
     ("POST", "/api/items/{id}/dismiss"),
+    ("POST", "/api/sort/proposals/{id}/accept"),
+    ("POST", "/api/sort/proposals/{id}/refuse"),
+    ("POST", "/api/sort/accept-all"),
+    ("POST", "/api/sort/applied/{id}/undo"),
     ("POST", "/api/pending/{id}/answer"),
     ("POST", "/api/threads/{id}/messages"),
     ("POST", "/api/threads/{id}/messages/{event_id}/retry"),
@@ -314,7 +318,6 @@ async fn a_phone_changes_nothing_that_stays() {
     refused(&env, &cookie, "PUT", &format!("{file}?replace=true"), json!("two")).await;
 
     let proposal = item(&env, NewItem { body: Some(json!({"verb": "rename", "data": {}}).to_string()), ..card("proposal") }).await;
-    refused(&env, &cookie, "POST", &format!("/api/items/{proposal}/answer"), json!({"choice": "accept"})).await;
     let question = json!({"verb": "scratch-worktree", "path": "/nowhere", "head": "a", "branch": "b", "fingerprint": "c"});
     let worktree = item(&env, NewItem { body: Some(question.to_string()), ..card("decision") }).await;
     refused(&env, &cookie, "POST", &format!("/api/items/{worktree}/answer"), json!({"choice": "remove"})).await;
@@ -325,6 +328,44 @@ async fn a_phone_changes_nothing_that_stays() {
     assert_eq!(as_phone(&env, &cookie, "POST", &format!("/api/items/{proposal}/dismiss"), json!({})).await.0, 200);
 }
 
+#[tokio::test]
+async fn a_phone_accepts_refuses_and_undoes_proposals_as_the_computer_does() {
+    let env = phone_env().await;
+    let cookie = phone(&env).await;
+    env.new_thread("job").await;
+    let job = topic_id(&env, "job").await;
+
+    let body = json!({"verb": "propose-topic", "data": {"name": "garden", "kind": "task"}});
+    let asked = item(&env, NewItem { topic_id: Some(job), body: Some(body.to_string()), ..card("proposal") }).await;
+    let (s, v) = as_phone(&env, &cookie, "POST", &format!("/api/items/{asked}/answer"), json!({"choice": "accept"})).await;
+    assert_eq!(s, 200, "{v}");
+    topic_id(&env, "garden").await;
+
+    let pool = &env.state.pool;
+    let run = nier::db::sort::insert_run(pool, None, 1, "full", nier::db::now_ms()).await.unwrap();
+    let one = nier::db::sort::upsert_proposal(pool, run, job, "area", None, "why", nier::db::now_ms()).await.unwrap();
+    let kind = || sqlx::query_scalar::<_, String>("SELECT kind FROM topics WHERE id = ?").bind(job).fetch_one(pool);
+    let (s, v) = as_phone(&env, &cookie, "POST", &format!("/api/sort/proposals/{one}/accept"), json!({})).await;
+    assert_eq!((s, v["state"].as_str()), (200, Some("accepted")), "{v}");
+    assert_eq!(kind().await.unwrap(), "area");
+    let applied = as_phone(&env, &cookie, "GET", "/api/sort/applied", json!(null)).await.1;
+    let (s, v) = as_phone(&env, &cookie, "POST", &format!("/api/sort/applied/{}/undo", applied[0]["id"]), json!({"dry_run": false})).await;
+    assert_eq!(s, 200, "{v}");
+    assert_eq!(kind().await.unwrap(), "task");
+
+    let run = nier::db::sort::insert_run(pool, None, 1, "full", nier::db::now_ms()).await.unwrap();
+    nier::db::sort::upsert_proposal(pool, run, job, "area", None, "why", nier::db::now_ms()).await.unwrap();
+    let (s, v) = as_phone(&env, &cookie, "POST", "/api/sort/accept-all", json!({"run_id": run, "dry_run": false})).await;
+    assert_eq!(s, 200, "{v}");
+    assert_eq!(kind().await.unwrap(), "area");
+
+    let run = nier::db::sort::insert_run(pool, None, 1, "full", nier::db::now_ms()).await.unwrap();
+    let last = nier::db::sort::upsert_proposal(pool, run, job, "task", None, "why", nier::db::now_ms()).await.unwrap();
+    let (s, v) = as_phone(&env, &cookie, "POST", &format!("/api/sort/proposals/{last}/refuse"), json!({})).await;
+    assert_eq!((s, v["state"].as_str()), (200, Some("refused")), "{v}");
+    assert_eq!(kind().await.unwrap(), "area");
+}
+
 const KEYS: &str = "x\u{1b}[201~\u{1b}[Z";
 
 const NO_TEXT: &[(&str, &str)] = &[
@@ -332,6 +373,9 @@ const NO_TEXT: &[(&str, &str)] = &[
     ("PUT", "/api/slots"),
     ("POST", "/api/items/{id}/undo"),
     ("POST", "/api/items/{id}/dismiss"),
+    ("POST", "/api/sort/proposals/{id}/refuse"),
+    ("POST", "/api/sort/accept-all"),
+    ("POST", "/api/sort/applied/{id}/undo"),
     ("POST", "/api/threads/{id}/messages/{event_id}/retry"),
     ("DELETE", "/api/threads/{id}/messages/{event_id}"),
     ("POST", "/api/threads/{id}/held/send"),
@@ -367,6 +411,9 @@ async fn no_text_field_of_a_route_a_phone_writes_takes_a_control_key() {
         (("POST", "/api/threads/{id}/messages"), format!("/api/threads/{thread}/messages"), json!({"text": KEYS}), 403),
         (("POST", "/api/threads/{id}/btw"), format!("/api/threads/{thread}/btw"), json!({"question": KEYS}), 403),
     ];
+    for body in [json!({"action": KEYS}), json!({"action": "rename", "target": KEYS})] {
+        fields.push((("POST", "/api/sort/proposals/{id}/accept"), "/api/sort/proposals/999/accept".to_string(), body, 403));
+    }
     for body in [json!({"choice": KEYS}), json!({"note": KEYS}), json!({"choice": "y", "also": KEYS}), json!({"text": KEYS}), json!({"answers": {"Which?": KEYS}}), json!({"answers": {KEYS: "y"}})] {
         fields.push((answer, "/api/items/999/answer".to_string(), body, 403));
     }
@@ -427,4 +474,11 @@ async fn a_phone_reads_no_hidden_file_of_a_topic() {
             assert_eq!(env.call("GET", &raw(link), None).await.0, 200, "the computer follows {link}");
         }
     }
+}
+
+#[tokio::test]
+async fn a_phone_does_not_stop_a_sub_agent() {
+    let env = phone_env().await;
+    let cookie = phone(&env).await;
+    refused(&env, &cookie, "POST", "/api/subagents/1-run1/stop", json!({})).await;
 }

@@ -220,5 +220,7 @@ pub fn claude_group(inputs: Vec<AccountInput>, week_start_ms: i64, days: Option<
         accounts,
         tokens: None,
         cache_read_tokens: None,
+        about: None,
+        warms: None,
     }
 }

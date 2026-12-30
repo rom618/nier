@@ -4,10 +4,12 @@ export const FAMILY_OF_ENGINE: Record<string, string> = { "claude-code": "claude
 
 export const FAMILY_OF_PROVIDER: Record<string, string> = { "ccflare-claude-code": "claude", "ccflare-codex": "codex" };
 
-export function familyFor(families: PoolFamily[], engine: string | null | undefined, provider?: string | null): PoolFamily | undefined {
-  const name = engine === "pi" ? (provider ? FAMILY_OF_PROVIDER[provider] : undefined) : engine ? FAMILY_OF_ENGINE[engine] : undefined;
-  return families.find((f) => f.name === name) ?? families[0];
+export function familyOf(engine: string | null | undefined, provider?: string | null): string | undefined {
+  if (engine === "pi") return provider ? FAMILY_OF_PROVIDER[provider] : undefined;
+  return FAMILY_OF_ENGINE[engine ?? "claude-code"];
 }
+
+export const familyFor = (families: PoolFamily[], engine: string | null | undefined, provider?: string | null): PoolFamily | undefined => families.find((f) => f.name === familyOf(engine, provider)) ?? families[0];
 
 export const familyLabel = (name: string) => name.charAt(0).toUpperCase() + name.slice(1);
 
@@ -46,10 +48,12 @@ export const leftPct = (f: PoolFamily) => (f.forecast ? `${Math.max(0, Math.roun
 
 export const poolLeft = (f: PoolFamily) => (f.forecast ? `${leftPct(f)} left` : "left unknown");
 
-export const poolFigure = (f: PoolFamily) => (f.forecast ? leftPct(f) : "-");
+export const poolEmpty = (f: PoolFamily) => f.total === 0 || f.serving === 0;
+
+export const poolFigure = (f: PoolFamily) => (poolEmpty(f) ? "no account" : f.forecast ? leftPct(f) : "-");
 
 export function poolTone(f: PoolFamily): "" | "amber" | "red" {
-  if (f.status === "red" || (f.forecast && f.forecast.left_accounts <= 0)) return "red";
+  if (f.status === "red" || poolEmpty(f) || (f.forecast && f.forecast.left_accounts <= 0)) return "red";
   return f.status === "amber" ? "amber" : "";
 }
 
@@ -85,7 +89,7 @@ export function poolTipRows(f: PoolFamily, families: PoolFamily[]): TipRow[] {
     { key: "today", engine: f.name, b: `Today, ${engineName(f.name)}`, em: `${pct(f.today_pct)} of an account · ${eurExclTax(f.today_eur)}`, span: "" },
     { key: "week", b: "This week (since Monday)", em: `${pct(f.week_pct)} of an account · ${eurExclTax(f.week_eur)}`, span: "" },
     { key: "last7", b: "Last 7 days", em: pct(last7Pct(f)), span: "" },
-    ...byEngine(families, (x) => x.name).map((x) => ({ key: `pool-${x.name}`, engine: x.name, b: `Pool, ${engineName(x.name)}`, em: `${poolLeft(x)}${x.forecast ? ", 100% is one account's week" : ""} · ${poolLine(x)}`, span: "" })),
+    ...byEngine(families, (x) => x.name).map((x) => ({ key: `pool-${x.name}`, engine: x.name, b: `Pool, ${engineName(x.name)}`, em: `${poolLeft(x)}${x.forecast ? ", 100% = one account's full week" : ""} · ${poolLine(x)}${x.why ? ` · ${x.why}` : ""}`, span: "" })),
     { key: "caps", b: "Your caps", em: capsLine(f), span: "" },
   ];
 }
@@ -117,10 +121,19 @@ export function sumKnown<T>(list: T[], of: (x: T) => number | null): number | nu
 
 export const sizeOf = (x: { pct: number | null; eur: number | null; tokens?: number | null }) => x.pct ?? x.eur ?? x.tokens ?? 0;
 
-export function daySlices(day: StatsDay): DaySlice[] {
+/** The engines whose own sign-in has a plan or a meter, and whose sub-agents Nier counts. */
+export const PROVIDERS: Record<string, { name: string; site: string }> = { claude: { name: "Claude", site: "claude.ai" }, codex: { name: "OpenAI", site: "chatgpt.com" } };
+
+/** `estimated`, for a plain sign-in: what no topic holds shows without money, and never when a topic's share is unknown. */
+export function daySlices(day: StatsDay, estimated = false): DaySlice[] {
   const slices: DaySlice[] = [...day.topics].sort((a, b) => sizeOf(b) - sizeOf(a) || (b.eur ?? 0) - (a.eur ?? 0)).map((d) => ({ name: d.name, pct: d.pct, eur: d.eur, ...(d.tokens != null && { tokens: d.tokens }), outside: false }));
   const pctIn = sumKnown(day.topics, (d) => d.pct);
   const eurIn = sumKnown(day.topics, (d) => d.eur);
+  if (estimated) {
+    const pct = day.pct === null || day.topics.some((t) => t.pct === null) ? 0 : day.pct - (pctIn ?? 0);
+    if (pct >= 0.05) slices.push({ name: "Outside Nier", pct, eur: day.eur === null ? null : day.eur - (eurIn ?? 0), outside: true });
+    return slices;
+  }
   if (day.pct === null || day.eur === null || pctIn === null || eurIn === null) return slices;
   const rest = { pct: Math.max(0, day.pct - pctIn), eur: Math.max(0, day.eur - eurIn) };
   if (rest.pct >= 0.05 || rest.eur >= 0.005) slices.push({ name: "Outside Nier", ...rest, outside: true });

@@ -53,6 +53,8 @@ fn stats_group(f: PoolFamily, week_start_ms: i64, topics: &[PoolTopicRow], day_t
         label,
         tokens: None,
         cache_read_tokens: None,
+        about: None,
+        warms: None,
     }
 }
 

@@ -248,6 +248,11 @@ pub fn kill_session(name: &str) -> Vec<String> {
     vec!["kill-session".into(), "-t".into(), exact(name)]
 }
 
+pub async fn pane_pid(tmux: &dyn TmuxRunner, name: &str) -> Option<u32> {
+    let out = tmux.run(vec!["list-panes".into(), "-t".into(), exact(name), "-F".into(), "#{pane_pid}".into()], None).await.ok()?;
+    out.stdout.lines().next()?.trim().parse().ok()
+}
+
 pub fn list_sessions() -> Vec<String> {
     vec!["list-sessions".into(), "-F".into(), "#{session_name}".into()]
 }

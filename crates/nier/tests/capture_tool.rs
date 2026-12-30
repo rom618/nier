@@ -64,12 +64,12 @@ async fn the_tool_is_listed_only_when_captures_are_on() {
     let refused = capture(&off, json!({"page": "http://localhost:1", "name": "a"})).await;
     assert_eq!((refused["isError"].as_bool(), text(&refused)), (Some(true), "Captures are off."));
     let on = rig(true, "/nonexistent/docker").await;
-    assert_eq!(listed(&on.caller).await.last().map(String::as_str), Some("capture"));
+    assert!(listed(&on.caller).await.contains(&"capture".to_string()));
     let refused = capture(&on, json!({"page": "http://localhost:1", "name": "a"})).await;
     assert_eq!(text(&refused), "Needs Docker, which is not installed.");
     let stranger = SocketCaller { socket: on.caller.socket.clone(), token: "nope".into() };
     assert_eq!(stranger.call("POST", "/internal/capture", Some(json!({}))).await.unwrap().0, 401);
-    assert_eq!(listed(&stranger).await.len(), listed(&off.caller).await.len());
+    assert!(!listed(&stranger).await.iter().any(|t| t == "capture" || t.starts_with("agent_")));
 }
 
 /// A `docker` whose containers never answer, each logged when it starts.

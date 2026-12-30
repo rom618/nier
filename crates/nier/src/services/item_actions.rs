@@ -2,7 +2,8 @@ use crate::AppState;
 use crate::db::items::{self as q, By, ItemRow};
 use crate::db::now_ms;
 use crate::error::{ServiceError, ServiceResult};
-use crate::services::items::{ItemAnswer, ItemResult, ItemView, deliver_now, deliver_with, publish, view};
+use crate::services::item_answers::deliver_answer;
+use crate::services::items::{ItemAnswer, ItemResult, ItemView, deliver_now, publish, view};
 use crate::services::message::check_length;
 use crate::services::model::item::Choice;
 use crate::services::pending::{self, AnswerIn};
@@ -55,12 +56,12 @@ pub async fn answer(state: &AppState, id: i64, a: ItemAnswer, session: &str) -> 
     if item.blocking {
         state.disk.ensure_room()?;
     }
-    if !q::select(&state.pool, id, a.choice.as_deref(), a.note.as_deref(), now_ms()).await? {
+    if !q::select_with_also(&state.pool, id, a.choice.as_deref(), a.note.as_deref(), also, now_ms()).await? {
         return Err(ServiceError::Conflict("item is not open".into()));
     }
     let row = q::get(&state.pool, id).await?.ok_or(ServiceError::NotFound)?;
     if row.blocking && let Some(topic_id) = row.topic_id {
-        deliver_with(state, topic_id, vec![row], also).await?;
+        deliver_answer(state, topic_id, row).await?;
     } else {
         let r = publish(state, row).await?;
         return Ok(r);
@@ -77,7 +78,7 @@ async fn accept_proposal(state: &AppState, item: ItemRow) -> ServiceResult<ItemV
             Err(e) => out.summary = format!("{} (slot {slot} not set: {e})", out.summary),
         }
     }
-    let result = ItemResult { summary: out.summary.clone(), name: out.name.clone(), topic_id: out.topic_id, thread_id: out.thread_id, created: out.created };
+    let result = ItemResult { summary: out.summary.clone(), name: out.name.clone(), topic_id: out.topic_id, thread_id: out.thread_id, created: out.created, event_id: None };
     let json = serde_json::to_string(&result).map_err(|e| ServiceError::Internal(e.to_string()))?;
     if !q::close_with_result(&state.pool, item.id, &format!("applied: {}", out.summary), &json, By::Person, now_ms()).await? {
         return Err(ServiceError::Conflict("item is not open".into()));
@@ -92,9 +93,10 @@ async fn answer_route(state: &AppState, item: ItemRow, a: &ItemAnswer) -> Servic
                 return Err(ServiceError::Conflict("item is not open".into()));
             }
         }
+        Some("send") if item.what.as_deref() == Some(crate::services::notes::NOTE) => crate::services::notes::keep(state, &item, a.topic_id, a.text.as_deref()).await?,
         Some("send") => {
             let out = routing::send(state, &item, a.topic_id, a.text.as_deref()).await?;
-            let result = ItemResult { summary: format!("sent to {}", out.name), name: Some(out.name.clone()), topic_id: Some(out.topic_id), thread_id: Some(out.thread_id), created: out.created };
+            let result = ItemResult { summary: format!("sent to {}", out.name), name: Some(out.name.clone()), topic_id: Some(out.topic_id), thread_id: Some(out.thread_id), created: out.created, event_id: Some(out.event_id) };
             let json = serde_json::to_string(&result).map_err(|e| ServiceError::Internal(e.to_string()))?;
             q::close_with_result(&state.pool, item.id, &result.summary, &json, By::Person, now_ms()).await?;
         }

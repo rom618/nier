@@ -2,7 +2,7 @@ import { normalizeBase } from "../logic/base";
 import { type Me, NOT_READ_ONLY, blocksWrite } from "../logic/readonly";
 import { isRunTopic } from "../logic/topics";
 import { adaptEvent, adaptThread, adaptTopic } from "./adapt";
-import type {
+import type { Dispatch,
   ClosedItem,
   EngineView,
   SplitOut,
@@ -28,6 +28,9 @@ import type {
   UpdateStatus,
   OptionIn,
   OptionsView,
+  ToldRules,
+  PlanPrice,
+  PlanPriceIn,
   HistoryEntry,
   InfoPatch,
   RunRow,
@@ -40,7 +43,9 @@ import type {
   NewTopicIn,
   PermMode,
   PreviewOut,
+  PairView,
   PermissionsView,
+  PhonesView,
   ProposalView,
   RawEvent,
   SearchHit,
@@ -179,9 +184,23 @@ export const getUpdate = () => request<UpdateStatus>("GET", "/api/update");
 
 export const startUpdate = () => request<{ started: boolean }>("POST", "/api/update");
 
+export const getPlanPrices = () => request<PlanPrice[]>("GET", "/api/plan-prices");
+export const savePlanPrice = (engine: string, body: PlanPriceIn) => request<PlanPrice[]>("PUT", `/api/plan-prices/${engine}`, body);
 export const getOptions = () => request<OptionsView>("GET", "/api/options");
 
 export const saveOption = (id: string, body: OptionIn) => request<OptionsView>("PUT", `/api/options/${id}`, body);
+
+export const listPhones = () => request<PhonesView>("GET", "/api/phones");
+
+export const removePhone = (id: number) => request<void>("DELETE", `/api/phones/${id}`);
+
+export const pairPhone = () => request<PairView>("POST", "/api/phones/pair");
+
+export const connectPhone = (code: string, name: string) => request<void>("POST", "/auth/phone", { code, name });
+
+export const getRules = () => request<ToldRules>("GET", "/api/rules");
+
+export const setRule = (id: string, on: boolean) => request<ToldRules>("PUT", `/api/rules/${id}`, { on });
 
 export const getMe = async (): Promise<Me> => {
   try {
@@ -262,6 +281,7 @@ export const search = (q: string, limit = 20) =>
 export const searchAll = (q: string, limit = 20) =>
   request<AllHit[]>("GET", `/api/search/all?q=${encodeURIComponent(q)}&limit=${limit}`);
 
+export const listSent = () => request<Dispatch[]>("GET", "/api/chat/sent");
 export const listItems = (all = false) => request<Item[]>("GET", `/api/items${all ? "?all=true" : ""}`);
 
 export const closedItems = (topic?: number) => request<ClosedItem[]>("GET", `/api/items/closed${topic === undefined ? "" : `?topic=${topic}`}`);
@@ -322,6 +342,8 @@ export const listSubAgents = (thread: number) => request<SubAgent[]>("GET", `/ap
 
 export const getSubAgentTranscript = (id: string) =>
   request<SubAgentStep[]>("GET", `/api/subagents/${encodeURIComponent(id)}/transcript`);
+
+export const stopSubAgent = (id: string) => request<void>("POST", `/api/subagents/${encodeURIComponent(id)}/stop`);
 
 export const listFiles = (topic: number, q: string) =>
   request<string[]>("GET", `/api/topics/${topic}/files?q=${encodeURIComponent(q)}`);

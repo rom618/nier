@@ -1,0 +1,1 @@
+The model that reasons best writes the plan and reviews. The coding model writes the code from the plan. A fast, cheap model gathers facts and does mechanical work. Hard code is not a reason to switch: the plan settles the hard part. The planning model codes only when the cause must first be found in the code.

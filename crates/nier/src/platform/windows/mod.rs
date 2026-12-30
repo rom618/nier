@@ -2,6 +2,7 @@ pub mod dirs;
 pub mod files;
 mod handle;
 pub mod ipc;
+pub mod memory;
 pub mod proc;
 mod security;
 pub mod service;

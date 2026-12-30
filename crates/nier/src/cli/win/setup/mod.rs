@@ -155,7 +155,7 @@ impl Places {
         folders.map(|parts| self.under_home(parts))
     }
 
-    /// What the desktop client's web view keeps, under its app id; only `--purge` removes it.
+    /// What the desktop client's web view keeps, under its app id: its cache and the window's own preferences.
     fn web_view_data(&self) -> PathBuf {
         self.local_appdata.join("app.nier.client")
     }

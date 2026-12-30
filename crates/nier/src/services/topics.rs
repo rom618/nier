@@ -178,6 +178,7 @@ pub async fn topic_block(state: &AppState, topic: &q::TopicRow, thread_id: i64, 
     let items = crate::services::item_wait::todo_marks(state, topic.id, BLOCK_ITEMS, &listed.ids).await?;
     let open_total = (q::open_todo_total(&state.pool, topic.id).await? - listed.ids.len() as i64).max(items.len() as i64);
     let chat_topics = if chat { Some(chat_lines(state).await?) } else { None };
+    let sent = if chat { crate::services::dispatches::unfinished_lines(state).await? } else { Vec::new() };
     Ok(crate::services::bootstrap::TopicBlock {
         name: topic.name.clone(),
         id: topic.id,
@@ -193,6 +194,8 @@ pub async fn topic_block(state: &AppState, topic: &q::TopicRow, thread_id: i64, 
         open_tasks: listed.open_tasks,
         task_lines: listed.lines,
         chat_topics,
+        rules: crate::services::rules::chosen(state).await?,
+        sent,
     })
 }
 
@@ -390,7 +393,7 @@ pub async fn open(state: &AppState, name: &str, create_missing: bool) -> Service
             return Err(ServiceError::Ambiguous(format!("{} topics match {name}", many.len()), names));
         }
     };
-    if std::path::Path::new(&topic.folder).starts_with(&state.config.topics_dir) {
+    if crate::platform::within(std::path::Path::new(&topic.folder), &state.config.topics_dir) {
         crate::services::topic_files::ensure_layout(&crate::services::topic_files::Areas::of(&state.config, topic.id, &topic.folder)).map_err(|e| ServiceError::Internal(format!("create folder: {e}")))?;
     }
     let mut live_worker = false;

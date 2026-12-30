@@ -28,6 +28,17 @@ pub struct SubAgentView {
     pub cache_write_tokens: i64,
     pub background: bool,
     pub now: String,
+    #[schema(required = false)]
+    pub engine: String,
+    pub answered_by: Option<String>,
+    pub reason: Option<String>,
+    pub access: Option<String>,
+    pub managed_profile: Option<String>,
+    pub network: Option<bool>,
+    pub folder: Option<String>,
+    pub agreed_words: Option<String>,
+    #[schema(required = false)]
+    pub can_stop: bool,
     #[serde(skip)]
     pub cut: Option<crate::engine::Cut>,
 }

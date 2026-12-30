@@ -28,6 +28,8 @@ pub struct RunRow {
     pub started: Option<i64>,
     pub ended: Option<i64>,
     pub given_at: Option<i64>,
+    pub managed_profile: Option<String>,
+    pub applied_network: Option<bool>,
 }
 
 #[derive(Clone, Debug)]
@@ -120,6 +122,40 @@ pub async fn to_state(pool: &Pool, id: i64, from: &[&str], to: &str, fail: Optio
     Ok(done.rows_affected() == 1)
 }
 
+pub async fn set_applied(pool: &Pool, id: i64, managed_profile: Option<&str>, network: Option<bool>) -> Result<(), DbError> {
+    sqlx::query("UPDATE agent_runs SET managed_profile = ?, applied_network = ? WHERE id = ?").bind(managed_profile).bind(network).bind(id).execute(pool).await?;
+    Ok(())
+}
+
+pub async fn set_session(pool: &Pool, id: i64, session: &str) -> Result<(), DbError> {
+    sqlx::query("UPDATE agent_runs SET session_id = ? WHERE id = ?").bind(session).bind(id).execute(pool).await?;
+    Ok(())
+}
+
+pub async fn set_wait(pool: &Pool, id: i64, why: &str) -> Result<(), DbError> {
+    sqlx::query("UPDATE agent_runs SET wait_text = ? WHERE id = ? AND state = 'queued'").bind(why).bind(id).execute(pool).await?;
+    Ok(())
+}
+
+/// Whether a session of this run may still be there: the run is live, or ended less than a moment ago.
+pub async fn kept(pool: &Pool, id: i64, ended_since: i64) -> Result<bool, DbError> {
+    let n: i64 = sqlx::query_scalar("SELECT count(*) FROM agent_runs WHERE id = ? AND (state IN ('queued', 'running') OR ended >= ?)").bind(id).bind(ended_since).fetch_one(pool).await?;
+    Ok(n > 0)
+}
+
+pub async fn last_uuid(pool: &Pool, id: i64) -> Result<Option<String>, DbError> {
+    sqlx::query_scalar("SELECT source_uuid FROM agent_run_events WHERE run_id = ? AND source_uuid IS NOT NULL ORDER BY seq DESC LIMIT 1").bind(id).fetch_optional(pool).await
+}
+
+/// The bodies of the conversation's own user lines, the app's included.
+pub async fn user_bodies(pool: &Pool, thread_id: i64) -> Result<Vec<String>, DbError> {
+    sqlx::query_scalar("SELECT body_json FROM events WHERE thread_id = ? AND kind = 'user_text' AND internal = 0 ORDER BY seq").bind(thread_id).fetch_all(pool).await
+}
+
+pub async fn form_answers(pool: &Pool, thread_id: i64) -> Result<Vec<String>, DbError> {
+    sqlx::query_scalar("SELECT answer_json FROM pending WHERE thread_id = ? AND answer_json IS NOT NULL ORDER BY id").bind(thread_id).fetch_all(pool).await
+}
+
 fn stored_kind(kind: &EngineEventKind, run_model: &str) -> EngineEventKind {
     let mut kind = kind.clone();
     match &mut kind {
@@ -167,7 +203,15 @@ pub async fn append(pool: &Pool, id: i64, event: &EngineEvent, now: i64) -> Resu
 }
 
 pub async fn events(pool: &Pool, id: i64) -> Result<Vec<EngineEvent>, DbError> {
-    let rows: Vec<(Option<String>, i64, String)> = sqlx::query_as("SELECT source_uuid, ts, kind_json FROM agent_run_events WHERE run_id = ? ORDER BY seq").bind(id).fetch_all(pool).await?;
+    decoded(sqlx::query_as("SELECT source_uuid, ts, kind_json FROM agent_run_events WHERE run_id = ? ORDER BY seq").bind(id).fetch_all(pool).await?)
+}
+
+/// A run's events without what its tools answered, which the list of sub-agents does not show.
+pub async fn outline(pool: &Pool, id: i64) -> Result<Vec<EngineEvent>, DbError> {
+    decoded(sqlx::query_as("SELECT source_uuid, ts, kind_json FROM agent_run_events WHERE run_id = ? AND json_type(kind_json, '$.ToolResult') IS NULL AND json_type(kind_json, '$.ShellOutput') IS NULL ORDER BY seq").bind(id).fetch_all(pool).await?)
+}
+
+fn decoded(rows: Vec<(Option<String>, i64, String)>) -> Result<Vec<EngineEvent>, DbError> {
     rows.into_iter()
         .map(|(uuid, ts, json)| {
             let kind = serde_json::from_str(&json).map_err(|e| DbError::Decode(e.into()))?;
@@ -207,6 +251,11 @@ pub async fn take_results(pool: &Pool, thread_id: i64, ids: Option<&[i64]>, now:
     .await?;
     rows.sort_by_key(|r| r.id);
     Ok(rows)
+}
+
+/// The conversations with a finished result nobody was given.
+pub async fn threads_owed(pool: &Pool) -> Result<Vec<i64>, DbError> {
+    sqlx::query_scalar("SELECT DISTINCT thread_id FROM agent_runs WHERE given_at IS NULL AND state IN ('done', 'failed', 'stopped')").fetch_all(pool).await
 }
 
 pub async fn untake(pool: &Pool, ids: &[i64]) -> Result<(), DbError> {

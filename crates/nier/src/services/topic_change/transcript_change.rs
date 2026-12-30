@@ -162,7 +162,7 @@ pub async fn attach_with(state: &AppState, ids: &[i64], topic_ref: &str, thread_
     if dry_run {
         return Ok(out(true, None, true, "attach_session", ids, summary, plan));
     }
-    let paths = transcripts::private_forms(state)?;
+    let paths = transcripts::private_forms(state).await?;
     let before = Before { rows: rows.iter().map(snap).collect() };
     for r in &rows {
         detach_events(state, r).await?;

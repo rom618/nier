@@ -1,0 +1,1 @@
+Work that touches more than one file starts with a written plan: what changes and where, the steps in order, the tests of each. Show the person the steps before the code starts. A change of a few lines in one file is done directly.

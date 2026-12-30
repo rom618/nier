@@ -1,6 +1,6 @@
 use crate::util::sync::lock;
 use crate::engine::parse::LineParser;
-use crate::engine::{EngineEvent, EngineEventKind, FailKind};
+use crate::engine::{EngineEvent, EngineEventKind, FailKind, MeterWindow};
 use serde_json::{Value, json};
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
@@ -24,8 +24,35 @@ pub const OPT_OUT: &[&str] = &[
     "turn/diff/updated",
     "remoteControl/status/changed",
     "mcpServer/startupStatus/updated",
-    "account/rateLimits/updated",
 ];
+
+pub const ACCOUNT_READ: &str = "account/read";
+pub const LIMITS_READ: &str = "account/rateLimits/read";
+
+/// The windows of one bucket of Codex's limits; each says its own length, so none is known by its place.
+fn windows(bucket: &Value) -> Vec<MeterWindow> {
+    ["primary", "secondary"]
+        .into_iter()
+        .filter_map(|place| {
+            let window = bucket.get(place)?;
+            let (minutes, used_pct) = (window.get("windowDurationMins")?.as_i64()?, window.get("usedPercent")?.as_f64()?);
+            Some(MeterWindow { minutes, used_pct, resets_at: window.get("resetsAt").and_then(Value::as_i64).map(|secs| secs * 1000) })
+        })
+        .collect()
+}
+
+fn meter(plan: Option<String>, windows: Vec<MeterWindow>) -> Vec<EngineEvent> {
+    vec![ev(None, None, EngineEventKind::Limits { plan, windows })]
+}
+
+/// The plan of the account, `apiKey` for a key.
+fn account(result: &Value) -> Vec<EngineEvent> {
+    match text(&result["account"], "type") {
+        "apiKey" => meter(Some("apiKey".into()), Vec::new()),
+        "chatgpt" => meter(Some(text(&result["account"], "planType").to_string()), Vec::new()),
+        _ => Vec::new(),
+    }
+}
 
 #[derive(Clone, Default)]
 pub struct Link {
@@ -97,7 +124,7 @@ fn change_kind(change: &Value) -> &str {
     change.get("kind").map(|k| text(k, "type")).unwrap_or("")
 }
 
-fn signed_out(message: &str) -> bool {
+pub(super) fn signed_out(message: &str) -> bool {
     message.contains("401 Unauthorized")
 }
 
@@ -122,6 +149,10 @@ impl Parser {
     fn response(&mut self, id: &Value, v: &Value) -> Vec<EngineEvent> {
         let method = id.as_i64().and_then(|i| lock(&self.link.methods).remove(&i));
         if let Some(error) = v.get("error") {
+            // An API key gives no limits: that refusal is nothing to tell in the conversation.
+            if matches!(method, Some(ACCOUNT_READ | LIMITS_READ)) {
+                return Vec::new();
+            }
             let uuid = format!("codex:{}:rpc:{id}", self.scope);
             let message = said(&format!("Codex refused {}", method.unwrap_or("a request")), text(error, "message"));
             return match method {
@@ -130,6 +161,11 @@ impl Parser {
             };
         }
         let result = v.get("result").unwrap_or(&Value::Null);
+        match method {
+            Some(ACCOUNT_READ) => return account(result),
+            Some(LIMITS_READ) => return meter(None, windows(result.pointer("/rateLimitsByLimitId/codex").unwrap_or(&result["rateLimits"]))),
+            _ => {}
+        }
         if result.get("thread").map(|t| text(t, "id")) == Some(self.session.as_str())
             && let Some(model) = result.get("model").and_then(Value::as_str)
         {
@@ -160,6 +196,12 @@ impl Parser {
                 vec![ev(Some(format!("codex:{}:{turn_id}:compacted", self.session)), None, EngineEventKind::Compacted)]
             }
             "thread/tokenUsage/updated" => self.usage(turn_id, &params["tokenUsage"]),
+            // An update is sparse: one of another bucket, or without a window, changes nothing.
+            "account/rateLimits/updated" => {
+                let bucket = &params["rateLimits"];
+                let found = windows(bucket);
+                if found.is_empty() || bucket["limitId"].as_str().is_some_and(|id| id != "codex") { Vec::new() } else { meter(None, found) }
+            }
             "error" if params.get("willRetry").and_then(Value::as_bool) == Some(false) => {
                 self.errors += 1;
                 let message = text(&params["error"], "message");

@@ -2,6 +2,7 @@ use crate::AppState;
 use crate::db::items::{self as q, ItemRow, NewItem};
 use crate::db::topics as topics_q;
 use crate::error::{ServiceError, ServiceResult};
+use crate::services::transcripts::{Folders, topic_for_cwd};
 use crate::services::{items, topics};
 use serde::Serialize;
 use std::collections::{HashMap, HashSet};
@@ -248,6 +249,7 @@ struct Planned {
 
 struct Lookup {
     topics: Vec<topics_q::TopicRow>,
+    folders: Folders,
 }
 
 impl Lookup {
@@ -270,29 +272,24 @@ fn target_of(r: &Resolved) -> Target {
     }
 }
 
-async fn resolve_page(state: &AppState, lookup: &Lookup, page: &Page, rel: &str, doc_page: &str) -> ServiceResult<Resolved> {
+fn resolve_page(lookup: &Lookup, page: &Page, rel: &str, doc_page: &str) -> Resolved {
     if let Some(folder) = page.folder.as_deref().filter(|f| !f.is_empty()) {
-        let written = expand_home(folder).to_string_lossy().trim_end_matches('/').to_string();
-        // A configured folder is stored by its real path, and a page may name it through the link.
-        let real = crate::platform::real_path(Path::new(&written)).to_string_lossy().into_owned();
-        for abs in [written, real] {
-            if let Some(t) = topics_q::topic_by_folder_prefix(&state.pool, &abs).await? {
-                return Ok(Resolved::Existing(t.id));
-            }
+        if let Some(id) = topic_for_cwd(&expand_home(folder).to_string_lossy(), &lookup.folders) {
+            return Resolved::Existing(id);
         }
     }
     let stem = Path::new(rel).file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default();
     if let Some(name) = page.name.as_deref()
         && let Some(t) = lookup.topics.iter().find(|t| t.name == name)
     {
-        return Ok(Resolved::Existing(t.id));
+        return Resolved::Existing(t.id);
     }
     let is_machine = rel.starts_with("machines/");
     if is_machine && let Some(t) = lookup.topics.iter().find(|t| t.name == stem) {
-        return Ok(Resolved::Existing(t.id));
+        return Resolved::Existing(t.id);
     }
     let name = clean_name(page.name.as_deref().unwrap_or(&stem));
-    Ok(Resolved::New(NewTopic { name, state: topic_state_of(page.status.as_deref()), doc_page: Some(doc_page.to_string()) }))
+    Resolved::New(NewTopic { name, state: topic_state_of(page.status.as_deref()), doc_page: Some(doc_page.to_string()) })
 }
 
 fn resolve_hand(lookup: &Lookup, heading: Option<&str>) -> Resolved {
@@ -381,7 +378,7 @@ async fn candidates(state: &AppState, lookup: &Lookup) -> ServiceResult<Vec<Cand
             let rel = crate::platform::dirs::slashed(path.strip_prefix(repo).unwrap_or(&path));
             let file = format!("{repo_name}/{rel}");
             let owner_ok = page_includes(owner, page.owner.as_deref());
-            let resolved = resolve_page(state, lookup, &page, &rel, &file).await?;
+            let resolved = resolve_page(lookup, &page, &rel, &file);
             for l in page.lines.iter().filter(|l| !l.checked) {
                 let kind = if l.section == Section::Checks { "check" } else { "later" };
                 let resolved = match &resolved {
@@ -414,7 +411,7 @@ async fn candidates(state: &AppState, lookup: &Lookup) -> ServiceResult<Vec<Cand
 }
 
 async fn plan(state: &AppState, map: &HashMap<String, String>) -> ServiceResult<Vec<Planned>> {
-    let lookup = Lookup { topics: topics_q::list_topics(&state.pool).await? };
+    let lookup = Lookup { topics: topics_q::list_topics(&state.pool).await?, folders: Folders::of_topics(&state.pool).await? };
     let cands = candidates(state, &lookup).await?;
     let overrides = MapOverrides { entries: map.clone() };
     let keys: HashSet<String> = cands.iter().map(|c| format!("{}:{}", c.file, c.line)).collect();
@@ -651,7 +648,7 @@ mod tests {
             private: false,
             default_engine: "claude-code".into(),
         };
-        let lookup = Lookup { topics: vec![topic(7, "alpha")] };
+        let lookup = Lookup { topics: vec![topic(7, "alpha")], folders: Folders::default() };
         let m = MapOverrides { entries: HashMap::new() };
         assert!(matches!(m.target(&lookup, "skip"), Ok(None)));
         assert!(matches!(m.target(&lookup, "general"), Ok(Some(Resolved::General))));

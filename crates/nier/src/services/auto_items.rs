@@ -359,6 +359,10 @@ fn other_words(row: &ItemRow, f: &Found) -> bool {
     [Some(row.text.as_str()), row.body.as_deref()].into_iter().flatten().any(|shown| [&f.text, &f.quote].into_iter().any(|read| sure_questions::same_question(shown, read)))
 }
 
+fn answers(answered: &[ItemRow], f: &Found) -> bool {
+    already_open(f, answered) || answered.iter().any(|row| same_sentence(row, f) || other_words(row, f))
+}
+
 async fn withdraw(state: &AppState, row: &ItemRow) -> ServiceResult<()> {
     if row.state == "open" && items_q::dismiss(&state.pool, row.id, items_q::By::Nier, now_ms()).await? {
         tracing::info!(thread_id = row.thread_id, item = row.id, "question shown at once withdrawn: it repeats an open item");
@@ -386,13 +390,17 @@ pub async fn run(state: &AppState, thread_id: i64, reply: &str, event_id: i64, t
     let mut open = items_q::open_of_topic_for_person(&state.pool, topic.id).await?;
     open.retain(|r| r.event_id != Some(event_id));
     let home = Home { topic_id: topic.id, thread_id, event_id };
+    let answered = items_q::answered_since(&state.pool, thread_id, turn_started).await?;
     if items_q::auto_of_event(&state.pool, event_id).await?.is_empty() {
-        let shown = make(state, &home, sure_of(reply, thread_id, &open), &open).await?;
+        let mut sure = sure_of(reply, thread_id, &open);
+        sure.retain(|f| !answers(&answered, f));
+        let shown = make(state, &home, sure, &open).await?;
         if !shown.is_empty() {
             tracing::info!(thread_id, shown = shown.len(), "questions of the reply shown before the model read it");
         }
     }
-    let listed: Vec<(i64, String, String)> = open.iter().map(|r| (r.id, r.kind.clone(), r.text.clone())).collect();
+    let mut listed: Vec<(i64, String, String)> = open.iter().map(|r| (r.id, r.kind.clone(), r.text.clone())).collect();
+    listed.extend(answered.into_iter().map(|r| (r.id, "question, just answered".into(), r.text)));
     let started = Instant::now();
     let found = read(thread_id, reply, &listed, &topic.name, |question| async move {
         crate::services::side::throwaway(state, format!("{PREFIX}{thread_id}-{}", now_ms()), MODEL, &crate::engine::from_app(&question), WAIT).await
@@ -419,6 +427,8 @@ pub async fn run(state: &AppState, thread_id: i64, reply: &str, event_id: i64, t
             }
         }
     }
+    let answered = items_q::answered_since(&state.pool, thread_id, turn_started).await?;
+    fresh.retain(|f| !answers(&answered, f));
     make(state, &home, fresh, &open).await
 }
 
@@ -759,6 +769,8 @@ mod tests {
             progress: None,
             task_note: None,
             during_item: None,
+            also: None,
+            answered_on: None,
             woken_at: None,
             created: 0,
             updated: 0,

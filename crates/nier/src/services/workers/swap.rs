@@ -1,7 +1,9 @@
 use super::projection::{self, DbState};
 use crate::AppState;
+use crate::db::agent_runs as runs_q;
 use crate::db::{now_ms, pending as pending_q, topics as topics_q};
-use crate::error::ServiceResult;
+use crate::engine::WorkerHandle;
+use crate::error::{ServiceError, ServiceResult};
 use crate::services::bootstrap::{self};
 use crate::services::bugs::{self, BugContext, BugKind};
 use crate::services::conversation::{self, Append};
@@ -31,6 +33,9 @@ pub(super) async fn swap_folder(state: &AppState, running: &Running) -> Result<O
 
 /// The swap of a conversation nobody waits for; on a cold cache nothing is asked of the model.
 pub(super) async fn swap_idle(state: &AppState, running: &Arc<Running>, cold: bool) -> Result<Summary, SwapError> {
+    if super::control::sub_agents_run(state, running.thread_id).await {
+        return Err(SwapError::Busy("sub-agents are still running"));
+    }
     swap_with(state, running, None, if cold { Ask::Nothing } else { Ask::SummaryIfAnswered }).await
 }
 
@@ -137,7 +142,27 @@ pub(super) async fn mark_swap(state: &AppState, running: &Running, summary: Summ
     }
 }
 
+/// Stops the thread's sub-agents; nothing of them is sent back to a conversation being retired.
+async fn retire_runs(state: &AppState, thread_id: i64) -> ServiceResult<()> {
+    let mut stopped = Vec::new();
+    for run in runs_q::of_thread(&state.pool, thread_id).await? {
+        if !runs_q::to_state(&state.pool, run.id, &["queued", "running"], "stopped", None, now_ms()).await? {
+            continue;
+        }
+        let handle = WorkerHandle { name: crate::engine::multi::run_name(&run.engine, run.id) };
+        if state.engine.alive(&handle).await {
+            state.engine.stop(&handle).await.map_err(|e| ServiceError::Internal(e.to_string()))?;
+        }
+        stopped.push(run.id);
+    }
+    runs_q::take_results(&state.pool, thread_id, Some(&stopped), now_ms()).await?;
+    Ok(())
+}
+
 pub async fn retire_thread(state: &AppState, thread_id: i64) {
+    if let Err(e) = retire_runs(state, thread_id).await {
+        tracing::warn!(error = %e, thread_id, "sub-agents were not stopped");
+    }
     if let Err(e) = stop_thread(state, thread_id).await {
         tracing::warn!(error = %e, thread_id, "the worker was not retired");
     }

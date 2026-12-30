@@ -2,7 +2,7 @@ import { type ButtonHTMLAttributes, type ReactNode, useEffect, useLayoutEffect, 
 import { clipOf, flipsUp } from "../logic/menuFlip";
 import type { Mark } from "../logic/threads";
 
-export function Ind({ mark, bg = 0 }: { mark: Mark | "ok" | "fail" | "stop"; bg?: number }) {
+export function Ind({ mark, bg = 0 }: { mark: Mark | "ok" | "fail" | "stop" | "queued"; bg?: number }) {
   const quiet = bg > 0 && mark !== "working";
   return (
     <span className={`ind${quiet && mark !== "none" ? " two" : ""}`}>
@@ -13,6 +13,7 @@ export function Ind({ mark, bg = 0 }: { mark: Mark | "ok" | "fail" | "stop"; bg?
       {mark === "ok" && <span className="okc">{"\u2713"}</span>}
       {mark === "fail" && <span className="bad">{"\u2715"}</span>}
       {mark === "stop" && <span className="halt">{"\u25a0"}</span>}
+      {mark === "queued" && <i className="dot hollow" />}
     </span>
   );
 }
@@ -133,6 +134,18 @@ export function Modal({ id, onClose, children, className }: { id: string; onClos
       }}
     >
       {children}
+    </div>
+  );
+}
+
+export function SetRow({ title, hint, children }: { title: ReactNode; hint?: string; children: ReactNode }) {
+  return (
+    <div className="setrow">
+      <div className="setl">
+        <b>{title}</b>
+        {hint && <span>{hint}</span>}
+      </div>
+      <div className="setc">{children}</div>
     </div>
   );
 }

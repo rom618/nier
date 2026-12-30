@@ -4,18 +4,43 @@ use crate::AppState;
 use crate::error::{ServiceError, ServiceResult};
 use serde_json::Value;
 use std::path::{Path, PathBuf};
-use std::sync::Mutex;
-use std::time::SystemTime;
+use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant, SystemTime};
+use tokio::sync::watch;
 
 pub const MARK: &str = "[private]";
 
 struct Cached {
     file: PathBuf,
     mtime: Option<SystemTime>,
-    forms: Vec<String>,
+    paths: Vec<String>,
 }
 
 static CACHE: Mutex<Vec<Cached>> = Mutex::new(Vec::new());
+
+/// How long where the private paths lead is taken as still true.
+const FRESH: Duration = Duration::from_secs(1);
+/// How long an event waits for a folder that stopped answering.
+const WAIT: Duration = Duration::from_secs(1);
+
+/// Where the paths of one private file have led since it last changed.
+struct Led {
+    file: PathBuf,
+    mtime: Option<SystemTime>,
+    paths: Vec<String>,
+    places: Mutex<Places>,
+    looked: watch::Sender<()>,
+}
+
+#[derive(Default)]
+struct Places {
+    seen: Vec<String>,
+    /// When the last finished look started, and the one still running.
+    as_of: Option<Instant>,
+    running: Option<Instant>,
+}
+
+static LED: Mutex<Vec<Arc<Led>>> = Mutex::new(Vec::new());
 
 pub fn forms(paths: &[String], home: &Path) -> Vec<String> {
     if winpath::is_windows(&home.to_string_lossy()) {
@@ -206,24 +231,102 @@ pub fn redact_body(kind: &str, body: &Value, paths: &[String]) -> (Value, bool) 
     (body, changed)
 }
 
-pub fn live_paths(state: &AppState) -> Vec<String> {
+pub async fn live_paths(state: &AppState) -> Vec<String> {
     let file = state.config.private_paths_file.clone();
-    let mtime = std::fs::metadata(&file).and_then(|m| m.modified()).ok();
+    let home = crate::platform::dirs::home_opt().unwrap_or_default();
+    let paths = listed(&file, &home);
+    forms_here(&file, paths, &home).await
+}
+
+fn mtime_of(file: &Path) -> Option<SystemTime> {
+    std::fs::metadata(file).and_then(|m| m.modified()).ok()
+}
+
+/// The lines of the private file, read again when it changes.
+fn listed(file: &Path, home: &Path) -> Vec<String> {
+    let mtime = mtime_of(file);
     let mut cache = lock(&CACHE);
     if let Some(c) = cache.iter().find(|c| c.file == file && c.mtime == mtime) {
-        return c.forms.clone();
+        return c.paths.clone();
     }
-    let home = crate::platform::dirs::home_opt().unwrap_or_default();
-    let forms = match load_private_paths(&file, &home) {
-        Ok(p) => self::forms(&p, &home),
-        Err(_) => {
-            tracing::warn!("private paths file is unreadable; live events are stored without redaction");
-            Vec::new()
-        }
-    };
+    let paths = load_private_paths(file, home).unwrap_or_else(|_| {
+        tracing::warn!("private paths file is unreadable; live events are stored without redaction");
+        Vec::new()
+    });
     cache.retain(|c| c.file != file);
-    cache.push(Cached { file, mtime, forms: forms.clone() });
-    forms
+    cache.push(Cached { file: file.to_path_buf(), mtime, paths: paths.clone() });
+    paths
+}
+
+/// The forms of each private path: as written, and every place it has led to since the private file last changed.
+pub async fn forms_here(file: &Path, mut paths: Vec<String>, home: &Path) -> Vec<String> {
+    let places = places_of(file, &paths).await;
+    paths.extend(places);
+    forms(&paths, home)
+}
+
+/// Looked up off the serving threads: a link can be pointed elsewhere, and a network folder can be slow to answer.
+async fn places_of(file: &Path, paths: &[String]) -> Vec<String> {
+    if paths.is_empty() {
+        return Vec::new();
+    }
+    let led = led_for(file, paths);
+    let (mut looked, wait) = {
+        let mut places = lock(&led.places);
+        if places.as_of.is_some_and(|at| at.elapsed() < FRESH) {
+            return places.seen.clone();
+        }
+        let looked = led.looked.subscribe();
+        let started = match places.running {
+            Some(started) => started,
+            None => {
+                let (now, led) = (Instant::now(), led.clone());
+                places.running = Some(now);
+                tokio::task::spawn_blocking(move || look(&led, now));
+                now
+            }
+        };
+        // Until a first look ends nothing says what to hide, so that one is waited for however long it takes.
+        (looked, places.as_of.map(|_| WAIT.saturating_sub(started.elapsed())))
+    };
+    match wait {
+        None => drop(looked.changed().await),
+        Some(wait) => drop(tokio::time::timeout(wait, looked.changed()).await),
+    }
+    lock(&led.places).seen.clone()
+}
+
+fn led_for(file: &Path, paths: &[String]) -> Arc<Led> {
+    let mtime = mtime_of(file);
+    let mut all = lock(&LED);
+    if let Some(led) = all.iter().find(|l| l.file == file && l.mtime == mtime && l.paths == paths) {
+        return led.clone();
+    }
+    let led = Arc::new(Led { file: file.to_path_buf(), mtime, paths: paths.to_vec(), places: Mutex::default(), looked: watch::Sender::new(()) });
+    all.retain(|l| l.file != file);
+    all.push(led.clone());
+    led
+}
+
+fn look(led: &Led, started: Instant) {
+    let found: Vec<String> = led
+        .paths
+        .iter()
+        .map(Path::new)
+        .filter(|p| p.is_absolute())
+        .flat_map(|p| [crate::platform::resolved(p), crate::platform::link_targets(p)].into_iter().filter(move |at| at.as_os_str() != p.as_os_str()))
+        .map(|at| at.to_string_lossy().into_owned())
+        .collect();
+    let mut places = lock(&led.places);
+    for at in found {
+        if !places.seen.contains(&at) {
+            places.seen.push(at);
+        }
+    }
+    places.as_of = Some(started);
+    places.running = None;
+    drop(places);
+    led.looked.send_replace(());
 }
 
 fn expand_home(path: &str, home: &Path) -> PathBuf {
@@ -247,9 +350,6 @@ pub fn load_private_paths(file: &Path, home: &Path) -> ServiceResult<Vec<String>
         }
         let expanded = expand_home(line, home).to_string_lossy().trim_end_matches('/').to_string();
         if !expanded.is_empty() {
-            // Claude Code writes the real path of a linked folder, a person may write either.
-            let real = Some(Path::new(&expanded)).filter(|p| p.is_absolute()).map(crate::platform::real_path);
-            out.extend(real.filter(|r| r != Path::new(&expanded)).map(|r| r.to_string_lossy().into_owned()));
             out.push(expanded);
         }
     }

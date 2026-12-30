@@ -39,6 +39,7 @@ import {
 import { applySlots, loadSlots } from "./slots";
 import { applyItem, releaseHeldForms } from "./items";
 import { refreshRoadmap, scheduleRoadmap } from "./roadmap";
+import { loadSent, scheduleSent, visited } from "./sent";
 import { abandonSend } from "../unsent";
 import { givesTextBack } from "../../logic/events";
 import { drafts, returnedDraft } from "../../logic/drafts";
@@ -89,6 +90,7 @@ export interface StreamSlice {
   asOf: number | null;
   hostLabel: string | null;
   phone: boolean;
+  phoneJoined: { name: string } | null;
   serverApi: number | null;
   disk: DiskView | null;
   updateBanner: boolean;
@@ -113,6 +115,7 @@ export function streamInitial(): StreamSlice {
     asOf: null,
     hostLabel: null,
     phone: false,
+    phoneJoined: null,
     serverApi: null,
     disk: null,
     updateBanner: false,
@@ -299,6 +302,7 @@ async function runRefresh() {
     set({ items: await loadItems() });
     await loadWorkers();
     await loadSlots();
+    void loadSent();
     const cur = getState().current;
     if (cur !== null) await loadThread(cur, true);
     if (getState().view === "roadmap") void refreshRoadmap();
@@ -363,6 +367,7 @@ export function handleStream(m: StreamMessage) {
       break;
     }
     case "pending":
+      scheduleSent();
       break;
     case "held":
       markLive("held", m.data.thread_id);
@@ -378,6 +383,7 @@ export function handleStream(m: StreamMessage) {
     case "item":
       applyItem(m.data);
       scheduleRoadmap();
+      scheduleSent();
       break;
     case "button":
       set((s) => ({ buttonNote: { ...s.buttonNote, [m.data.thread_id]: m.data.text } }));
@@ -414,14 +420,20 @@ export function handleStream(m: StreamMessage) {
       void refresh();
       break;
     case "phone":
+      set({ phoneJoined: { name: m.data.name } });
       toast(`A phone was connected: ${m.data.name}`);
+      break;
+    case "visit":
+      visited(m.data.thread_id, m.data.read_at);
       break;
     case "topics":
       scheduleRoadmap();
+      scheduleSent();
       void loadTopics();
       break;
     case "worker":
       applyWorker(m.data);
+      scheduleSent();
       break;
   }
 }

@@ -72,6 +72,7 @@ pub async fn settle_interrupt(state: &AppState, thread_id: i64, worker_id: i64, 
         return;
     }
     running.apply(WorkerEvent::InterruptSettled, now_ms());
+    note_turn(state, &running);
     if let Some(id) = returned {
         conversation::publish(state, thread_id, id, "failed", Some(conversation::WHY_INTERRUPTED_BEFORE_READ)).await;
     }
@@ -217,7 +218,12 @@ pub(super) async fn background_agents_run(state: &AppState, running: &Running) -
 }
 
 pub async fn busy(state: &AppState, running: &Running) -> bool {
-    is_busy(running) || background_agents_run(state, running).await
+    is_busy(running) || background_agents_run(state, running).await || sub_agents_run(state, running.thread_id).await
+}
+
+/// Nier's own sub-agents of the conversation; unreadable counts as running.
+pub(super) async fn sub_agents_run(state: &AppState, thread_id: i64) -> bool {
+    !matches!(crate::db::agent_runs::count_running(&state.pool, Some(thread_id)).await, Ok(0))
 }
 
 pub async fn compact(state: &AppState, thread_id: i64, focus: Option<&str>) -> ServiceResult<()> {

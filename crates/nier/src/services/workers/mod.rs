@@ -21,6 +21,7 @@ pub use control::*;
 pub use lifecycle::*;
 pub use messages::*;
 pub use meta::*;
+pub use observer::keep_meter;
 use observer::*;
 pub use registry::*;
 pub use state::*;

@@ -1,11 +1,13 @@
 import { useState } from "react";
 import type { SubAgent } from "../api/types";
-import { activeOf, agentTimeTitle, elapsedOf, runs, type AgentNode } from "../logic/agentTree";
+import { activeOf, agentTimeTitle, answeredBy, elapsedOf, runs, type AgentNode } from "../logic/agentTree";
+import { engineLabel } from "../logic/engines";
 import { agentTokensTitle, fmtS, tok } from "../logic/format";
-import { set } from "../store/store";
-import { Ind } from "./Primitives";
+import { stopAgent } from "../store/actions";
+import { set, useStore } from "../store/store";
+import { Btn, Ind } from "./Primitives";
 
-const MARKS = { running: "working", done: "ok", failed: "fail", stopped: "stop" } as const;
+const MARKS = { queued: "queued", running: "working", done: "ok", failed: "fail", stopped: "stop" } as const;
 
 export const markOf = (a: SubAgent) => MARKS[a.state];
 
@@ -20,10 +22,15 @@ function Tokens({ a }: { a: SubAgent }) {
 }
 
 export function AgentMeta({ a, now }: { a: SubAgent; now: number }) {
+  const engines = useStore((s) => s.engines);
+  const other = answeredBy(a);
   return (
     <>
-      {(a.state === "failed" || a.state === "stopped") && `${a.state} \u00b7 `}
-      {a.model} {"\u00b7"} active {fmtS(activeOf(a, now))}
+      {(a.state === "failed" || a.state === "stopped" || a.state === "queued") && `${a.state} \u00b7 `}
+      {a.engine ? `${engineLabel(engines, a.engine)} \u00b7 ` : ""}
+      {a.model}
+      {other && `, answered by ${other}`}
+      {a.state !== "queued" && ` \u00b7 active ${fmtS(activeOf(a, now))}`}
       {a.tokens ? (
         <>
           {" \u00b7 "}
@@ -31,6 +38,26 @@ export function AgentMeta({ a, now }: { a: SubAgent; now: number }) {
         </>
       ) : null}
     </>
+  );
+}
+
+export function useCanStop(a: SubAgent): boolean {
+  const readOnly = useStore((s) => s.readOnly);
+  const limitedPhone = useStore((s) => s.phone);
+  return !!a.can_stop && !readOnly && !limitedPhone;
+}
+
+export function StopBtn({ a, square }: { a: SubAgent; square?: boolean }) {
+  const [busy, setBusy] = useState(false);
+  const stop = () => {
+    setBusy(true);
+    void stopAgent(a.id).finally(() => setBusy(false));
+  };
+  return (
+    <Btn small className={`agstop${square ? " icononly" : ""}`} aria-label={square ? `Stop ${a.desc}` : undefined} title="Stop this sub-agent. It can be continued later." disabled={busy} onClick={stop}>
+      <b aria-hidden="true">{"\u25a0"}</b>
+      {!square && "Stop"}
+    </Btn>
   );
 }
 
@@ -49,8 +76,9 @@ function ShellRow({ a, now }: { a: SubAgent; now: number }) {
 }
 
 function AgentRow({ a, now }: { a: SubAgent; now: number }) {
+  const canStop = useCanStop(a);
   if (a.kind === "shell") return <ShellRow a={a} now={now} />;
-  return (
+  const row = (
     <button className="agr" data-ag={a.id} title={agentTimeTitle(a, now)} onClick={() => openAgent(a.id)}>
       <Ind mark={markOf(a)} />
       <span className="agt">
@@ -58,8 +86,16 @@ function AgentRow({ a, now }: { a: SubAgent; now: number }) {
         <span className="agm">
           <AgentMeta a={a} now={now} />
         </span>
+        {a.reason && <span className="agm agwait">{a.reason}</span>}
       </span>
     </button>
+  );
+  if (!canStop) return row;
+  return (
+    <div className="agline">
+      {row}
+      <StopBtn a={a} square />
+    </div>
   );
 }
 

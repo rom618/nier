@@ -41,7 +41,7 @@ export interface NavSlice {
   commands: Record<number, CommandView[]>;
   current: number | null;
   lastThread: Record<number, number>;
-  view: "chat" | "stats" | "sort" | "reader" | "settings" | "roadmap";
+  view: "chat" | "stats" | "sort" | "reader" | "settings" | "roadmap" | "rules";
   reader: ReaderState;
   modal: Modal;
   lightbox: { topic: number; paths: string[]; index: number } | null;
@@ -93,7 +93,7 @@ export function navInitial(): NavSlice {
   };
 }
 
-export type Modal = null | "switcher" | "newTopic" | "help" | "history" | "rewind" | "info" | "meta" | "move" | "perms" | "side" | "split" | "rename" | "closed" | "options";
+export type Modal = null | "switcher" | "newTopic" | "help" | "history" | "rewind" | "info" | "meta" | "move" | "perms" | "side" | "split" | "rename" | "closed" | "options" | "addPhone";
 
 export interface ToastAction {
   label: string;
@@ -462,6 +462,10 @@ export function openTopicInfo() {
 
 export function showSettings(on: boolean) {
   set({ view: on ? "settings" : "chat", modal: null });
+}
+
+export function showRules() {
+  set({ view: "rules", modal: null });
 }
 
 export function toggleDetail() {

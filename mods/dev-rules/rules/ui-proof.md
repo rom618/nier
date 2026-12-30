@@ -1,0 +1,1 @@
+After a fix or a change to a screen that the person asked for, the reply shows pictures of the real result: before and after when there was a before, and the phone size if that screen exists there. Look at them yourself first.

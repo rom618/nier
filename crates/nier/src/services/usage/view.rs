@@ -24,6 +24,27 @@ pub struct EngineUsage {
     pub why: Option<String>,
     pub accounts: Vec<AccountUsage>,
     pub pool: Option<PoolFamily>,
+    /// No account of this engine can answer, as far as the last reading says.
+    pub none_available: bool,
+    pub out: Vec<OutAccount>,
+}
+
+/// An account that cannot answer now: it is shown, and it counts for nothing in `left_pct`.
+#[derive(Clone, Debug, Serialize, ToSchema, PartialEq)]
+pub struct OutAccount {
+    pub name: Option<String>,
+    pub reason: OutReason,
+    /// When its limit resets; None when it does not come back by itself.
+    pub until: Option<i64>,
+}
+
+#[derive(Clone, Debug, Serialize, ToSchema, PartialEq, Eq)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum OutReason {
+    SignedOut { how: String },
+    /// The usage service knows the account but does not list it among those it serves from.
+    NotServing,
+    Limit { window: String },
 }
 
 #[derive(Clone, Copy, Debug, Serialize, ToSchema, PartialEq, Eq)]
@@ -59,6 +80,7 @@ pub enum AccountState {
     SignedOut { how: String },
     ApiKey,
     NotGiven,
+    NotServing,
     Failed { message: String },
 }
 
@@ -88,7 +110,9 @@ impl EngineUsage {
     pub fn of_accounts(key: &str, from: UsageFrom, accounts: Vec<AccountUsage>, now_ms: i64) -> Self {
         let label = engine_label(key);
         let why = why_of(&label, &accounts, now_ms);
-        Self { key: key.into(), label, from, left_pct: left_of(&accounts, now_ms), status: status_of(&accounts, now_ms), why, accounts, pool: None }
+        let out: Vec<OutAccount> = accounts.iter().filter_map(|a| out_of(a, now_ms)).collect();
+        let none_available = out.len() == accounts.len();
+        Self { key: key.into(), label, from, left_pct: left_of(&accounts, now_ms), status: status_of(&accounts, now_ms), why, accounts, pool: None, none_available, out }
     }
 
     pub fn of_pool(family: PoolFamily) -> Self {
@@ -98,7 +122,8 @@ impl EngineUsage {
             PoolStatus::Red => LeftStatus::Red,
         };
         let left_pct = family.forecast.as_ref().map(|f| (f.left_accounts * 100.0).max(0.0));
-        Self { key: family.name.clone(), label: engine_label(&family.name), from: UsageFrom::Pool, left_pct, status, why: family.why.clone(), accounts: Vec::new(), pool: Some(family) }
+        let none_available = family.total == 0 || family.serving == 0;
+        Self { key: family.name.clone(), label: engine_label(&family.name), from: UsageFrom::Pool, left_pct, status, why: family.why.clone(), accounts: Vec::new(), none_available, out: Vec::new(), pool: Some(family) }
     }
 }
 
@@ -115,9 +140,24 @@ fn stands(window: &LimitWindow, now_ms: i64) -> bool {
     window.resets_at.is_none_or(|at| at > now_ms)
 }
 
-/// The week's used share, else that of the longest window when the account has no week.
+/// Signed out, not served by the usage service, or its 5 hours or week used up and not yet reset.
+pub fn out_of(account: &AccountUsage, now_ms: i64) -> Option<OutAccount> {
+    let (reason, until) = match &account.state {
+        AccountState::SignedOut { how } => (OutReason::SignedOut { how: how.clone() }, None),
+        AccountState::NotServing => (OutReason::NotServing, None),
+        AccountState::Read => {
+            let full = account.windows.iter().filter(|w| matches!(w.key.as_str(), "5h" | "7d") && w.used_pct >= 100.0 && stands(w, now_ms));
+            let last = full.max_by_key(|w| w.resets_at.unwrap_or(i64::MAX))?;
+            (OutReason::Limit { window: last.key.clone() }, last.resets_at)
+        }
+        _ => return None,
+    };
+    Some(OutAccount { name: account.name.clone(), reason, until })
+}
+
+/// The week's used share, else that of the longest window when the account has no week; None when the account cannot answer.
 fn week_used(account: &AccountUsage, now_ms: i64) -> Option<f64> {
-    if account.state != AccountState::Read {
+    if account.state != AccountState::Read || out_of(account, now_ms).is_some() {
         return None;
     }
     let window = account.windows.iter().find(|w| w.key == "7d").or_else(|| account.windows.iter().filter(|w| stands(w, now_ms)).max_by_key(|w| minutes(&w.key)))?;
@@ -129,18 +169,25 @@ pub fn left_of(accounts: &[AccountUsage], now_ms: i64) -> Option<f64> {
     (!left.is_empty()).then(|| left.iter().sum())
 }
 
+/// What stops an account first: the used share of its week or of its 5 hours, whichever is higher, and which.
+fn tightest(account: &AccountUsage, now_ms: i64) -> Option<(f64, &'static str)> {
+    let week = week_used(account, now_ms)?;
+    let five = account.windows.iter().filter(|w| w.key == "5h" && stands(w, now_ms)).map(|w| w.used_pct).fold(f64::MIN, f64::max);
+    Some(if five > week { (five, "5 hours") } else { (week, "week") })
+}
+
+fn best_of(accounts: &[AccountUsage], now_ms: i64) -> Option<(f64, &'static str)> {
+    accounts.iter().filter_map(|a| tightest(a, now_ms)).min_by(|a, b| a.0.total_cmp(&b.0))
+}
+
 pub fn status_of(accounts: &[AccountUsage], now_ms: i64) -> LeftStatus {
-    let used: Vec<f64> = accounts
-        .iter()
-        .filter_map(|a| {
-            let week = week_used(a, now_ms)?;
-            Some(a.windows.iter().filter(|w| w.key == "5h" && stands(w, now_ms)).map(|w| w.used_pct).fold(week, f64::max))
-        })
-        .collect();
-    let Some(best) = used.iter().copied().reduce(f64::min) else {
+    if accounts.iter().all(|a| out_of(a, now_ms).is_some()) {
+        return LeftStatus::Red;
+    }
+    let Some((best, _)) = best_of(accounts, now_ms) else {
         return LeftStatus::Unknown;
     };
-    if used.len() < accounts.len() {
+    if accounts.iter().any(|a| week_used(a, now_ms).is_none()) {
         LeftStatus::Amber
     } else if best >= GUARD_PERCENT {
         LeftStatus::Red
@@ -151,18 +198,47 @@ pub fn status_of(accounts: &[AccountUsage], now_ms: i64) -> LeftStatus {
     }
 }
 
+fn used_text(accounts: &[AccountUsage], now_ms: i64) -> Option<String> {
+    let (best, window) = best_of(accounts, now_ms).filter(|(best, _)| *best >= AMBER_PERCENT)?;
+    let used = (best * 10.0).round() / 10.0;
+    Some(match accounts.len() {
+        1 => format!("{used}% of the {window} is used"),
+        _ if best >= GUARD_PERCENT => format!("every account has used {GUARD_PERCENT}% or more of its 5 hours or week"),
+        _ => format!("the best account has used {used}% of its {window}"),
+    })
+}
+
 pub fn why_of(label: &str, accounts: &[AccountUsage], now_ms: i64) -> Option<String> {
+    if accounts.is_empty() {
+        return Some("no account on the usage service: add one there or sign one in".into());
+    }
     let uncounted: Vec<&AccountUsage> = accounts.iter().filter(|a| week_used(a, now_ms).is_none()).collect();
-    let first = uncounted.first()?;
+    let Some(first) = uncounted.first() else {
+        return used_text(accounts, now_ms);
+    };
     if uncounted.len() < accounts.len() {
         let each: Vec<String> = uncounted
             .iter()
             .map(|a| {
                 let name = a.name.as_deref().unwrap_or(label);
-                if a.state == AccountState::Read { format!("{name} not read since its limits reset: not counted") } else { format!("{name} could not be read: not counted") }
+                let what = match out_of(a, now_ms).map(|o| o.reason) {
+                    Some(OutReason::SignedOut { .. }) => "signed out",
+                    Some(OutReason::NotServing) => "not serving",
+                    Some(OutReason::Limit { .. }) => "at its limit",
+                    None if a.state == AccountState::Read => "not read since its limits reset",
+                    None => "could not be read",
+                };
+                format!("{name} {what}: not counted")
             })
             .collect();
         return Some(each.join(", "));
+    }
+    let out: Vec<OutAccount> = accounts.iter().filter_map(|a| out_of(a, now_ms)).collect();
+    if accounts.len() > 1 && out.len() == accounts.len() {
+        return Some("no account available".into());
+    }
+    if let Some(OutReason::Limit { window }) = out.first().map(|o| &o.reason) {
+        return Some(format!("the {} limit is reached", if window == "5h" { "5-hour" } else { "weekly" }));
     }
     Some(match &first.state {
         AccountState::Read if first.windows.is_empty() => "no limit was read".into(),
@@ -171,6 +247,7 @@ pub fn why_of(label: &str, accounts: &[AccountUsage], now_ms: i64) -> Option<Str
         AccountState::SignedOut { how } => format!("signed out: run `{how}`"),
         AccountState::ApiKey => "API key: paid by use, no limit to show".into(),
         AccountState::NotGiven => "this sign-in gives no limits (a proxy, or a managed status line)".into(),
+        AccountState::NotServing => "not serving: the usage service does not list it among its live accounts".into(),
         AccountState::Failed { message } => format!("could not be read: {}", message.lines().next().unwrap_or_default()),
     })
 }
@@ -199,7 +276,8 @@ mod tests {
 
     #[test]
     fn what_is_left_is_summed_over_any_number_of_accounts() {
-        assert_eq!((engine(vec![]).left_pct, engine(vec![]).status, engine(vec![]).why), (None, LeftStatus::Unknown, None));
+        let nobody = engine(vec![]);
+        assert_eq!((nobody.left_pct, nobody.status, nobody.none_available, nobody.why.as_deref()), (None, LeftStatus::Red, true, Some("no account on the usage service: add one there or sign one in")));
         assert_eq!(engine(vec![week("Nova", 38.0)]).left_pct, Some(62.0));
         assert_eq!(engine(vec![week("Nova", 60.0), week("Vega", 20.0)]).left_pct, Some(120.0));
         for count in [3, 6, 12] {
@@ -223,6 +301,34 @@ mod tests {
         let lyra = account("Lyra", AccountState::Failed { message: "timeout\nsecond line".into() }, vec![]);
         let e = engine(vec![week("Nova", 10.0), week("Vega", 30.0), lyra]);
         assert_eq!((e.left_pct, e.status, e.why.as_deref()), (Some(160.0), LeftStatus::Amber, Some("Lyra could not be read: not counted")));
+    }
+
+    #[test]
+    fn an_account_that_cannot_serve_is_named_with_why_and_not_counted() {
+        let spent = account("Vega", AccountState::Read, vec![window("5h", 100.0, NOW + 5), window("7d", 30.0, NOW + 9)]);
+        let out = account("Lyra", AccountState::SignedOut { how: "claude auth login".into() }, vec![]);
+        let gone = account("Orion", AccountState::NotServing, vec![]);
+        let e = engine(vec![week("Nova", 10.0), spent.clone(), out.clone(), gone]);
+        assert_eq!((e.left_pct, e.status, e.none_available), (Some(90.0), LeftStatus::Amber, false));
+        assert_eq!(e.why.as_deref(), Some("Vega at its limit: not counted, Lyra signed out: not counted, Orion not serving: not counted"));
+        let said: Vec<_> = e.out.iter().map(|o| (o.name.as_deref(), o.reason.clone(), o.until)).collect();
+        assert_eq!(said, [(Some("Vega"), OutReason::Limit { window: "5h".into() }, Some(NOW + 5)), (Some("Lyra"), OutReason::SignedOut { how: "claude auth login".into() }, None), (Some("Orion"), OutReason::NotServing, None)]);
+        let e = engine(vec![spent, out]);
+        assert_eq!((e.left_pct, e.status, e.none_available, e.why.as_deref()), (None, LeftStatus::Red, true, Some("no account available")));
+        let reset = account("Vega", AccountState::Read, vec![window("5h", 100.0, NOW), window("7d", 30.0, NOW + 9)]);
+        assert!(engine(vec![reset]).out.is_empty(), "a limit whose reset has passed holds nobody back");
+    }
+
+    #[test]
+    fn an_orange_or_red_from_usage_says_why() {
+        let five = |used: f64| account("Nova", AccountState::Read, vec![window("5h", used, NOW + 1), window("7d", 10.0, NOW + 1)]);
+        let why = |accounts: Vec<AccountUsage>| engine(accounts).why;
+        assert_eq!(why(vec![week("Nova", 59.0)]), None);
+        assert_eq!(why(vec![week("Nova", 72.0)]).as_deref(), Some("72% of the week is used"));
+        assert_eq!(why(vec![five(91.5)]).as_deref(), Some("91.5% of the 5 hours is used"));
+        assert_eq!(why(vec![week("Nova", 72.0), week("Vega", 88.0)]).as_deref(), Some("the best account has used 72% of its week"));
+        assert_eq!(why(vec![five(65.0), week("Vega", 99.0)]).as_deref(), Some("the best account has used 65% of its 5 hours"));
+        assert_eq!(why(vec![week("Nova", 92.0), five(95.0)]).as_deref(), Some("every account has used 90% or more of its 5 hours or week"));
     }
 
     #[test]
@@ -251,7 +357,9 @@ mod tests {
             .into_iter()
             .map(|state| {
                 let e = engine(vec![AccountUsage { name: None, state, windows: vec![], read_at: None }]);
-                assert_eq!((e.left_pct, e.status), (None, LeftStatus::Unknown));
+                let signed_out = matches!(e.accounts[0].state, AccountState::SignedOut { .. });
+                let (status, none) = if signed_out { (LeftStatus::Red, true) } else { (LeftStatus::Unknown, false) };
+                assert_eq!((e.left_pct, e.status, e.none_available), (None, status, none));
                 let json = serde_json::to_string(&e).unwrap();
                 assert!(!json.contains('0'), "{json}");
                 e.why.unwrap()
@@ -273,6 +381,11 @@ mod tests {
         let e = EngineUsage::of_pool(family("codex"));
         assert_eq!((e.key.as_str(), e.label.as_str(), e.from, e.left_pct, e.status, e.why.as_deref()), ("codex", "OpenAI", UsageFrom::Pool, None, LeftStatus::Amber, Some("short")));
         assert_eq!(e.pool, Some(family("codex")));
+        assert!(!e.none_available);
+        for (serving, total) in [(0, 0), (0, 3)] {
+            let e = EngineUsage::of_pool(PoolFamily { serving, total, ..family("claude") });
+            assert!(e.none_available, "{serving} of {total}");
+        }
         let mut keys = ["other", "antigravity", "codex", "claude"];
         keys.sort_by_key(|k| engine_rank(k));
         assert_eq!(keys.map(engine_label), ["Claude", "OpenAI", "Gemini", "Other"]);

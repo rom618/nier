@@ -1,9 +1,9 @@
-import { Fragment, type ReactNode, useEffect, useRef, useState } from "react";
+import { Fragment, type ReactNode, useEffect, useRef } from "react";
 import type { StatsAccountUse, StatsDay, StatsGroup, StatsModel, StatsPage, StatsPlan } from "../api/types";
 import { scaleVar, tok } from "../logic/format";
-import { type DaySlice, byEngine, capText, daySlices, engineName, forecastText, modelColors, modelName, pct, poolLine, sizeOf, sumKnown, topicModels } from "../logic/pool";
+import { type DaySlice, PROVIDERS, byEngine, capText, daySlices, engineName, forecastText, modelColors, modelName, pct, poolLine, sizeOf, sumKnown, topicModels } from "../logic/pool";
 import { refreshStats } from "../store/actions";
-import { useStore } from "../store/store";
+import { set, useStore } from "../store/store";
 import { EngineDot } from "./UsageMeter";
 
 const SHADES = [100, 62, 80, 45];
@@ -26,6 +26,15 @@ const percent = (x: number | null) => (x === null ? "" : pct(x));
 const amount = (x: number | null, currency: string | null) => (x === null ? "" : `${x.toFixed(2)}${currency ? ` ${currency}` : ""}`);
 
 const joined = (parts: string[]) => parts.filter(Boolean).join(", ");
+
+/** A plain sign-in's amounts, the symbol first; a usage service's keep their own form. */
+const own = (x: number | null, currency: string | null) => (x === null ? "" : `${currency ?? ""}${x.toFixed(2)}`);
+
+const UNKNOWN = "price not known";
+const NO_LIMIT = "An API key has no limit, so there is no %.";
+const OWN_COST = "Claude Code's own cost figure, at list price. Your bill can differ.";
+const FROM_PLAN = "Your plan price x the % used.";
+const NEVER_WARM = "What keeping idle conversations warm cost. Nier does not do it with a plain sign-in, so it is 0.";
 
 const nameOf = (a: StatsAccountUse, i: number) => a.label ?? `Account ${i + 1}`;
 
@@ -53,10 +62,10 @@ function Plain({ width, color }: { width: number; color: string }) {
   );
 }
 
-function ModelBar({ models, width, colors, unit }: { models: StatsModel[]; width: number; colors: Record<string, string>; unit: string }) {
+function ModelBar({ models, width, colors, unit, about }: { models: StatsModel[]; width: number; colors: Record<string, string>; unit: string; about?: boolean }) {
   const size = (m: StatsModel) => m.eur ?? m.pct ?? m.tokens ?? 0;
   const total = models.reduce((s, m) => s + size(m), 0);
-  const label = models.map((m) => joined([`${modelName(m.model)}${m.pct === null ? "" : ` ${pct(m.pct)}`}${counted(m.tokens)}`, amount(m.eur, unit)])).join("; ");
+  const label = models.map((m) => (about ? `${modelName(m.model)} about ${Math.round((size(m) / total) * 100)}%` : joined([`${modelName(m.model)}${m.pct === null ? "" : ` ${pct(m.pct)}`}${counted(m.tokens)}`, amount(m.eur, unit)]))).join("; ");
   return (
     <div className="split" style={{ width: `${width}%` }} role="img" aria-label={label} title={label}>
       {models.map((m) => (
@@ -66,14 +75,14 @@ function ModelBar({ models, width, colors, unit }: { models: StatsModel[]; width
   );
 }
 
-function DayBar({ slices, width, unit }: { slices: DaySlice[]; width: number; unit: string }) {
+function DayBar({ slices, width, unit, about }: { slices: DaySlice[]; width: number; unit: string; about?: boolean }) {
   const total = slices.reduce((s, x) => s + sizeOf(x), 0);
   return (
     <div className="split" style={{ width: `${width}%` }}>
       {slices.map((x, i) => (
         <i
           key={x.name}
-          title={joined([`${x.name}${x.pct === null ? "" : ` ${pct(x.pct)}`}${counted(x.tokens)}`, amount(x.eur, unit)])}
+          title={about ? `about ${x.name} ${x.pct === null ? own(x.eur, unit) : pct(x.pct)}` : joined([`${x.name}${x.pct === null ? "" : ` ${pct(x.pct)}`}${counted(x.tokens)}`, amount(x.eur, unit)])}
           style={{ width: `${total > 0 ? (sizeOf(x) / total) * 100 : 0}%`, background: x.outside ? "color-mix(in srgb,var(--text-muted) 40%,var(--track))" : `color-mix(in srgb,var(--accent) ${SHADES[i % SHADES.length]}%,var(--track))` }}
         />
       ))}
@@ -101,12 +110,22 @@ function AccountRows({ id, head, currency, rows }: { id: string; head: string; c
 }
 
 function Week({ g }: { g: StatsGroup }) {
+  const money = (x: number | null) => (g.about ? own(x, g.currency) : amount(x, g.currency));
+  if (g.about === "money")
+    return (
+      <div id="weekCard">
+        <div className="sum">
+          <b>{money(g.week_eur)}</b>
+          <span>about, in the last 7 days{g.today_eur === null ? "" : `. Today ${money(g.today_eur)}`}</span>
+        </div>
+      </div>
+    );
   if (g.accounts.length > 1) return <AccountRows id="weekCard" head="This week's limits" currency={g.currency} rows={g.accounts.map((a, i) => ({ name: nameOf(a, i), when: resets(a.week_resets_ms), num: fixed(a.week_pct, 1), eur: fixed(a.week_eur, 2) }))} />;
   const one = g.accounts[0];
   const share = one ? one.week_pct : g.week_pct;
   if (share === null) return null;
   const last7 = sumKnown(g.days, (d) => d.pct);
-  const phrase = one ? joined(["of this week's limit used", resets(one.week_resets_ms), amount(one.week_eur, g.currency)]) : joined(["of an account used since Monday", amount(g.week_eur, g.currency)]);
+  const phrase = one ? joined(["of this week's limit used", resets(one.week_resets_ms), money(one.week_eur)]) : joined(["of an account used since Monday", amount(g.week_eur, g.currency)]);
   const rest = one ? "" : `${g.days.length > 0 && last7 !== null ? `. Last 7 days ${pct(last7)}` : ""}${g.today_pct === null ? "" : `. Today ${joined([pct(g.today_pct), amount(g.today_eur, g.currency)])}`}`;
   return (
     <div id="weekCard">
@@ -121,44 +140,52 @@ function Week({ g }: { g: StatsGroup }) {
   );
 }
 
-function shownDays(days: StatsDay[]) {
+/** A service's day without a figure among known ones is 0; a plain sign-in's stays blank. */
+function shownDays(days: StatsDay[], estimated: boolean) {
   const known = (of: "pct" | "eur") => days.some((d) => d[of] !== null || d.topics.some((t) => t[of] !== null));
-  const shown = (d: StatsDay, of: "pct" | "eur", any: boolean) => d[of] ?? (d.topics.length ? sumKnown(d.topics, (t) => t[of]) : any ? 0 : null);
+  const shown = (d: StatsDay, of: "pct" | "eur", any: boolean) => (estimated ? d[of] : (d[of] ?? (d.topics.length ? sumKnown(d.topics, (t) => t[of]) : any ? 0 : null)));
   const [anyPct, anyEur] = [known("pct"), known("eur")];
   return days.map((d) => ({ ...d, shownPct: shown(d, "pct", anyPct), shownEur: shown(d, "eur", anyEur) }));
 }
 
 function Days({ g }: { g: StatsGroup }) {
   if (!g.days.length) return null;
+  const money = g.about === "money";
   const whole = g.days.every((d) => d.pct !== null);
-  const days = shownDays(g.days);
+  const days = shownDays(g.days, !!g.about);
   const byPct = days.some((d) => d.shownPct !== null);
   const sized = (d: (typeof days)[number]) => (byPct ? d.shownPct : d.shownEur);
   const max = Math.max(byPct ? 1 : 0.01, ...days.map((d) => sized(d) ?? 0));
+  const meter = `${PROVIDERS[g.key]?.name}'s own meter, one account's week = 100%. It can be off by 1 a day.`;
   return (
     <div id="dayTable">
       <div className="srow shead">
-        <span>{whole ? "Last 7 days" : "Last 7 days, Nier only"}</span>
+        <span>{g.about === "topics" ? "Last 7 days (per topic: about)" : whole ? "Last 7 days" : "Last 7 days, Nier only"}</span>
         <span />
-        <span className="num">%</span>
-        <span className="eur">{unitOf(g.currency)}</span>
+        <span className="num" title={money ? NO_LIMIT : g.about ? meter : undefined}>
+          %
+        </span>
+        <span className="eur" title={money ? OWN_COST : g.about ? FROM_PLAN : undefined}>
+          {money ? `about ${unitOf(g.currency)}` : unitOf(g.currency)}
+        </span>
         <span className="eur wm" />
       </div>
       {days.map((d) => {
-        const slices = daySlices(d);
+        const slices = daySlices(d, !!g.about);
         const value = sized(d);
         const width = ((value ?? 0) / max) * 100;
-        const bar = value === null ? null : slices.length ? <DayBar slices={slices} width={width} unit={unitOf(g.currency)} /> : <Plain width={width} color={scaleVar(value)} />;
+        const unshared = g.about === "topics" && d.topics.some((t) => t.pct === null);
+        const bar = value === null ? null : slices.length && !unshared ? <DayBar slices={slices} width={width} unit={unitOf(g.currency)} about={!!g.about} /> : <Plain width={width} color={unshared ? "var(--accent)" : scaleVar(value)} />;
         return (
           <div className="dday" key={d.ts} data-ts={d.ts}>
-            <TopicRow name={dayText(d.ts)} bar={bar} num={fixed(d.shownPct, 1)} eur={fixed(d.shownEur, 2)} warm="" />
+            <TopicRow name={dayText(d.ts)} bar={bar} num={money ? "–" : fixed(d.shownPct, 1)} eur={fixed(d.shownEur, 2)} warm="" />
             {slices.length > 0 && (
               <div className="srow dtopics">
                 <span />
                 <p>
                   {slices.map((x) => (
-                    <span key={x.name} className={x.outside ? "dout" : undefined} title={amount(x.eur, g.currency) || undefined}>
-                      {x.name} {percent(x.pct)}
+                    <span key={x.name} className={x.outside ? "dout" : undefined} title={(g.about ? x.eur !== null && `about ${x.name} ${own(x.eur, g.currency)}` : amount(x.eur, g.currency)) || undefined}>
+                      {x.name} {money ? own(x.eur, g.currency) : g.about && x.pct === null ? UNKNOWN : percent(x.pct)}
                     </span>
                   ))}
                 </p>
@@ -212,7 +239,10 @@ function Topics({ g }: { g: StatsGroup }) {
   const max = Math.max(0.01, ...g.topics.map((t) => sized(t) ?? 0));
   const labels = topicModels(g.topics);
   const colors = modelColors(labels);
-  const warm = g.warm_eur ?? (g.topics.length || g.shared ? sumKnown(g.topics, (t) => t.warm_eur) : null);
+  const money = g.about === "money";
+  const warm = g.about ? g.warm_eur : (g.warm_eur ?? (g.topics.length || g.shared ? sumKnown(g.topics, (t) => t.warm_eur) : null));
+  // A plain sign-in with money to show and no warm-up figure: a model without a listed price warmed.
+  const warmText = (x: number | null) => (g.about && g.currency && x === null ? UNKNOWN : fixed(x, 2));
   const conversations = g.topics.length || g.shared ? sumKnown(g.topics, (t) => t.conversations) : null;
   return (
     <>
@@ -236,22 +266,30 @@ function Topics({ g }: { g: StatsGroup }) {
         <div className="srow shead">
           <span>Topic</span>
           <span />
-          <span className="num">%</span>
-          <span className="eur">{unit}</span>
-          <span className="eur wm">warm-up {unit}</span>
+          <span className="num" title={money ? NO_LIMIT : g.about ? `${PROVIDERS[g.key].name}'s own % split by what each topic sent, at list-price weights, sub-agents included.` : undefined}>
+            {g.about === "topics" ? "about %" : "%"}
+          </span>
+          <span className="eur" title={money ? OWN_COST : g.about ? FROM_PLAN : undefined}>
+            {g.about ? `about ${unit}` : unit}
+          </span>
+          <span className="eur wm" title={g.warms === false ? NEVER_WARM : undefined}>
+            warm-up {unit}
+          </span>
         </div>
         {g.topics.map((t) => {
           const value = sized(t);
           const width = ((value ?? 0) / max) * 100;
-          const bar = value === null ? null : t.models ? <ModelBar models={t.models} width={width} colors={colors} unit={unit} /> : <Plain width={width} color="var(--accent)" />;
-          return <TopicRow key={t.name} name={t.name} bar={bar} num={fixed(t.pct, 1)} eur={fixed(t.eur, 2)} warm={fixed(t.warm_eur, 2)} />;
+          const unshared = g.about === "topics" && t.pct === null;
+          const models = t.models && !(g.about && t.models.some((m) => (money ? m.eur : m.pct) === null)) ? t.models : null;
+          const bar = unshared ? <span className="when">{UNKNOWN}</span> : value === null ? null : models ? <ModelBar models={models} width={width} colors={colors} unit={unit} about={!!g.about} /> : <Plain width={width} color="var(--accent)" />;
+          return <TopicRow key={t.name} name={t.name} bar={bar} num={money ? "–" : fixed(t.pct, 1)} eur={fixed(t.eur, 2)} warm={unshared ? "" : warmText(t.warm_eur)} />;
         })}
         {g.outside.map((o) => (
           <div className="srow outside" key={o.label} data-outside={o.label}>
             <span className="nm" title={o.hint}>
               {o.label}
             </span>
-            <span />
+            <span className="when">{g.about && o.pct === null ? UNKNOWN : ""}</span>
             <span className="num">{fixed(o.pct, 1)}</span>
             <span className="eur">{fixed(o.eur, 2)}</span>
             <span className="wm" />
@@ -261,9 +299,9 @@ function Topics({ g }: { g: StatsGroup }) {
           <div className="srow total">
             <span className="nm">Total</span>
             <span />
-            <span className="num">{fixed(g.total_pct, 1)}</span>
+            <span className="num">{money ? "–" : fixed(g.total_pct, 1)}</span>
             <span className="eur">{fixed(g.total_eur, 2)}</span>
-            <span className="eur wm">{fixed(warm, 2)}</span>
+            <span className="eur wm">{warmText(warm)}</span>
           </div>
         )}
         {g.warm_pct !== null && (
@@ -328,6 +366,16 @@ function Ledger({ g }: { g: StatsGroup }) {
 }
 
 function Notes({ g }: { g: StatsGroup }) {
+  const cold = g.warms === false ? "Nothing is kept warm with this sign-in." : "";
+  if (g.about === "money") return <p className="note">{cold}</p>;
+  if (g.about) {
+    const { name, site } = PROVIDERS[g.key];
+    return (
+      <p className="note" title={`${name} gives one figure for the whole account. What ran on this computer is known; the rest cannot be told apart, so it is spread over the topics.`}>
+        Use on {site}, your phone or another computer is spread over the topics. {cold}
+      </p>
+    );
+  }
   if (g.shared) return <p className="note">From the shared pool, for the tab shown. The week starts on Monday; the day table shows the last 7 days, each day split by topic. % is a share of one account's weekly limit. Topic costs are the pool's own figures for each topic's sessions, warm-ups included; the warm-up share is an estimate. The model bars fill in once the pool has answered for each model.</p>;
   const several = g.accounts.length > 1;
   const prices = new Set(g.accounts.map((a) => a.plan?.price_eur ?? null));
@@ -423,9 +471,7 @@ function Tokens({ g }: { g: StatsGroup }) {
           <span className="eur wm">{count(g.cache_read_tokens)}</span>
         </div>
       </div>
-      <p className="note">
-        Main conversations only, counted by Nier: not their sub-agents, nor what you run outside Nier. New tokens were sent for the first time or answered; cached ones were re-read from the provider's cache. Share is a topic's part of the new tokens. No price is shown, and no share of your limit per topic.
-      </p>
+      <p className="note">{g.key in PROVIDERS ? "Sub-agents included. Not what you run outside Nier." : "Main conversations only, counted by Nier: not their sub-agents, nor what you run outside Nier."}</p>
     </>
   );
 }
@@ -450,7 +496,7 @@ export function Stats() {
 }
 
 export function Board({ page }: { page: StatsPage }) {
-  const [key, setKey] = useState<string | null>(null);
+  const key = useStore((s) => s.statsKey);
   const tries = useRef(0);
   useEffect(() => {
     if (!page.pending || tries.current >= PENDING_TRIES) return;
@@ -463,13 +509,13 @@ export function Board({ page }: { page: StatsPage }) {
   if (!g) return <Empty text="No usage data yet." />;
   return (
     <section className="view page" id="v-stats">
-      <div className="pin">
+      <div className={g.about ? "pin about" : "pin"}>
         <div className="phead">
           <h2>Stats</h2>
           {groups.length > 1 && (
             <div className="seg" id="statsSeg" role="group" aria-label={page.group_label}>
               {groups.map((x) => (
-                <button key={x.key} data-group={x.key} aria-pressed={x.key === g.key} onClick={() => setKey(x.key)}>
+                <button key={x.key} data-group={x.key} aria-pressed={x.key === g.key} onClick={() => set({ statsKey: x.key })}>
                   <EngineDot family={x.key} />
                   {engineName(x.key)}
                 </button>

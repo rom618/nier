@@ -14,7 +14,16 @@ const SIGNED_OUT: &str = r#"{"id":2,"result":{"account":null,"requiresOpenaiAuth
 const PAGE_1: &str = r#"{"id":3,"result":{"data":[{"model":"gpt-example","displayName":"GPT Example","hidden":false,"supportedReasoningEfforts":[{"reasoningEffort":"low"},{"reasoningEffort":"high"}]},{"model":"gpt-unseen","displayName":"Unseen","hidden":true}],"nextCursor":"p2"}}"#;
 const PAGE_2: &str = r#"{"id":4,"result":{"data":[{"model":"gpt-other","displayName":"gpt-other","hidden":false}],"nextCursor":null}}"#;
 
+const UNRULED: &str = r#"{"id":100,"result":{"requirements":null}}"#;
+const RULED: &str = r#"{"id":100,"result":{"requirements":{"allowedPermissionProfiles":{":read-only":true,":danger-full-access":true,"example-profile":true},"defaultPermissions":"example-profile"}}}"#;
+const ALLOWED: &str = r#"{"id":100,"result":{"requirements":{"allowedPermissionProfiles":{"nier_sub":true,"example-profile":true}}}}"#;
+const NO_SUCH_METHOD: &str = r#"{"id":100,"error":{"code":-32601,"message":"unknown method"}}"#;
+
 fn fake_codex(dir: &Path, account: &str) -> String {
+    ruled_codex(dir, account, UNRULED)
+}
+
+fn ruled_codex(dir: &Path, account: &str, requirements: &str) -> String {
     let body = format!(
         r#"[ "$1 $2 $3" = "app-server --listen stdio://" ] || exit 2
 echo run >> {dir}/codex-runs
@@ -24,6 +33,7 @@ while read -r line; do
     *'"method":"account/read"'*) echo '{{"method":"remoteControl/status/changed","params":{{}}}}'; echo '{account}' ;;
     *'"method":"model/list"'*'"cursor":"p2"'*) echo '{PAGE_2}' ;;
     *'"method":"model/list"'*) echo '{PAGE_1}' ;;
+    *'"method":"configRequirements/read"'*) echo '{requirements}' ;;
   esac
 done"#,
         dir = sh_path(dir)
@@ -70,7 +80,7 @@ fn ids(list: &[models::ModelChoice]) -> Vec<(&str, &str)> {
 #[tokio::test]
 async fn codex_lists_every_page_without_the_hidden_models() {
     let dir = tempfile::tempdir().unwrap();
-    let (state, list) = probe::codex(&fake_codex(dir.path(), SIGNED_IN)).await.unwrap();
+    let (state, list, _) = probe::codex(&fake_codex(dir.path(), SIGNED_IN)).await.unwrap();
     assert_eq!(state, EngineState::Ready);
     assert_eq!(list, [found("gpt-example", "GPT Example", &["low", "high"]), found("gpt-other", "gpt-other", &[])]);
 }
@@ -79,15 +89,24 @@ async fn codex_lists_every_page_without_the_hidden_models() {
 async fn a_signed_out_codex_says_how_to_sign_in() {
     let dir = tempfile::tempdir().unwrap();
     let answer = probe::codex(&fake_codex(dir.path(), SIGNED_OUT)).await.unwrap();
-    assert_eq!(answer, (EngineState::SignedOut { how: "codex login".into() }, vec![]));
+    assert_eq!(answer, (EngineState::SignedOut { how: "codex login".into() }, vec![], false));
+}
+
+#[tokio::test]
+async fn codex_says_when_its_requirements_replace_a_profile_of_niers() {
+    for (requirements, full_only) in [(UNRULED, false), (RULED, true), (ALLOWED, false), (NO_SUCH_METHOD, false)] {
+        let dir = tempfile::tempdir().unwrap();
+        let (state, _, answered) = probe::codex(&ruled_codex(dir.path(), SIGNED_IN, requirements)).await.unwrap();
+        assert_eq!((state, answered), (EngineState::Ready, full_only), "{requirements}");
+    }
 }
 
 #[tokio::test]
 async fn a_missing_program_is_not_installed() {
     let dir = tempfile::tempdir().unwrap();
     let missing = dir.path().join("none").display().to_string();
-    assert_eq!(probe::codex(&missing).await.unwrap(), (EngineState::NotInstalled, vec![]));
-    assert_eq!(probe::claude(&missing).await.unwrap(), (EngineState::NotInstalled, vec![]));
+    assert_eq!(probe::codex(&missing).await.unwrap(), (EngineState::NotInstalled, vec![], false));
+    assert_eq!(probe::claude(&missing).await.unwrap(), (EngineState::NotInstalled, vec![], false));
 }
 
 #[tokio::test]
@@ -113,10 +132,10 @@ async fn a_probe_out_of_time_leaves_no_process() {
 #[tokio::test]
 async fn claude_keeps_its_own_family_and_drops_default() {
     let dir = tempfile::tempdir().unwrap();
-    let (state, list) = probe::claude(&fake_claude(dir.path(), true)).await.unwrap();
+    let (state, list, _) = probe::claude(&fake_claude(dir.path(), true)).await.unwrap();
     assert_eq!(state, EngineState::Ready);
     assert_eq!(list, [found("opus", "Opus Example", &["low", "max"]), found("claude-haiku-example", "claude-haiku-example", &["low", "max"])]);
-    let (state, _) = probe::claude(&fake_claude(dir.path(), false)).await.unwrap();
+    let (state, ..) = probe::claude(&fake_claude(dir.path(), false)).await.unwrap();
     assert_eq!(state, EngineState::SignedOut { how: "claude auth login".into() });
 }
 

@@ -1,7 +1,7 @@
 import { useState } from "react";
 import type { Item } from "../api/types";
 import { forPerson } from "../logic/closed";
-import { chipText, planSendBlocking, planSendQueued, queued, sortLater } from "../logic/outbox";
+import { answerText, chipText, planSendBlocking, planSendQueued, queued, sortLater, waitingToSend } from "../logic/outbox";
 import { findThread } from "../logic/threads";
 import { walkQueue } from "../logic/walk";
 import { currentTopicId } from "../store/selectors";
@@ -46,9 +46,22 @@ export function Outbox() {
   const topic = useStore(currentTopicId);
   const items = useStore((s) => s.items);
   const picks = useStore((s) => s.picks);
-  if (topic === null || !queued(items, picks, topic).length) return null;
+  const waiting = items.filter((t) => t.topic_id === topic && waitingToSend(t));
+  if (topic === null || (!queued(items, picks, topic).length && !waiting.length)) return null;
   return (
     <div className="outbox" id="outbox">
+      {waiting.length > 0 && (
+        <div data-waiting title="Nier has the answer and sends it as soon as the agent can take it">
+          {waiting.length} answer{waiting.length > 1 ? "s" : ""} waiting to be sent
+          <ul className="obl">
+            {waiting.map((t) => (
+              <li key={t.id}>
+                {answerText(t)}: {t.short || t.text}
+              </li>
+            ))}
+          </ul>
+        </div>
+      )}
       <OutboxLine topic={topic} />
     </div>
   );

@@ -32,9 +32,10 @@ choose.
 - UC-options-2 New option: some were seen and some not; the unseen ones are on top, marked "new";
   the others keep their choice; only the new and the changed are sent.
 - UC-options-3 Nothing new: every option has been seen, no window opens.
-- UC-options-4 Leaving: Cancel, Escape or q send nothing; the window opens again at the next start.
+- UC-options-4 Leaving: Cancel, Escape or q change no option; what was shown counts as seen, so the window
+  opens again only for a new option. The button says "Done" when nothing changes, else "Save 2 changes".
 - UC-options-5 Keyboard: up and down move, Space or Enter tick, a all, n none, d defaults,
-  i install, q leave; the highlighted row's description shows below the list.
+  i save, q leave; the highlighted row's description shows below the list.
 - UC-options-6 Save refused: the window stays with its choices and the server's message.
 - UC-options-7 Settings: "Options" opens the same window; a list that cannot be read offers Retry.
 - UC-options-8 Greyed row: it cannot be ticked; confirming only marks it as seen.

@@ -136,3 +136,5 @@ Actor for all: the scan task (every 10 minutes in `serve`, when the private path
   "Open <topic> › <thread>". A click opens the thread on the message, else the thread, else the
   topic, also when the thread is gone; an archived topic opens like any other; when the topic is
   gone or has no conversation left, a toast says so.
+- UC-open-topic-5 (e2e, unit) Once the person had that topic in front of them after the line was
+  written, by any way and on any device, the button goes and the sentence stays.
