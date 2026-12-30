@@ -377,18 +377,19 @@ pub fn safe_relative(path: &str) -> bool {
 mod tests {
     use super::*;
 
+    // The importing computer's folders are resolved: none under /home, which is a link on a Mac.
     fn map() -> PathMap {
         PathMap {
             src_home: "/home/ann".into(),
-            dst_home: "/home/anna".into(),
+            dst_home: "/moved/anna".into(),
             src_topics: "/home/ann/.local/share/nier/topics".into(),
-            dst_topics: "/home/anna/.local/share/nier/topics".into(),
+            dst_topics: "/moved/anna/.local/share/nier/topics".into(),
             src_scratch: "/home/ann/.cache/nier/topics".into(),
-            dst_scratch: "/home/anna/.cache/nier/topics".into(),
+            dst_scratch: "/moved/anna/.cache/nier/topics".into(),
             src_topics_real: None,
             src_scratch_real: None,
             src_projects: "/home/ann/.claude/projects".into(),
-            dst_projects: "/home/anna/.claude/projects".into(),
+            dst_projects: "/moved/anna/.claude/projects".into(),
             topics: HashMap::from([(102, 7)]),
         }
     }
@@ -403,19 +404,19 @@ mod tests {
     #[test]
     fn topic_and_scratch_paths_take_the_new_id() {
         let m = map();
-        assert_eq!(m.rewrite("/home/ann/.local/share/nier/topics/102"), "/home/anna/.local/share/nier/topics/7");
-        assert_eq!(m.rewrite("/home/ann/.local/share/nier/topics/102/in/a.txt"), "/home/anna/.local/share/nier/topics/7/in/a.txt");
-        assert_eq!(m.rewrite("/home/ann/.cache/nier/topics/102/work/x"), "/home/anna/.cache/nier/topics/7/work/x");
+        assert_eq!(m.rewrite("/home/ann/.local/share/nier/topics/102"), "/moved/anna/.local/share/nier/topics/7");
+        assert_eq!(m.rewrite("/home/ann/.local/share/nier/topics/102/in/a.txt"), "/moved/anna/.local/share/nier/topics/7/in/a.txt");
+        assert_eq!(m.rewrite("/home/ann/.cache/nier/topics/102/work/x"), "/moved/anna/.cache/nier/topics/7/work/x");
     }
 
     #[test]
     fn other_home_paths_swap_the_home_only_on_a_component_boundary() {
         let m = map();
-        assert_eq!(m.rewrite("/home/ann/Projects/x"), "/home/anna/Projects/x");
-        assert_eq!(m.rewrite("/home/ann"), "/home/anna");
+        assert_eq!(m.rewrite("/home/ann/Projects/x"), "/moved/anna/Projects/x");
+        assert_eq!(m.rewrite("/home/ann"), "/moved/anna");
         assert_eq!(m.rewrite("/home/annabel/x"), "/home/annabel/x");
         assert_eq!(m.rewrite("/opt/x"), "/opt/x");
-        assert_eq!(m.rewrite("/home/ann/.local/share/nier/topics/999/in"), "/home/anna/.local/share/nier/topics/999/in");
+        assert_eq!(m.rewrite("/home/ann/.local/share/nier/topics/999/in"), "/moved/anna/.local/share/nier/topics/999/in");
     }
 
     #[test]
@@ -423,16 +424,16 @@ mod tests {
         let m = map();
         let old = project_dir_name(Path::new("/home/ann/.local/share/nier/topics/102"));
         assert_eq!(old, "-home-ann--local-share-nier-topics-102");
-        assert_eq!(m.project_dir(&old, Some("/home/ann/.local/share/nier/topics/102")), "-home-anna--local-share-nier-topics-7");
-        assert_eq!(m.project_dir(&old, None), "-home-anna--local-share-nier-topics-7");
-        assert_eq!(m.project_dir("-home-ann-Projects-x", None), "-home-anna-Projects-x");
+        assert_eq!(m.project_dir(&old, Some("/home/ann/.local/share/nier/topics/102")), "-moved-anna--local-share-nier-topics-7");
+        assert_eq!(m.project_dir(&old, None), "-moved-anna--local-share-nier-topics-7");
+        assert_eq!(m.project_dir("-home-ann-Projects-x", None), "-moved-anna-Projects-x");
     }
 
     #[test]
     fn transcript_paths_move_to_the_renamed_project_dir() {
         let m = map();
         let p = m.transcript_path("/home/ann/.claude/projects/-home-ann--local-share-nier-topics-102/abc.jsonl", Some("/home/ann/.local/share/nier/topics/102"));
-        assert_eq!(p, "/home/anna/.claude/projects/-home-anna--local-share-nier-topics-7/abc.jsonl");
+        assert_eq!(p, "/moved/anna/.claude/projects/-moved-anna--local-share-nier-topics-7/abc.jsonl");
     }
 
     #[test]
@@ -440,7 +441,7 @@ mod tests {
         let m = map();
         let line = r#"{"type":"user","cwd":"/home/ann/.local/share/nier/topics/102/work","note":"cwd /home/ann"}"#;
         let out = rewrite_cwd_line(line, &m).unwrap();
-        assert_eq!(out, r#"{"type":"user","cwd":"/home/anna/.local/share/nier/topics/7/work","note":"cwd /home/ann"}"#);
+        assert_eq!(out, r#"{"type":"user","cwd":"/moved/anna/.local/share/nier/topics/7/work","note":"cwd /home/ann"}"#);
         assert_eq!(rewrite_cwd_line(r#"{"cwd":"/opt/x"}"#, &m), None);
         assert_eq!(rewrite_cwd_line(r#"{"type":"user"}"#, &m), None);
     }

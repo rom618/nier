@@ -147,6 +147,21 @@ async fn a_session_started_in_a_topic_folder_reached_through_a_link_is_the_topic
 }
 
 #[tokio::test]
+async fn a_private_folder_listed_through_a_link_is_hidden_and_denied_at_its_real_path() {
+    let env = common::env().await;
+    let (behind, link) = (env.dir.path().join("behind"), env.dir.path().join("Media"));
+    std::fs::create_dir_all(&behind).unwrap();
+    common::symlink_dir(&behind, &link);
+    std::fs::write(&env.state.config.private_paths_file, format!("{}\n", link.display())).unwrap();
+    let real = nier::platform::dirs::canonical(&behind).unwrap();
+    let paths = nier::services::redact::live_paths(&env.state).await;
+    assert!(nier::services::redact::redact("assistant_text", &format!("see {}/a.txt", real.display()), &paths).1, "{paths:?}");
+    let rules = |p: &PathBuf| nier::engine::claude_code::adapter::secret_deny_rules(std::slice::from_ref(p), None);
+    let linked = rules(&link);
+    assert!(rules(&real).iter().all(|rule| linked.contains(rule)), "{linked:?}");
+}
+
+#[tokio::test]
 async fn uc_history_2_start_cwd_decides_not_later_cds_and_subfolders_link() {
     let (fx, ids) = fixture().await;
     fx.scan(false).await;

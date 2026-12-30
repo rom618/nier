@@ -9,7 +9,7 @@ use super::winsettings;
 use crate::config::PermissionJudge;
 use crate::engine::profile::FALLBACK_PREFIX as NAME_PREFIX;
 use crate::engine::{Access, ContextRead, Engine, SessionRead, EngineError, EngineEvent, EngineResult, InputBox, Key, WorkerHandle, WorkerSpec, handoff_prompt};
-use crate::platform::{resolved, spellings};
+use crate::platform::{real_path, spellings};
 use async_trait::async_trait;
 use serde_json::json;
 use std::path::{Path, PathBuf};
@@ -112,8 +112,8 @@ pub struct ClaudeCodeEngine {
 pub fn secret_deny_rules(secrets: &[PathBuf], home: Option<&Path>) -> Vec<String> {
     let mut rules = rules_as_written(secrets, home);
     // Claude Code sees where a link leads, and a command may name either spelling.
-    let real: Vec<PathBuf> = secrets.iter().map(|p| resolved(p)).collect();
-    for rule in rules_as_written(&real, home.map(resolved).as_deref()) {
+    let real: Vec<PathBuf> = secrets.iter().map(|p| real_path(p)).collect();
+    for rule in rules_as_written(&real, home.map(real_path).as_deref()) {
         if !rules.contains(&rule) {
             rules.push(rule);
         }

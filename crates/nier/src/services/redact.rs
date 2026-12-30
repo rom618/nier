@@ -314,7 +314,7 @@ fn look(led: &Led, started: Instant) {
         .iter()
         .map(Path::new)
         .filter(|p| p.is_absolute())
-        .flat_map(|p| [crate::platform::resolved(p), crate::platform::link_targets(p)].into_iter().filter(move |at| at.as_os_str() != p.as_os_str()))
+        .flat_map(|p| [crate::platform::real_path(p), crate::platform::link_targets(p)].into_iter().filter(move |at| at.as_os_str() != p.as_os_str()))
         .map(|at| at.to_string_lossy().into_owned())
         .collect();
     let mut places = lock(&led.places);
