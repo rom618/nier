@@ -481,14 +481,15 @@ async fn an_engine_tab_holds_no_one_two_or_six_accounts() {
     }
 }
 
-/// The two answers of a meter, as given: the month ledger and the live status line.
-struct TwoAnswers {
+/// The answers of a meter, as given: the month ledger, the live status line and the account settings (None: refused).
+struct MeterAnswers {
     ledger: Value,
     statusline: Value,
+    settings: Option<Value>,
 }
 
 #[async_trait]
-impl JsonApi for TwoAnswers {
+impl JsonApi for MeterAnswers {
     async fn get(&self, path: &str) -> Result<Value, String> {
         if path == "/api/statusline" {
             return Ok(self.statusline.clone());
@@ -496,13 +497,20 @@ impl JsonApi for TwoAnswers {
         if path.starts_with("/api/agent/ledger") {
             return Ok(self.ledger.clone());
         }
+        if path == "/api/agent/accounts" {
+            return self.settings.clone().ok_or_else(|| "the source answered 403".into());
+        }
         Ok(json!({"sessions": [], "accounts": []}))
     }
 }
 
 async fn meter_env(ledger: Value, statusline: Value) -> common::Env {
+    meter_env_with(ledger, statusline, None).await
+}
+
+async fn meter_env_with(ledger: Value, statusline: Value, settings: Option<Value>) -> common::Env {
     let mut env = common::env().await;
-    env.state.usage = Arc::new(Meter::new(Arc::new(TwoAnswers { ledger, statusline })));
+    env.state.usage = Arc::new(Meter::new(Arc::new(MeterAnswers { ledger, statusline, settings })));
     env
 }
 
@@ -526,6 +534,26 @@ async fn the_accounts_are_those_of_both_answers_and_one_that_cannot_serve_is_sho
     let out: Vec<_> = engine["out"].as_array().unwrap().iter().map(|a| (a["name"].as_str().unwrap(), a["reason"]["kind"].as_str().unwrap(), a["until"].as_i64().is_some())).collect();
     assert_eq!(out, [("Vega", "not_serving", false), ("Lyra", "limit", true)], "{engine}");
     assert_eq!((engine["left_pct"].as_f64(), engine["none_available"].as_bool(), engine["status"].as_str()), (Some(60.0), Some(false), Some("amber")), "{engine}");
+}
+
+#[tokio::test]
+async fn an_account_paused_or_closed_on_the_meter_is_left_out_and_one_that_stopped_by_itself_stays() {
+    let ledger = ledger_of(&["Nova", "Vega", "Lyra", "Orion"]);
+    let statusline = json!({"pool": {"live": 1, "total": 3, "accounts": [live("Nova", 10.0, 40.0)]}});
+    let settings = json!({"accounts": [
+        {"name": "Nova", "paused": false, "closed": false},
+        {"name": "Vega", "paused": true, "closed": false},
+        {"name": "Lyra", "paused": false, "closed": true},
+        {"name": "Orion", "paused": false, "closed": false}
+    ]});
+    let names = |v: &Value, list: &str| v["engines"][0][list].as_array().unwrap().iter().map(|a| a["name"].as_str().unwrap().to_string()).collect::<Vec<_>>();
+    let env = meter_env_with(ledger.clone(), statusline.clone(), Some(settings)).await;
+    let (_, v) = env.call("GET", "/api/usage", None).await;
+    assert_eq!((names(&v, "accounts"), names(&v, "out")), (vec!["Nova".to_string(), "Orion".into()], vec!["Orion".to_string()]), "{v}");
+
+    let env = meter_env_with(ledger, statusline, None).await;
+    let (s, v) = env.call("GET", "/api/usage", None).await;
+    assert_eq!((s.as_u16(), names(&v, "out")), (200, vec!["Vega".to_string(), "Lyra".into(), "Orion".into()]), "without the settings nothing is hidden: {v}");
 }
 
 #[tokio::test]

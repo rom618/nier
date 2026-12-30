@@ -9,7 +9,7 @@ use crate::services::usage::{AccountState, AccountUsage, EngineUsage, JsonApi, L
 use async_trait::async_trait;
 use serde::Serialize;
 use serde_json::Value;
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 use utoipa::ToSchema;
 
@@ -83,6 +83,16 @@ fn time_at(v: &Value, path: &str) -> Option<i64> {
     v.pointer(path).and_then(Value::as_f64).map(|ms| ms as i64)
 }
 
+/// The accounts someone paused or closed by hand on the meter; none when it does not say.
+async fn switched_off(api: &dyn JsonApi) -> HashSet<String> {
+    let Ok(body) = api.get("/api/agent/accounts").await else {
+        return HashSet::new();
+    };
+    let is = |a: &Value, key: &str| a.get(key).and_then(Value::as_bool) == Some(true);
+    let accounts = body.get("accounts").and_then(Value::as_array).into_iter().flatten();
+    accounts.filter(|a| is(a, "paused") || is(a, "closed")).filter_map(|a| a.get("name")?.as_str().map(String::from)).collect()
+}
+
 pub async fn accounts(api: &dyn JsonApi, now_ms: i64) -> ServiceResult<Vec<AccountUsage>> {
     let ledger = ledger(api).await?;
     let statusline = api.get("/api/statusline").await.ok();
@@ -91,10 +101,18 @@ pub async fn accounts(api: &dyn JsonApi, now_ms: i64) -> ServiceResult<Vec<Accou
     let name_in = |v: &Value, key: &str| v.get(key).and_then(Value::as_str).unwrap_or("").to_string();
     let mut out = Vec::new();
     let held = ledger.get("accounts").and_then(Value::as_array).cloned().unwrap_or_default();
+    let is_live = |name: &str| live.iter().any(|l| name_in(l, "name") == name);
+    let hidden = match listed.is_some() && held.iter().any(|a| !is_live(&name_in(a, "account"))) {
+        true => switched_off(api).await,
+        false => HashSet::new(),
+    };
     for a in &held {
         let name = name_in(a, "account");
         let live_acc = live.iter().find(|l| name_in(l, "name") == name);
         if listed.is_some() && live_acc.is_none() {
+            if hidden.contains(&name) {
+                continue;
+            }
             out.push(AccountUsage { name: Some(name), state: AccountState::NotServing, windows: Vec::new(), read_at: Some(now_ms) });
             continue;
         }
