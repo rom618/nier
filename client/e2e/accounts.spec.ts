@@ -111,7 +111,7 @@ test.describe("account indicator", () => {
     await show(page, "none");
     await openTopic(page, "editor");
     const top = page.locator(isPhone(page) ? "#ustrip .uv" : "#uhead .ueng .uv");
-    await expect(top).toHaveText("no account available");
+    await expect(top).toHaveText("no account");
     await expect(top).toHaveClass(/red/);
     await expect(page.locator("#noAccount")).toHaveText(/^No Claude account is available: Nova is signed out, Vega resets at .+\d/);
     await expect(page.locator("#send")).toBeEnabled();
@@ -123,7 +123,7 @@ test.describe("account indicator", () => {
     await expect(page.locator('#utip tr[data-account="Nova"]')).toContainText("signed out: run `claude auth login`");
     await expect(page.locator('#utip tr[data-account="Vega"]')).toContainText(/5-hour limit reached, resets .*\d/);
     await show(page, "empty");
-    await expect(top).toHaveText("no account available");
+    await expect(top).toHaveText("no account");
     await expect(page.locator("#noAccount")).toContainText("no account on the usage service: add one there or sign one in");
     await expect(page.locator("#toast")).not.toHaveClass(/show/);
     await show(page, "signed-out");
@@ -136,6 +136,14 @@ test.describe("account indicator", () => {
     await expect(page.locator("#noAccount")).toHaveText(/^Claude's limit is reached, it resets at .*\d/);
     await (isPhone(page) ? page.locator("#ustrip").click() : page.locator("#uhead").hover());
     await expect(page.locator("#utip .uone")).toHaveText(/5-hour limit reached, resets .*\d/);
+  });
+
+  test("UC-accounts-15: an engine whose week is used up says 0% left in red", async ({ page }) => {
+    await start(page);
+    await show(page, "week-spent");
+    const line = page.locator(isPhone(page) ? '#ustrip .ufam[data-engine="antigravity"]' : '#uhead .ueng[data-engine="antigravity"]');
+    await expect(line).toHaveText("Gemini0% left");
+    await expect(line.locator(".uv")).toHaveClass(/red/);
   });
 
   test("UC-accounts-16: an account that cannot serve among others is marked in the header and named in the hover", async ({ page }) => {

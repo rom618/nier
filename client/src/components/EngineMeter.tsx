@@ -3,7 +3,7 @@ import type { AccountUsage, EngineUsage } from "../api/types";
 import type { AccountMark } from "../logic/accounts";
 import { DEFAULT_ENGINE } from "../logic/engines";
 import { scale } from "../logic/format";
-import { accountNotes, currentEngine, figure, fiveHoursLeft, noAccountLine, offCount, relative, servingAccount, shownEngines, stands, tone } from "../logic/left";
+import { NOTHING_LEFT, accountNotes, currentEngine, figure, fiveHoursLeft, noAccountLine, offCount, relative, servingAccount, shownEngines, stands, tone } from "../logic/left";
 import { engineName } from "../logic/pool";
 import { showStats } from "../store/actions";
 import { currentThread, useCurrentProvider } from "../store/selectors";
@@ -161,7 +161,7 @@ function EngineFigure({ e, on, five, wide }: { e: EngineUsage; on: boolean; five
       <EngineDot family={e.key} hollow={e.left_pct === null} />
       <span className="ename">
         {e.label}
-        {e.none_available && ":"}
+        {e.none_available && figure(e) !== NOTHING_LEFT && ":"}
       </span>
       <b className={`uv ${tone(e)}`}>{figure(e)}</b>
       {off > 0 && <i className="uoff">{off} off</i>}
@@ -276,7 +276,7 @@ export function EngineStrip({ list, current, active, mark }: Omit<MeterProps, "e
             <EngineDot family={e.key} hollow={e.left_pct === null} />
             <span className="ename">
               {e.label}
-              {e.none_available && ":"}
+              {e.none_available && figure(e) !== NOTHING_LEFT && ":"}
             </span>
             <b className={`uv ${tone(e)}`}>
               {e.left_pct !== null && !e.none_available ? (

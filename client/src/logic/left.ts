@@ -38,10 +38,15 @@ const STATE_WORDS: Record<AccountUsage["state"]["kind"], string> = {
 /** Why a plain sign-in cannot serve: it is the engine's only account, so the engine is named instead of an account. */
 const ownOut = (e: EngineUsage) => (e.from === "sign_in" ? e.out[0] : undefined);
 
+export const NOTHING_LEFT = "0% left";
+
 export function figure(e: EngineUsage): string {
   if (e.none_available) {
     const kind = ownOut(e)?.reason.kind;
-    return kind === "signed_out" ? "signed out" : kind === "limit" ? "limit reached" : "no account available";
+    if (kind) return kind === "signed_out" ? "signed out" : "limit reached";
+    const spent = e.out.flatMap((o) => (o.reason.kind === "limit" ? [o.reason.window] : []));
+    if (!spent.length || spent.length < e.out.length) return "no account";
+    return spent.every((w) => w === "7d") ? NOTHING_LEFT : "limit reached";
   }
   if (e.left_pct !== null) return `${Math.round(e.left_pct)}% left`;
   return e.accounts[0] ? STATE_WORDS[e.accounts[0].state.kind] : "not read yet";

@@ -19,9 +19,9 @@ describe("usage header", () => {
     expect(figure(engine({ left_pct: 310.4 }))).toBe("310% left");
     const only = (state: AccountUsage["state"]) => figure(engine({ accounts: [account(null, { state })] }));
     expect([{ kind: "waiting" as const }, { kind: "signed_out" as const, how: "x" }, { kind: "api_key" as const }, { kind: "not_given" as const }, { kind: "failed" as const, message: "m" }, { kind: "read" as const }].map(only)).toEqual(["not read yet", "signed out", "API key", "no limits given", "unknown", "not read yet"]);
-    expect(figure(engine({ none_available: true, left_pct: 40 }))).toBe("no account available");
+    expect(figure(engine({ none_available: true, left_pct: 40 }))).toBe("no account");
     const gone = (from: EngineUsage["from"], names: (string | null)[]) => figure(engine({ from, none_available: true, accounts: names.map((n) => account(n, { state: { kind: "signed_out", how: "x" } })) }));
-    expect([gone("proxy", ["Nova"]), gone("proxy", ["Nova", "Vega"]), gone("proxy", [])]).toEqual(["no account available", "no account available", "no account available"]);
+    expect([gone("proxy", ["Nova"]), gone("proxy", ["Nova", "Vega"]), gone("proxy", [])]).toEqual(["no account", "no account", "no account"]);
     expect([tone(engine({ status: "green" })), tone(engine({ status: "amber" })), tone(engine({ status: "red" })), tone(engine({ status: "unknown", none_available: true }))]).toEqual(["", "amber", "red", "red"]);
   });
 
@@ -87,7 +87,7 @@ describe("usage header", () => {
     expect(noAccountLine(signedOut, now)).toBe("Claude is signed out: run `claude auth login`");
     expect(noAccountLine(limit, now)).toBe(`Claude's limit is reached, it resets at ${when(at, now)}`);
     expect(noAccountLine(only("sign_in", { kind: "limit", window: "7d" }, null), now)).toBe("Claude's limit is reached");
-    expect(figure(only("proxy", { kind: "limit", window: "5h" }, at))).toBe("no account available");
+    expect([figure(only("proxy", { kind: "limit", window: "7d" }, at)), figure(only("proxy", { kind: "limit", window: "5h" }, at)), figure(only("proxy", { kind: "not_serving" }, null))]).toEqual(["0% left", "limit reached", "no account"]);
   });
 
   it("gives an account its reason, or the age of a sign-in's reading", () => {
