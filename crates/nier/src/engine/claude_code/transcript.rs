@@ -119,7 +119,7 @@ fn line_start(file: &mut std::fs::File, pos: u64) -> std::io::Result<u64> {
 }
 
 pub fn project_dir(projects_dir: &Path, cwd: &Path) -> PathBuf {
-    projects_dir.join(project_dir_name(cwd))
+    projects_dir.join(project_dir_name(&crate::platform::resolved(cwd)))
 }
 
 fn days_from_civil(y: i64, m: i64, d: i64) -> i64 {

@@ -11,6 +11,7 @@ import { ClosedLink, ClosedList } from "./ClosedList";
 import { IconRight } from "./Icon";
 import { ItemRow } from "./ItemRow";
 import { Btn, IconBtn, LinkBtn, useMobile, useNow } from "./Primitives";
+import { type PlainKey, t as tr, tn as trn } from "../lang";
 
 export function OutboxLine({ topic }: { topic: number }) {
   const items = useStore((s) => s.items);
@@ -21,15 +22,15 @@ export function OutboxLine({ topic }: { topic: number }) {
   return (
     <>
       <span>
-        {q.length} answer{q.length > 1 ? "s" : ""} go with your next message
+        {trn(q.length, "{n} answer go with your next message", "{n} answers go with your next message")}
       </span>{" "}
-      &middot;{" "}
+      {"\u00b7"}{" "}
       <LinkBtn data-act="obreview" onClick={() => set((s) => ({ obOpen: { ...s.obOpen, [topic]: !s.obOpen[topic] } }))}>
-        Review
+        {tr("Review##answers")}
       </LinkBtn>{" "}
-      &middot;{" "}
+      {"\u00b7"}{" "}
       <LinkBtn data-act="obsend" onClick={() => void sendQueued(topic)}>
-        Send now
+        {tr("Send now")}
       </LinkBtn>
       {open && (
         <ul className="obl">
@@ -51,8 +52,8 @@ export function Outbox() {
   return (
     <div className="outbox" id="outbox">
       {waiting.length > 0 && (
-        <div data-waiting title="Nier has the answer and sends it as soon as the agent can take it">
-          {waiting.length} answer{waiting.length > 1 ? "s" : ""} waiting to be sent
+        <div data-waiting title={tr("Nier has the answer and sends it as soon as the agent can take it")}>
+          {trn(waiting.length, "{n} answer waiting to be sent", "{n} answers waiting to be sent")}
           <ul className="obl">
             {waiting.map((t) => (
               <li key={t.id}>
@@ -82,21 +83,21 @@ export function Rail() {
   const live = all.filter((t) => !t.closed);
   const tn = walkQueue(items, cur).length;
 
-  const groups: [string, boolean][] = [
+  const groups: [PlainKey, boolean][] = [
     ["Blocked on you", true],
     ["Later", false],
   ];
 
   return (
-    <aside className="rail" id="rail" aria-label="Other topics">
-      <button className="edge" id="edge" aria-label="Open waiting items of other topics" onClick={() => setRail(true)}>
+    <aside className="rail" id="rail" aria-label={tr("Other topics")}>
+      <button className="edge" id="edge" aria-label={tr("Open waiting items of other topics")} onClick={() => setRail(true)}>
         <span className="en">{live.length}</span>
       </button>
       <div className="rin">
         <div className="grab" />
         <div className="rh">
-          <h2>Other topics</h2>
-          <IconBtn id="railClose" aria-label="Fold" onClick={() => setRail(false)}>
+          <h2>{tr("Other topics")}</h2>
+          <IconBtn id="railClose" aria-label={tr("Fold")} onClick={() => setRail(false)}>
             <IconRight />
           </IconBtn>
         </div>
@@ -112,7 +113,7 @@ export function Rail() {
               <div key={label}>
                 <div className="rg">
                   {blocking && <i className="dot" />}
-                  {label}
+                  {tr(label)}
                 </div>
                 {ids.map((tp) => {
                   const topic = topics.find((t) => t.id === tp);
@@ -134,7 +135,7 @@ export function Rail() {
                         </button>
                         {np > 0 && (
                           <Btn small data-act="sendtopic" onClick={() => void sendTopic(tp)}>
-                            Send {np}
+                            {tr("Send {n}", { n: np })}
                           </Btn>
                         )}
                       </div>
@@ -149,7 +150,7 @@ export function Rail() {
                         ))}
                         {blocking && sorted.length > 3 && !moreOpen[key] && (
                           <li>
-                            <LinkBtn onClick={() => set((s) => ({ moreOpen: { ...s.moreOpen, [key]: true } }))}>+{sorted.length - 3} more</LinkBtn>
+                            <LinkBtn onClick={() => set((s) => ({ moreOpen: { ...s.moreOpen, [key]: true } }))}>{tr("+{n} more", { n: sorted.length - 3 })}</LinkBtn>
                           </li>
                         )}
                       </ul>
@@ -161,7 +162,7 @@ export function Rail() {
           })}
           {!closedOpen && tn > 0 && (
             <Btn small className="goall" data-act="walk" onClick={() => { openWalk(); if (mobile) setRail(false); }}>
-              Go through them ({tn})
+              {tr("Go through them ({n})", { n: tn })}
             </Btn>
           )}
           {!closedOpen && <ClosedLink id="railClosed" onClick={() => setClosedOpen(true)} />}

@@ -9,6 +9,7 @@ import { imagePaths } from "../logic/images";
 import { filePaths } from "../logic/markdown";
 import { fitHeight } from "../logic/autosize";
 import { clipboardImages, insertAt, mentionText } from "../logic/attach";
+import { t } from "../lang";
 
 export function FormFiles({ text, links = false }: { text: string; links?: boolean }) {
   const areas = currentAreas();
@@ -83,7 +84,7 @@ export function FormField({
           navigator.clipboard
             .read()
             .then(clipboardImages)
-            .then(attach, (err: unknown) => toast(`Paste: ${err instanceof Error ? err.message : "clipboard not readable"}`));
+            .then(attach, (err: unknown) => toast(t("Paste: {error}", { error: err instanceof Error ? err.message : t("clipboard not readable") })));
         }}
         onDragOver={(e) => {
           if (e.dataTransfer.types.includes("Files")) e.preventDefault();
@@ -95,7 +96,7 @@ export function FormField({
           void attach(files);
         }}
       />
-      <button type="button" className="attachb pfat" aria-label="Attach files to the form" title="Add files (or paste, or drop them on the box)" onClick={() => fileIn.current?.click()}>
+      <button type="button" className="attachb pfat" aria-label={t("Attach files to the form")} title={t("Add files (or paste, or drop them on the box)")} onClick={() => fileIn.current?.click()}>
         <IconAttach />
       </button>
       <input

@@ -1,5 +1,6 @@
 import type { Ms, WorkerMeta } from "../api/types";
 import { minutesLeft, tok } from "./format";
+import { t } from "../lang";
 
 const LATEST: Record<string, string> = { opus: "5.6", sonnet: "5.6", haiku: "5.5", fable: "5.2" };
 
@@ -31,9 +32,9 @@ export function pctLevel(pct: number): PctLevel {
 export const contextPct = (meta: WorkerMeta | undefined): number | null => (meta?.ctx_pct == null ? null : Math.round(meta.ctx_pct));
 
 export function contextLine(meta: WorkerMeta): string {
-  if (meta.ctx_used <= 0) return "size known after the next reply";
+  if (meta.ctx_used <= 0) return t("size known after the next reply");
   const pct = contextPct(meta);
-  return `${tok(meta.ctx_used)} tokens${pct === null ? "" : `, ${pct}% used`}`;
+  return pct === null ? t("{n} tokens", { n: tok(meta.ctx_used) }) : t("{n} tokens, {pct}% used", { n: tok(meta.ctx_used), pct });
 }
 
 export interface ChipView {
@@ -70,26 +71,28 @@ export function cacheLife(meta: WorkerMeta | undefined, now: number): CacheLife 
 }
 
 export function keptNote(life: CacheLife): string {
-  return life.keptUntil ? `, Nier keeps it warm until ${clock(life.keptUntil)}` : "";
+  return life.keptUntil ? t(", Nier keeps it warm until {time}", { time: clock(life.keptUntil) }) : "";
 }
 
 export function keptShort(life: CacheLife): string {
-  return life.keptUntil ? ` (kept to ${clock(life.keptUntil)})` : "";
+  return life.keptUntil ? t(" (kept to {time})", { time: clock(life.keptUntil) }) : "";
 }
 
 export function cacheLine(meta: WorkerMeta, now: number): string {
-  const line = cacheState(meta, now);
-  return meta.warm_unknown && line !== "cache cold" ? `${line}, not kept warm: limits unknown` : line;
+  const line = warmState(meta, now);
+  if (line === null) return t("cache cold");
+  return meta.warm_unknown ? t("{line}, not kept warm: limits unknown", { line }) : line;
 }
 
-function cacheState(meta: WorkerMeta, now: number): string {
+/** What the warm cache says, `null` once it is cold. */
+function warmState(meta: WorkerMeta, now: number): string | null {
   const life = cacheLife(meta, now);
-  if (life === null) return "cache cold";
-  if (life) return `cache warm, ${minutesLeft(life.left)}${keptNote(life)}`;
-  if (!meta.cache_warm) return "cache cold";
-  if (!meta.cache_expires_at) return "cache warm";
+  if (life === null) return null;
+  if (life) return t("cache warm, {left}", { left: minutesLeft(life.left) + keptNote(life) });
+  if (!meta.cache_warm) return null;
+  if (!meta.cache_expires_at) return t("cache warm");
   const left = Math.max(0, Math.round((toMs(meta.cache_expires_at) - now) / 60000));
-  return left > 0 ? `cache warm, ${minutesLeft(left)}` : "cache warm";
+  return left > 0 ? t("cache warm, {left}", { left: minutesLeft(left) }) : t("cache warm");
 }
 
 export function modelMatches(topicModel: string | null | undefined, option: string | null): boolean {
@@ -97,7 +100,7 @@ export function modelMatches(topicModel: string | null | undefined, option: stri
 }
 
 export function appliesNote(applies: string): string {
-  if (applies === "after_turn") return "applies after this turn";
-  if (applies === "next_start") return "applies at the next start";
+  if (applies === "after_turn") return t("applies after this turn");
+  if (applies === "next_start") return t("applies at the next start");
   return "";
 }

@@ -1,7 +1,9 @@
+import { isMac, keyLabel } from "../logic/os";
 import { setModal, showSort } from "../store/actions";
 import { Modal } from "./Primitives";
+import { type PlainKey, t } from "../lang";
 
-const NIER: [string, string][] = [
+const NIER: [string, PlainKey][] = [
   ["Any key", "A character typed anywhere goes to the message box, Ctrl V too"],
   ["Alt 1 - 0", "Jump to slot 1-10 (0 is 10) from anywhere; an empty slot opens the switcher"],
   ["Alt Shift 1 - 0", "The same for slots 11-20"],
@@ -21,7 +23,7 @@ const NIER: [string, string][] = [
   ["Alt P", "Model, effort and context menu. Also /model, /effort, /context"],
 ];
 
-const CC: [string, string][] = [
+const CC: [string, PlainKey][] = [
   ["Enter", "Send. Shift+Enter adds a line"],
   ["Ctrl Z, Ctrl Shift Z", "In the box: undo and redo, pastes and cleared text included (Ctrl Y redoes too)"],
   ["Ctrl Enter", "Send now, into the running turn. In an empty box: send the queued messages now"],
@@ -46,58 +48,59 @@ const CC: [string, string][] = [
   ["Ctrl B", "Send the running command to the background"],
 ];
 
+/** Only the combos whose keys have a French name are in the catalogue; t() hands the others back as they are. */
+const keyName = (k: string) => t(k as PlainKey);
+
 export function Help() {
   const close = () => setModal(null);
+  const mac = isMac();
+  const rows = (list: [string, PlainKey][]) =>
+    list.map(([k, what]) => (
+      <div className="kr" key={k}>
+        <kbd>{keyLabel(keyName(k), mac)}</kbd>
+        <span>{keyLabel(t(what), mac)}</span>
+      </div>
+    ));
   return (
     <Modal id="help" onClose={close}>
       <div className="mbox">
         <div className="help">
           <h2>Nier</h2>
-          {NIER.map(([k, t]) => (
-            <div className="kr" key={k}>
-              <kbd>{k}</kbd>
-              <span>{t}</span>
-            </div>
-          ))}
+          {rows(NIER)}
           <div className="kr">
             <button type="button" className="lnk" id="helpSort" onClick={showSort}>
-              Sort topics
+              {t("Sort topics")}
             </button>
-            <span>Review the sort proposals: areas, threads, tasks, archive, merges, renames</span>
+            <span>{t("Review the sort proposals: areas, threads, tasks, archive, merges, renames")}</span>
           </div>
-          <h2>Slot marks</h2>
+          <h2>{t("Slot marks")}</h2>
           <div className="kr">
             <span className="lg">
               <i className="dot" />
             </span>
-            <span>Blocked on you (amber)</span>
+            <span>{t("Blocked on you (amber)")}</span>
           </div>
           <div className="kr">
             <span className="lg">
               <i className="spin" />
             </span>
-            <span>Working</span>
+            <span>{t("Working##mark")}</span>
           </div>
           <div className="kr">
             <span className="lg">
               <i className="dot new" />
             </span>
-            <span>New reply (blue): the agent finished and waits for your next message; the slot name turns bold</span>
+            <span>{t("New reply (blue): the agent finished and waits for your next message; the slot name turns bold")}</span>
           </div>
           <div className="kr">
             <span className="lg">
               <i className="idl" />
             </span>
-            <span>Idle: no mark</span>
+            <span>{t("Idle: no mark")}</span>
           </div>
-          <p>Amber means it needs you, green means it succeeded, red means it failed.</p>
-          <h2>Same as Claude Code</h2>
-          {CC.map(([k, t]) => (
-            <div className="kr" key={k}>
-              <kbd>{k}</kbd>
-              <span>{t}</span>
-            </div>
-          ))}
+          <p>{t("Amber means it needs you, green means it succeeded, red means it failed.")}</p>
+          <h2>{t("Same as Claude Code")}</h2>
+          {rows(CC)}
         </div>
       </div>
     </Modal>

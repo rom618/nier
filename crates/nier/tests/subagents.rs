@@ -178,3 +178,32 @@ async fn a_worker_whose_thread_row_is_gone_counts_zero_without_failing_the_snaps
     assert_eq!(snap[t.to_string()]["bg"], 0);
     assert_eq!(snap[other.to_string()]["bg"], 0);
 }
+
+#[tokio::test]
+async fn an_agent_answered_by_a_plugin_has_the_engine_of_the_settings_or_none() {
+    let mut env = common::env().await;
+    let t = env.new_thread("job").await;
+    env.call("POST", &format!("/api/threads/{t}/messages"), Some(json!({"text": "hi"}))).await;
+    env.wait_events(t, 2).await;
+    let folder = env.topic_folder("job").await;
+    let sub = nier::engine::claude_code::subagents::subagents_dir(&env.state.config.claude_projects_dir, &folder, "session-nier-1");
+    std::fs::create_dir_all(&sub).unwrap();
+    for (agent, id) in [("hooked", "msg_hook_1"), ("plain", "msg_1")] {
+        let answer = json!({"type": "assistant", "uuid": "a1", "timestamp": "2026-11-30T10:00:04.000Z", "message": {"id": id, "model": "haiku", "content": [{"type": "text", "text": "ok"}], "usage": {"input_tokens": 1, "output_tokens": 2}}});
+        std::fs::write(sub.join(format!("agent-{agent}.jsonl")), format!("{answer}\n")).unwrap();
+        std::fs::write(sub.join(format!("agent-{agent}.meta.json")), json!({"agentType": "x:large", "model": "haiku"}).to_string()).unwrap();
+    }
+    async fn told(env: &common::Env, t: i64) -> Vec<(String, String, String)> {
+        let (s, list) = env.call("GET", &format!("/api/threads/{t}/subagents"), None).await;
+        assert_eq!(s, 200, "{list}");
+        let text = |a: &serde_json::Value, key: &str| a[key].as_str().unwrap().to_string();
+        let mut told: Vec<_> = list.as_array().unwrap().iter().map(|a| (text(a, "id"), text(a, "engine"), text(a, "model"))).collect();
+        told.sort();
+        told
+    }
+    let row = |agent: &str, engine: &str, model: &str| (format!("{t}-{agent}"), engine.to_string(), model.to_string());
+    assert_eq!(told(&env, t).await, [row("hooked", "", "large"), row("plain", "claude-code", "haiku")]);
+    let settings = json!({"settings": {"subagents.plugin_engines": {"large": "agy"}}});
+    env.state.agent_rules = std::sync::Arc::new(nier::services::agent_rules::parse(&settings.to_string()).unwrap());
+    assert_eq!(told(&env, t).await, [row("hooked", "agy", "large"), row("plain", "claude-code", "haiku")]);
+}

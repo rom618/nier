@@ -3,12 +3,29 @@ import type * as G from "./schema.gen";
 export type Ms = number;
 type With<T, N> = Omit<T, keyof N> & N;
 
+export type UpdatePrompt = G.UpdatePromptView;
+export type UpdateRun = G.UpdateRunView;
+export type UpdateRow = G.UpdateRow;
+export type UpdateChange = G.UpdateChange;
+export type UpdateCount = G.UpdateCount;
+export type UpdateUndo = G.UpdateUndoOut;
+export type UpdateRefusal = G.UpdateRefusal;
+export type UpdateChanger = G.UpdateChanger;
+export type UpdateChoice = G.UpdateChoice;
 export type HealthOut = G.HealthOut;
 export type BootHealthOut = G.BootHealthOut;
 export type BootStep = G.BootStep;
 export type PhoneRow = G.PhoneRow;
 export type PairView = G.PairView;
 export type PhonesView = G.PhonesView;
+export type ListenerView = G.ListenerView;
+export type ListenerIn = G.ListenerIn;
+export type ListenerStatus = G.Status;
+export type ListenerSwitch = G.Switch;
+export type HookCheck = G.HookCheck;
+export type SignalRow = G.SignalRow;
+export type SecretOut = G.SecretOut;
+export type HookAddressOut = G.HookAddressOut;
 export type HealthPhase = G.HealthPhase;
 export type UpdatePhase = G.Phase;
 export type UpdateState = G.UpdateState;
@@ -82,13 +99,13 @@ export type Delivery = "sending" | "queued" | "delivered" | "failed";
 export interface UserTextBody { text: string; shell?: boolean; queued?: boolean; sent_text?: string; delivery?: Delivery; error?: string; }
 export interface AssistantTextBody { text: string; }
 export interface ToolCallBody { call_id: string; name: string; arg: string; agent?: boolean; }
-export interface ToolResultBody { call_id: string; res: string; out: string; ok: boolean; }
+export interface ToolResultBody { call_id: string; res: string; out: string; ok: boolean; counted?: boolean; }
 export interface ShellOutputBody { stdout: string; stderr: string; cwd: string | null; }
 export interface OpenTarget { topic_id: number; topic: string; thread_id?: number; thread?: string; event_id?: number; }
 export interface ChipBody { text: string; link?: string; open?: OpenTarget; }
-export interface SystemBody { text: string; }
-export interface MarkerBody { kind: string; text: string; session_id?: string | null; context_tokens?: number | null; engine?: string | null; }
-export interface ResultsItem { id: number; line: string; script_failed?: boolean; sudo?: boolean; }
+export interface SystemBody { text: string; said?: Said; outage?: { from: number; to: number }; }
+export interface MarkerBody { kind: string; text: string; said?: Said; session_id?: string | null; context_tokens?: number | null; engine?: string | null; }
+export interface ResultsItem { id: number; line: string; said?: Said; script_failed?: boolean; sudo?: boolean; }
 export interface ResultsBody { text: string; items: ResultsItem[]; also?: string; }
 export interface FlowBody { item_id: number; line: string; state: "sent" | "pending"; fail?: boolean; log?: string[]; }
 
@@ -138,7 +155,8 @@ export type SplitPartIn = G.SplitPart;
 export type SplitOut = G.SplitOut;
 export type ChatOut = G.ChatOut;
 
-export interface ItemPreview { summary: string; }
+export type Said = G.Said;
+export interface ItemPreview { summary: string; said?: Said; }
 
 export type Item = With<
   G.ItemView,
@@ -153,6 +171,7 @@ export type Item = With<
     topic_closed?: boolean;
     questions?: AskQuestion[] | null;
     form?: FormPart;
+    en?: { text: string; short: string; line: string | undefined };
   }
 >;
 
@@ -206,6 +225,8 @@ export type StreamMessage =
   | { type: "lagged"; data: number }
   | { type: "slots"; data: SlotsView }
   | { type: "topics"; data: Record<string, never> }
+  | { type: "rules"; data: Record<string, never> }
+  | { type: "listeners"; data: { topic_id: number } }
   | { type: "visit"; data: { thread_id: number; read_at: number } }
   | { type: "phone"; data: { name: string } }
   | { type: "held"; data: { thread_id: number; items: Held[] } }
@@ -224,12 +245,12 @@ export type AccountState = G.AccountState;
 export type OutReason = G.OutReason;
 export type OutAccount = Nulls<G.OutAccount>;
 export type AccountUsage = With<Nulls<G.AccountUsage>, { windows: LimitWindow[] }>;
-export type EngineUsage = With<Nulls<G.EngineUsage>, { accounts: AccountUsage[]; pool: PoolFamily | null; out: OutAccount[] }>;
+export type EngineUsage = With<Nulls<G.EngineUsage>, { why_said?: Said | null; accounts: AccountUsage[]; pool: PoolFamily | null; out: OutAccount[] }>;
 export type UsageView = With<G.UsageView, { engines: EngineUsage[] }>;
 type Counted = { tokens?: number | null; cache_read_tokens?: number | null };
 export type StatsModel = With<Nulls<G.StatsModel>, Counted>;
 export type StatsDayTopic = With<Nulls<G.StatsDayTopic>, Counted>;
-export type StatsOutside = Nulls<G.StatsOutside>;
+export type StatsOutside = With<Nulls<G.StatsOutside>, { hint_said?: Said | null }>;
 export type StatsPlan = Nulls<G.StatsPlan>;
 export type StatsAccountUse = With<Nulls<G.StatsAccountUse>, { plan: StatsPlan | null }>;
 export type StatsShared = With<G.StatsShared, { forecast: PoolForecast | null; why: string | null }>;
@@ -274,5 +295,6 @@ export type OptionIn = G.OptionIn;
 export type ToldRule = G.ToldRule;
 export type ToldRules = G.ToldRules;
 export type ToldIn = G.ToldIn;
+export type RepoView = G.RepoView;
 export type PlanPrice = G.PlanPrice;
 export type PlanPriceIn = G.PlanPriceIn;

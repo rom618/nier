@@ -5,6 +5,7 @@ import { useCurrent, useCurrentEvents } from "../store/selectors";
 import { useStore } from "../store/store";
 
 import { Btn, Modal } from "./Primitives";
+import { t, tn } from "../lang";
 
 const fill = (text: string) => {
   setModal(null);
@@ -25,8 +26,8 @@ export function HistorySearch() {
           ref={input}
           id="hsq"
           type="search"
-          placeholder="Search message history"
-          aria-label="Search history"
+          placeholder={t("Search message history")}
+          aria-label={t("Search history")}
           autoComplete="off"
           value={q}
           onChange={(e) => setQ(e.target.value)}
@@ -42,7 +43,7 @@ export function HistorySearch() {
               </button>
             ))
           ) : (
-            <div className="swg">No match</div>
+            <div className="swg">{t("No match")}</div>
           )}
         </div>
       </div>
@@ -63,8 +64,8 @@ export function Rewind() {
     if (out) setPick({ target, hidden: out.hidden });
   };
   useEffect(() => {
-    const t = start === null ? undefined : targets.find((x) => x.id === start);
-    if (t) void choose(t);
+    const wanted = start === null ? undefined : targets.find((x) => x.id === start);
+    if (wanted) void choose(wanted);
   }, [start]);
   const restore = async () => {
     if (!pick) return;
@@ -77,32 +78,32 @@ export function Rewind() {
     <Modal id="rw" onClose={() => setModal(null)}>
       <div className="mbox">
         <div className="swg" style={{ padding: "var(--space-4) var(--space-5) 0" }}>
-          Rewind to a message
+          {t("Rewind to a message")}
         </div>
         {pick ? (
           <div className="rwc" id="rwc">
             <p className="rwq">{pick.target.text}</p>
             <p>
-              Restore the conversation to before this message ({pick.hidden} later message{pick.hidden === 1 ? "" : "s"} leave it)
+              {tn(pick.hidden, "Restore the conversation to before this message ({n} later message leave it)", "Restore the conversation to before this message ({n} later messages leave it)")}
             </p>
             <div className="rwb">
               <Btn variant="primary" loading={busy} onClick={() => void restore()}>
-                Restore
+                {t("Restore")}
               </Btn>
-              {!pick.target.app && <Btn onClick={() => fill(pick.target.text)}>Copy to box</Btn>}
-              <Btn onClick={() => setPick(null)}>Never mind</Btn>
+              {!pick.target.app && <Btn onClick={() => fill(pick.target.text)}>{t("Copy to box")}</Btn>}
+              <Btn onClick={() => setPick(null)}>{t("Never mind")}</Btn>
             </div>
           </div>
         ) : (
           <div className="swres" id="rwres">
             {targets.length ? (
-              targets.map((t) => (
-                <button key={t.id} className="swopen hsr" disabled={busy} onClick={() => void choose(t)}>
-                  <span>{t.text}</span>
+              targets.map((target) => (
+                <button key={target.id} className="swopen hsr" disabled={busy} onClick={() => void choose(target)}>
+                  <span>{target.text}</span>
                 </button>
               ))
             ) : (
-              <div className="swg">Nothing to rewind to</div>
+              <div className="swg">{t("Nothing to rewind to")}</div>
             )}
           </div>
         )}
@@ -129,15 +130,15 @@ export function RenameThread() {
   return (
     <Modal id="rnt" onClose={() => setModal(null)}>
       <div className="mbox info">
-        <div className="swg">Rename thread, {cur.topic.name}</div>
+        <div className="swg">{t("Rename thread, {name}", { name: cur.topic.name })}</div>
         <div className="ibody">
           <label>
-            Title
+            {t("Title")}
             <input
               ref={input}
               id="rntTitle"
               value={title}
-              aria-label="Thread title"
+              aria-label={t("Thread title")}
               maxLength={100}
               onChange={(e) => setTitle(e.target.value)}
               onKeyDown={(e) => {
@@ -149,10 +150,10 @@ export function RenameThread() {
         </div>
         <div className="acts iacts">
           <Btn small variant="ghost" onClick={() => setModal(null)}>
-            Cancel
+            {t("Cancel")}
           </Btn>
           <Btn small variant="primary" id="rntSave" disabled={!title.trim()} loading={busy} onClick={() => void save()}>
-            Rename
+            {t("Rename")}
           </Btn>
         </div>
       </div>

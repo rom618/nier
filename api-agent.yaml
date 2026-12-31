@@ -1140,6 +1140,46 @@ routes:
     '401': no key, or a wrong key
     '404': topic, row or file not found
     '409': 'a later change on the same topic stands: undo that one first'
+- id: update.left
+  method: GET
+  path: /api/agent/update/left
+  does: the rows of your update run not yet settled, with the kinds you may change
+  when: 'you run an update: at the start, after each change, and before you say you are done'
+  params: {}
+  body: null
+  destructive: false
+  answer:
+    run: 3
+    prompt: later-sort
+    may_change:
+    - tasks
+    total: 14
+    reviewed: 1
+    left:
+    - subject: item
+      id: 40
+      label: check the backup
+      topic_id: 12
+  errors:
+    '401': no key, or a wrong key
+- id: update.reviewed
+  method: POST
+  path: /api/agent/update/reviewed
+  does: leave one row of your update run as it is, with a reason of 1 to 300 characters the user reads; again replaces the reason
+  when: a row must not be changed
+  params: {}
+  body:
+    dry_run: true runs every check and answers the plan (empty when nothing would change) without writing; default false
+    id: 'required: row id'
+    reason: 'required: why'
+    subject: 'required: item or topic'
+  destructive: false
+  answer:
+    left: 3
+  errors:
+    '400': bad input
+    '401': no key, or a wrong key
+    '403': a read key on a write, or an item agents may not change (imported TODO line)
 - id: usage.get
   method: GET
   path: /api/agent/usage

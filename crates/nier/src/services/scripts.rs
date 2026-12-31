@@ -1,3 +1,6 @@
+use axum::http::StatusCode;
+use crate::util::said::said;
+use crate::util::said::shown;
 use crate::AppState;
 use crate::db::items::{self as q, FailedRun, ItemRow};
 use crate::db::now_ms;
@@ -76,7 +79,7 @@ pub fn log_path_for(script: &Path) -> PathBuf {
 pub async fn run(state: &AppState, item_id: i64) -> ServiceResult<ItemView> {
     let item = q::get(&state.pool, item_id).await?.ok_or(ServiceError::NotFound)?;
     if item.kind != "script" {
-        return Err(ServiceError::BadRequest("only script items can run".into()));
+        return Err(ServiceError::BadRequest(shown!("only script items can run").into()));
     }
     let again = match (item.state.as_str(), item.run_state.as_deref()) {
         ("open", run) if run != Some("running") => None,
@@ -85,18 +88,18 @@ pub async fn run(state: &AppState, item_id: i64) -> ServiceResult<ItemView> {
     };
     let cmd = PathBuf::from(item.cmd.clone().unwrap_or_default());
     if !cmd.is_absolute() {
-        return Err(ServiceError::BadRequest("the script path is not absolute".into()));
+        return Err(ServiceError::BadRequest(shown!("the script path is not absolute").into()));
     }
     crate::services::topic_files::check_script_path(&cmd)?;
     if !cmd.is_file() {
         if again.is_some() {
-            return Err(ServiceError::Conflict("the script file no longer exists; ask the agent for a new one".into()));
+            return Err(ServiceError::Conflict(shown!("the script file no longer exists; ask the agent for a new one").into()));
         }
         let note = format!("its script {} no longer exists; do not run it, make it again if it is still needed", cmd.display());
         return crate::services::item_actions::dismiss_script(state, item, note).await;
     }
     if item.sudo && !state.config.polkit_agent.unwrap_or_else(shell::elevation_available) {
-        return Err(ServiceError::Conflict("no polkit authentication agent runs in this session; run the script in a terminal with sudo".into()));
+        return Err(ServiceError::Conflict(shell::NO_ELEVATION.into()));
     }
     let (run, log) = claim(state, &item, log_path_for(&cmd), again).await?;
     let view = items::publish(state, q::get(&state.pool, item_id).await?.ok_or(ServiceError::NotFound)?).await?;
@@ -106,7 +109,7 @@ pub async fn run(state: &AppState, item_id: i64) -> ServiceResult<ItemView> {
 }
 
 fn taken() -> ServiceError {
-    ServiceError::Conflict("script already ran or is running".into())
+    ServiceError::Conflict(shown!("script already ran or is running").into())
 }
 
 fn failed_run(item: &ItemRow) -> FailedRun {
@@ -114,10 +117,10 @@ fn failed_run(item: &ItemRow) -> FailedRun {
 }
 
 async fn claim(state: &AppState, item: &ItemRow, log_path: PathBuf, again: Option<FailedRun>) -> ServiceResult<(Run, std::fs::File)> {
-    let unwritable = |e| ServiceError::Conflict(format!("cannot write the log beside the script: {e}"));
+    let unwritable = |e: std::io::Error| ServiceError::Told(StatusCode::CONFLICT, said!("cannot write the log beside the script: {e}", e = e.to_string()));
     let log = std::fs::OpenOptions::new().create(true).append(true).open(&log_path).map_err(unwritable)?;
     let dir = runs_dir(state);
-    std::fs::create_dir_all(&dir).map_err(|e| ServiceError::Conflict(format!("cannot keep the run in Nier's state folder: {e}")))?;
+    std::fs::create_dir_all(&dir).map_err(|e| ServiceError::Told(StatusCode::CONFLICT, said!("cannot keep the run in Nier's state folder: {e}", e = e.to_string())))?;
     let file = dir.join(format!("{}-{}.run", item.id, now_ms()));
     let run = Run { item_id: item.id, file, log: log_path, sudo: item.sudo, again };
     let path = run.log.to_string_lossy();

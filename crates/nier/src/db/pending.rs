@@ -87,6 +87,12 @@ pub async fn claim_early(pool: &Pool, id: i64) -> Result<bool, DbError> {
     Ok(r.rows_affected() == 1)
 }
 
+/// The answers went to the agent as a message: a hook that comes back must not give them again.
+pub async fn set_sent_as_message(pool: &Pool, id: i64) -> Result<(), DbError> {
+    sqlx::query("UPDATE pending SET answer_json = json_set(answer_json, '$.sent_as_message', json('true')) WHERE id = ?").bind(id).execute(pool).await?;
+    Ok(())
+}
+
 pub async fn set_preface(pool: &Pool, id: i64, text: &str) -> Result<bool, DbError> {
     let r = sqlx::query("UPDATE pending SET payload_json = json_set(payload_json, '$.preface', ?) WHERE id = ? AND answered IS NULL").bind(text).bind(id).execute(pool).await?;
     Ok(r.rows_affected() > 0)

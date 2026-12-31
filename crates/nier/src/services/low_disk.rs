@@ -1,3 +1,5 @@
+use crate::util::said::shown;
+use crate::util::said::said;
 use crate::AppState;
 use crate::db::items::{self as items_q, By, NewItem, Owner};
 use crate::db::{now_ms, topics as topics_q};
@@ -436,7 +438,7 @@ impl<L: Fn() -> F, F: Future<Output = ServiceResult<BTreeSet<i64>>>> Pass<'_, L>
 
 async fn close_warnings(state: &AppState) -> ServiceResult<()> {
     for row in items_q::open_named_prefix(&state.pool, WARNING).await? {
-        items_q::close(&state.pool, row.id, "disk space is back", false, By::Nier, now_ms()).await?;
+        items_q::close(&state.pool, row.id, shown!("disk space is back"), false, By::Nier, now_ms()).await?;
         if let Some(row) = items_q::get(&state.pool, row.id).await? {
             items::publish(state, row).await?;
         }
@@ -456,13 +458,20 @@ async fn warn_person<L: Fn() -> F, F: Future<Output = ServiceResult<BTreeSet<i64
         }
         let size = pass.size(&c).await?;
         let user = if h.pid == 0 { h.comm.clone() } else { format!("{} (pid {})", h.comm, h.pid) };
-        let text = format!(
-            "Disk almost full ({:.1} GB left): Nier did not delete {} ({:.1} GB) because {user} is using it. Stop that build or delete the folder.",
-            pass.report.free_before.saturating_add(pass.report.freed) as f64 / GIB,
-            c.path.strip_prefix(&pass.scratch).unwrap_or(&c.path).display(),
-            size as f64 / GIB,
+        let mut said = said!(
+            "Disk almost full ({left} GB left): Nier did not delete {path} ({size} GB) because {user} is using it. Stop that build or delete the folder.",
+            left = format!("{:.1}", pass.report.free_before.saturating_add(pass.report.freed) as f64 / GIB),
+            path = c.path.strip_prefix(&pass.scratch).unwrap_or(&c.path).display().to_string(),
+            size = format!("{:.1}", size as f64 / GIB),
+            user = user,
         );
-        let n = NewItem { kind: "later".into(), short: items::short_of(&text), text, topic_id: Some(topic_id), name: Some(name), owner: Owner::Person, ..Default::default() };
+        // The window writes numbers its own way, so they travel as numbers.
+        for gigabytes in ["left", "size"] {
+            let number = said.args[gigabytes].as_str().and_then(|g| g.parse::<f64>().ok());
+            said.args.insert(gigabytes.into(), serde_json::json!(number));
+        }
+        let text = said.text.clone();
+        let n = NewItem { kind: "later".into(), short: items::short_of(&text), text, topic_id: Some(topic_id), name: Some(name), owner: Owner::Person, said: Some(said), ..Default::default() };
         items::create(state, n).await?;
     }
     Ok(())

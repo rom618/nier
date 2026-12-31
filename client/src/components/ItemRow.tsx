@@ -4,18 +4,28 @@ import { ageStr, minutesSince } from "../logic/format";
 import { progressTitle } from "../logic/tasks";
 import { letterKeys } from "../logic/keys";
 import { answerText, answeredThereOnly, pickText, rowChoices, waitingToSend } from "../logic/outbox";
+import { isUpdateCard } from "../logic/updates";
 import { kindTarget, scriptLabel, sourceLabel } from "../logic/topics";
+import { listenerProposal } from "../logic/listeners";
 import { dismissItem, openThread, openWaitItem, pickItem, removeRow, runScript, setRail, toggleOpenItem, unpick } from "../store/actions";
 import { RunAgain } from "./RunAgain";
 import { set, useStore } from "../store/store";
 import { adminWordsOf } from "../store/selectors";
 import { Chev, LinkBtn, useMobile } from "./Primitives";
 import { KindIcon } from "./Icon";
+import { ListenerCard } from "./ListenerCard";
 import { ProposalPreview } from "./ProposalPreview";
 import { ScriptText } from "./ScriptText";
 import { ProgressBars, TaskMark } from "./TaskMarks";
+import { type Key, type PlainKey, t as tr, known } from "../lang";
 
 const INLINE = ["check", "decision", "proposal", "later"];
+const KIND_SENTENCE: Record<string, Extract<Key, `Accept makes the topic ${string}`>> = {
+  area: "Accept makes the topic {name} an area",
+  task: "Accept makes the topic {name} a task",
+  general: "Accept makes the topic {name} a general",
+};
+const KIND_WORD: Record<string, PlainKey> = { area: "area##kind", task: "task##kind", general: "general##kind" };
 const inlineOk = (t: Item) => INLINE.includes(t.kind) && (t.text || "").length <= 34;
 
 function Choices({ item, onPick }: { item: Item; onPick: (i: number) => void }) {
@@ -62,18 +72,19 @@ export function ItemRow({ item, now, task }: { item: Item; now: number; task?: {
   const short = inlineOk(item);
   const waiting = waitingToSend(item);
   const wait = item.blocking && !pick;
-  const there = answeredThereOnly(item) && !pick && !waiting;
+  const there = (isUpdateCard(item) || answeredThereOnly(item)) && !pick && !waiting;
   const target = kindTarget(item);
+  const listener = listenerProposal(item);
   const commit = (i: number) => pickItem(item, i, noteRef.current?.value.trim() ?? "");
   const toggleNote = () => {
     set((s) => ({ noteOpenId: s.noteOpenId === item.id ? null : item.id }));
     setTimeout(() => noteRef.current?.focus(), 0);
   };
-  const note = noteOpen ? <input ref={noteRef} className="dnote" placeholder="Note" aria-label="Note" /> : null;
+  const note = noteOpen ? <input ref={noteRef} className="dnote" placeholder={tr("Note")} aria-label={tr("Note")} /> : null;
 
   return (
     <li className={cls} data-id={item.id} data-state={state} data-active={state === "run" ? String(task!.active) : undefined} title={task && progressTitle(task.line)}>
-      <div className="rr" data-act={wait || there ? "go" : "exp"} title={wait || there ? "Open the conversation it waits in" : undefined} onClick={(e) => {
+      <div className="rr" data-act={wait || there ? "go" : "exp"} title={wait || there ? tr("Open the conversation it waits in") : undefined} onClick={(e) => {
         if ((e.target as HTMLElement).closest("button,input")) return;
         if (!wait && !there) return toggleOpenItem(item.id);
         go();
@@ -83,12 +94,12 @@ export function ItemRow({ item, now, task }: { item: Item; now: number; task?: {
         </span>
         {waiting ? (
           <span className="rtx" title={plain}>
-            {answerText(item)}, waiting to be sent: {plain}
+            {tr("{answer}, waiting to be sent: {text}", { answer: answerText(item), text: plain })}
           </span>
         ) : pick ? (
           <>
-            <span className="rtx">chosen: {pickText(pick)}</span>
-            <LinkBtn onClick={() => unpick(item.id)}>Undo</LinkBtn>
+            <span className="rtx">{tr("chosen: {choice}", { choice: pickText(pick) })}</span>
+            <LinkBtn onClick={() => unpick(item.id)}>{tr("Undo")}</LinkBtn>
           </>
         ) : (
           <>
@@ -102,37 +113,37 @@ export function ItemRow({ item, now, task }: { item: Item; now: number; task?: {
               )}
             </span>
             {target && (
-              <span className="tag" data-kind-target={target.name} title={`Accept makes the topic ${target.name} a${target.kind === "area" ? "n" : ""} ${target.kind}`}>
-                {target.name} {"\u2192"} {target.kind}
+              <span className="tag" data-kind-target={target.name} title={tr(KIND_SENTENCE[target.kind], { name: target.name })}>
+                {target.name} {"\u2192"} {tr(KIND_WORD[target.kind])}
               </span>
             )}
             {item.wait && <span className={item.wait.due ? "tag act" : "tag"} data-wait>{item.wait.text}</span>}
-            {item.topic_closed && <span className="tag">topic closed</span>}
+            {item.topic_closed && <span className="tag">{tr("topic closed")}</span>}
             {open && item.source && (
               <span className="tag from" title={`${item.source.file}:${item.source.line}`}>
-                from {sourceLabel(item.source.file)}
+                {tr("from {name}", { name: sourceLabel(item.source.file) })}
               </span>
             )}
             {open && !item.run && !item.topic_closed && short && (
               <span className="ra">
-                {item.kind !== "later" && <LinkBtn onClick={toggleNote}>note</LinkBtn>}
+                {item.kind !== "later" && <LinkBtn onClick={toggleNote}>{tr("note")}</LinkBtn>}
                 <Choices item={item} onPick={commit} />
-                {item.kind === "later" && <LinkBtn data-act="dismiss" onClick={() => dismissItem(item.id)}>Dismiss</LinkBtn>}
+                {item.kind === "later" && <LinkBtn data-act="dismiss" onClick={() => dismissItem(item.id)}>{tr("Dismiss")}</LinkBtn>}
               </span>
             )}
             {task && (open || state === "run") && <ProgressBars line={task.line} />}
             {task?.line.note && open && <span className="tknote">{task.line.note}</span>}
-            <span className={`age${since >= 1440 ? " old" : ""}`} title={`waiting ${ageStr(since)}`}>
+            <span className={`age${since >= 1440 ? " old" : ""}`} title={tr("waiting {time}", { time: ageStr(since) })}>
               {ageStr(since)}
             </span>
             {item.topic_closed ? (
-              <LinkBtn onClick={() => dismissItem(item.id)}>Dismiss</LinkBtn>
+              <LinkBtn onClick={() => dismissItem(item.id)}>{tr("Dismiss")}</LinkBtn>
             ) : there ? (
               <LinkBtn data-act="openconv" onClick={go}>
-                Open
+                {tr("Open")}
               </LinkBtn>
             ) : wait ? (
-              <button type="button" className="chevb" data-act="exp" aria-label={open ? "Fold" : "Answer here"} title={open ? "Fold" : "Answer here"} aria-expanded={open} onClick={() => toggleOpenItem(item.id)}>
+              <button type="button" className="chevb" data-act="exp" aria-label={open ? tr("Fold") : tr("Answer here")} title={open ? tr("Fold") : tr("Answer here")} aria-expanded={open} onClick={() => toggleOpenItem(item.id)}>
                 <Chev open={open} />
               </button>
             ) : (
@@ -141,9 +152,9 @@ export function ItemRow({ item, now, task }: { item: Item; now: number; task?: {
           </>
         )}
       </div>
-      {item.run && <pre className="out"><span>{item.run.lines.slice(-4).join("\n") || "starting..."}</span></pre>}
+      {item.run && <pre className="out"><span>{item.run.lines.slice(-4).join("\n") || tr("starting...")}</span></pre>}
       {runNote && <div className="fst rx">{runNote}</div>}
-      {item.kind === "proposal" && open && !pick && !item.run && !item.topic_closed && <ProposalPreview item={item} />}
+      {item.kind === "proposal" && open && !pick && !item.run && !item.topic_closed && (listener ? <ListenerCard item={item} proposal={listener} /> : <ProposalPreview item={item} />)}
       {!item.run && open && !pick && !item.topic_closed && (
         <Controls item={item} short={short} note={note} toggleNote={toggleNote} commit={commit} />
       )}
@@ -159,10 +170,10 @@ function Controls({ item, short, note, toggleNote, commit }: { item: Item; short
       <div className="rx">
         {view && <ScriptText item={item} />}
         <div className="acts">
-          <LinkBtn onClick={() => set((s) => ({ viewScriptId: s.viewScriptId === item.id ? null : item.id }))}>view script</LinkBtn>
-          <LinkBtn data-act="dismiss" onClick={() => dismissItem(item.id)}>Not now</LinkBtn>
+          <LinkBtn onClick={() => set((s) => ({ viewScriptId: s.viewScriptId === item.id ? null : item.id }))}>{tr("view script")}</LinkBtn>
+          <LinkBtn data-act="dismiss" onClick={() => dismissItem(item.id)}>{tr("Not now")}</LinkBtn>
           <button type="button" className="btn sm" data-act="run" data-k="r" onClick={() => void runScript(item)}>
-            {item.sudo ? admin.run : "Run"}
+            {item.sudo ? tr(admin.run) : tr("Run")}
           </button>
         </div>
       </div>
@@ -173,9 +184,9 @@ function Controls({ item, short, note, toggleNote, commit }: { item: Item; short
     return (
       <div className="rx">
         <div className="acts end">
-          {item.kind !== "later" && <LinkBtn onClick={toggleNote}>note</LinkBtn>}
+          {item.kind !== "later" && <LinkBtn onClick={toggleNote}>{tr("note")}</LinkBtn>}
           <Choices item={item} onPick={commit} />
-          {item.kind === "later" && <LinkBtn data-act="dismiss" onClick={() => dismissItem(item.id)}>Dismiss</LinkBtn>}
+          {item.kind === "later" && <LinkBtn data-act="dismiss" onClick={() => dismissItem(item.id)}>{tr("Dismiss")}</LinkBtn>}
         </div>
         {note}
       </div>
@@ -186,7 +197,7 @@ function Controls({ item, short, note, toggleNote, commit }: { item: Item; short
       {item.kind === "permission" && <pre className="cmd">{item.cmd}</pre>}
       <div className="acts">
         <Choices item={item} onPick={commit} />
-        <LinkBtn onClick={toggleNote}>note</LinkBtn>
+        <LinkBtn onClick={toggleNote}>{tr("note")}</LinkBtn>
       </div>
       {note}
     </div>
@@ -206,7 +217,7 @@ function FailedScript({ item }: { item: Item }) {
         <span className="rtx" title={`${label.name} ${label.what}`.trim()}>
           <b>{label.name}</b> {label.what}
         </span>
-        <span className="tag bad">{code === null || code === undefined ? "failed" : `failed (exit ${code})`}</span>
+        <span className="tag bad">{code === null || code === undefined ? tr("failed") : tr("failed (exit {code})", { code })}</span>
       </div>
       <pre className="out bad">{item.closed!.log.slice(-4).join("\n")}</pre>
       <div className="acts">
@@ -218,10 +229,10 @@ function FailedScript({ item }: { item: Item }) {
             if (mobile) setRail(false);
           }}
         >
-          Open conversation
+          {tr("Open conversation")}
         </LinkBtn>
         <LinkBtn data-act="remove" onClick={() => removeRow(item.id)}>
-          Remove
+          {tr("Remove")}
         </LinkBtn>
       </div>
     </li>
@@ -235,8 +246,8 @@ function ClosedRow({ item }: { item: Item }) {
     <li className={`ri closed${f.fail ? " blk" : ""}`} data-id={item.id}>
       <div className="rr">
         <span className="ki">{f.fail ? <span className="bad">{"\u2715"}</span> : <span className="okc">{"\u2713"}</span>}</span>
-        <span className={`rtx${f.fail ? " bad" : ""}`}>{f.line}</span>
-        <span className="age">{f.fail ? "" : "sent"}</span>
+        <span className={`rtx${f.fail ? " bad" : ""}`}>{known(f.line)}</span>
+        <span className="age">{f.fail ? "" : tr("sent")}</span>
       </div>
       {f.fail && <pre className="out bad">{f.log.slice(-3).join("\n")}</pre>}
     </li>

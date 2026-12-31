@@ -361,12 +361,14 @@ write_env() {
 }
 
 repoint_wants() {
-    local w target
+    local w target root
+    # systemd writes where links lead, which is not $DIR as written when the home folder is behind one.
+    root=$(realpath -m -- "$DIR")
     for w in "$UNIT_DIR"/*.wants/"$1"; do
         [ -L "$w" ] || continue
         target=$(readlink "$w")
         [ "$target" = "$UNIT_DIR/$1" ] && continue
-        [[ $target == "$DIR"/* ]] || continue
+        [[ $target == "$DIR"/* || $target == "$root"/* ]] || continue
         act "link $(short "$w") -> $(short "$UNIT_DIR/$1")" link_atomic "$UNIT_DIR/$1" "$w"
     done
 }

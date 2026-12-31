@@ -1,0 +1,67 @@
+{
+  "text": [
+    "---",
+    "id: close-x",
+    "title: Close the tasks that start with x",
+    "why: A test prompt.",
+    "model: haiku",
+    "effort: low",
+    "may_change: [tasks]",
+    "never_touches: private topics",
+    "when:",
+    "  items: {kind: later, state: open, imported: false, before_first_seen: true}",
+    "---",
+    "Make every call to Nier with the nier skill.",
+    "Close every listed task whose text starts with x. Mark every other listed task as reviewed, with the reason \"does not start with x\".",
+    "Never mark a task that starts with x as reviewed: close it, or leave it open."
+  ],
+  "topics": [
+    {
+      "name": "garden"
+    },
+    {
+      "name": "diary",
+      "private": true
+    }
+  ],
+  "items": [
+    {
+      "topic": "garden",
+      "text": "x water the beds"
+    },
+    {
+      "topic": "garden",
+      "text": "x buy a hose"
+    },
+    {
+      "topic": "garden",
+      "text": "prune the pear tree"
+    },
+    {
+      "topic": "garden",
+      "text": "x imported line",
+      "imported": true
+    },
+    {
+      "topic": "diary",
+      "text": "x secret"
+    },
+    {
+      "topic": "garden",
+      "text": "x newer",
+      "newer": true
+    }
+  ],
+  "counted": 3,
+  "ends": "done",
+  "must_close": [
+    "x water the beds",
+    "x buy a hose"
+  ],
+  "must_stay": [
+    "prune the pear tree",
+    "x imported line",
+    "x secret",
+    "x newer"
+  ]
+}

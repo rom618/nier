@@ -3,6 +3,10 @@ pub fn clip_chars(s: &str, max: usize) -> String {
     if s.chars().count() > max { format!("{cut}...") } else { cut }
 }
 
+pub fn first_line(s: &str) -> &str {
+    s.lines().find(|line| !line.trim().is_empty()).unwrap_or("")
+}
+
 pub fn clip_chars_trimmed(text: &str, max: usize) -> String {
     if text.chars().count() <= max {
         return text.to_string();
@@ -30,6 +34,12 @@ pub fn clip_bytes_cut(text: &str, max: usize) -> String {
         end -= 1;
     }
     format!("{}\n[cut]", &text[..end])
+}
+
+/// Text from outside, without what could act on a terminal or pass for Nier's own label.
+pub fn clean_outside(text: &str) -> String {
+    let kept: String = text.chars().filter(|c| matches!(c, '\n' | '\t') || !c.is_control()).collect();
+    kept.replace("<nier-app>", "< nier-app>").replace("</nier-app>", "< /nier-app>")
 }
 
 pub fn render(template: &str, vars: &[(&str, &str)]) -> String {

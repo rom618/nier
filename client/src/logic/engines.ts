@@ -1,6 +1,7 @@
 import type { CommandView, EngineView } from "../api/types";
 import { clock } from "./meta";
 import { tok } from "./format";
+import { known, t } from "../lang";
 
 export type Caps = ReadonlySet<string>;
 
@@ -27,7 +28,7 @@ export function isAuto(engines: Record<string, EngineView>, engine: string): boo
 }
 
 export function autoNotice(label: string): string {
-  return `${label} runs in Auto: nothing checks its commands, neither Nier nor the permission judge.`;
+  return t("{engine} runs in Auto: nothing checks its commands, neither Nier nor the permission judge.", { engine: label });
 }
 
 export function engineBadge(engines: Record<string, EngineView>, thread: { engine: string; model_effective?: string | null; effort_effective?: string | null }): { label: string; title: string } | null {
@@ -70,11 +71,11 @@ export function metaShown(caps: Caps): boolean {
 }
 
 export function swapLine(text: string, ts: number): string {
-  return `${text} at ${clock(ts)}`;
+  return t("{line} at {time}", { line: known(text), time: clock(ts) });
 }
 
 export function resumeLabel(tokens: number | null): string {
-  return tokens === null ? "Resume full context" : `Resume full context (~${tok(tokens)} tokens)`;
+  return tokens === null ? t("Resume full context") : t("Resume full context (~{n} tokens)", { n: tok(tokens) });
 }
 
 export function canResume(caps: Caps, sessionId: string | null, markerEngine: string | null | undefined, threadEngine: string | undefined): boolean {

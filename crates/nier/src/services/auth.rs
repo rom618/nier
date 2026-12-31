@@ -1,3 +1,4 @@
+use crate::util::said::shown;
 use crate::AppState;
 use crate::db::{now_ms, phones, sessions as q};
 use crate::error::{ServiceError, ServiceResult};
@@ -150,14 +151,14 @@ async fn phone_person(state: &AppState, key: &str) -> ServiceResult<Option<Perso
 }
 
 pub async fn sign_in(state: &AppState, code: &str) -> ServiceResult<String> {
-    let Some(user) = state.config.signin_user.as_deref() else { return Err(ServiceError::Forbidden("sign-in is off: NIER_SIGNIN_USER is not set".into())) };
+    let Some(user) = state.config.signin_user.as_deref() else { return Err(ServiceError::Forbidden(shown!("sign-in is off: NIER_SIGNIN_USER is not set").into())) };
     let redeemed = match state.signin.redeem(code).await {
         Ok(Some(r)) => r,
         Ok(None) => return Err(ServiceError::Unauthorized),
         Err(e) => return Err(ServiceError::Internal(format!("sso sign-in failed: {e}"))),
     };
     if redeemed.user != user {
-        return Err(ServiceError::Forbidden("this user may not sign in".into()));
+        return Err(ServiceError::Forbidden(shown!("this user may not sign in").into()));
     }
     let token = random_token();
     q::insert(&state.pool, &hash(&token), &redeemed.user, &redeemed.device.to_string(), now_ms()).await?;

@@ -109,6 +109,7 @@ other agents do not have it. The keys are also in the app: press `?` in an empty
 ## Your computer, your data
 
 - **Install and remove with one command.** Your topics stay when you remove Nier. [Install](use-cases/install.md)
+- **English or French**, as your computer is set or as you choose in Settings.
 - **Update from Settings.** If the new version does not start, Nier puts the old one back when your data allows it. [Update](use-cases/update.md)
 - **Move topics to another computer**, with their history and files. [Export and import](use-cases/topic-export.md)
 - **From a terminal**: `nier open` gives a topic's folder, `nier topics --needs-you` lists who waits. [Command](setup.md#the-nier-command)

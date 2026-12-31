@@ -8,9 +8,20 @@ use nier::engine::claude_code::{AdapterConfig, ClaudeCodeEngine};
 use nier::{AppState, config::Config, db};
 use std::sync::Arc;
 
-#[tokio::main]
-async fn main() -> anyhow::Result<()> {
+fn main() -> anyhow::Result<()> {
     let command = std::env::args().nth(1).unwrap_or_default();
+    // Before the runtime and the logs: `nier run` reads its signals on its only thread, and stdout is the command's.
+    if command == "run" {
+        std::process::exit(nier::cli::run::run());
+    }
+    if nier::cli::settings::typed(&command) {
+        // SAFETY: the runtime, and so every other thread, starts after this.
+        unsafe { nier::cli::settings::load()? };
+    }
+    tokio::runtime::Builder::new_multi_thread().enable_all().build()?.block_on(dispatch(command))
+}
+
+async fn dispatch(command: String) -> anyhow::Result<()> {
     let feed = init_tracing(&command);
     match command.as_str() {
         "serve" => serve(feed).await,
@@ -25,14 +36,19 @@ async fn main() -> anyhow::Result<()> {
         "update" => update_cmd().await,
         "export" => export_cmd().await,
         "import" => import_cmd().await,
+        "rules" => rules_cmd(),
         #[cfg(windows)]
         "term-host" | "script-run" | "service" | "setup" => nier::cli::win::main(&command).await,
+        #[cfg(target_os = "macos")]
+        "service" => nier::cli::mac::service::run().await,
+        #[cfg(target_os = "macos")]
+        "setup" => nier::cli::mac::setup::run().await,
         "--help" | "-h" | "help" => {
-            println!("{USAGE}{USAGE_WINDOWS}");
+            println!("{USAGE}{USAGE_SERVICE}");
             Ok(())
         }
         _ => {
-            eprintln!("{USAGE}{USAGE_WINDOWS}");
+            eprintln!("{USAGE}{USAGE_SERVICE}");
             std::process::exit(2);
         }
     }
@@ -53,13 +69,13 @@ fn init_tracing(command: &str) -> Option<nier::services::applog::Feed> {
     Some(feed)
 }
 
-const USAGE: &str = "usage: nier serve | mcp | hook permission | agent-key | open | topics | migrate | mirror push | export | import | update check | update apply
+const USAGE: &str = "usage: nier serve | mcp | hook permission | agent-key | open | topics | migrate | mirror push | export | import | update check | update apply | rules check <folder>
   nier export --topic <id> [--topic <id>...] --out <bundle.tar> [--with-scratch] [--force]
       writes the topics, threads, events, items, transcripts, folders and Claude Code transcript files into one tar
   nier import <bundle.tar> [--dry-run]
       adds the bundle's topics with new ids to this machine's database; the service must be stopped";
 
-const USAGE_WINDOWS: &str = if cfg!(windows) { "\n  nier setup install | uninstall [--purge] | status\n  nier service start nier | stop nier | restart nier | status" } else { "" };
+const USAGE_SERVICE: &str = if cfg!(any(windows, target_os = "macos")) { "\n  nier setup install | uninstall [--purge] | status\n  nier service start nier | stop nier | restart nier | status" } else { "" };
 
 fn home_dir() -> std::path::PathBuf {
     dirs::home_opt().unwrap_or_default()
@@ -120,7 +136,7 @@ async fn build_state(config: Arc<Config>, boot: &nier::services::boot_status::Bo
     }
     agy_cfg.summary_override = std::env::var("AGY_CLI_AUTO_COMPACT_OVERRIDE").ok();
     let agy = Arc::new(AgyEngine::new(tmux::runner(), agy_cfg));
-    let engine = Arc::new(MultiEngine::new(claude, pi, codex, agy));
+    let engine = Arc::new(MultiEngine::new(claude, pi, codex, agy).with_env(nier::services::run_records::worker_env(&config)));
     let mut state = AppState::new(pool, config.clone(), engine, nier::services::bugs::load_sink(&config.dsn_path));
     state.client_token = Arc::new(nier::services::auth::ensure_client_token(&config.client_token_path)?);
     state.agent_rules = Arc::new(nier::services::agent_rules::agent_rules_from(config.agent_rules_file.as_deref()).unwrap_or_else(|e| nier::config::bad_setting("NIER_AGENT_RULES_FILE", &e)));
@@ -180,12 +196,18 @@ async fn serve(feed: Option<nier::services::applog::Feed>) -> anyhow::Result<()>
         nier::services::workers::spawn_sweeper(state.clone());
         nier::services::auto_items_checks::resume(&state, cut_off);
         nier::services::cut_answer::resume(&state).await?;
+        if let Err(e) = nier::services::update_prompts::run::resume(&state, nier::db::now_ms()).await {
+            tracing::warn!(error = %e, "the update run was not taken up again");
+        }
+        nier::services::update_prompts::run::spawn(state.clone());
         nier::services::disk::spawn_disk_watch(state.clone());
         if nier::services::scratch_sweep::enabled() {
             nier::services::low_disk::spawn(state.clone());
         }
         nier::services::warming::spawn_warmer(state.clone());
         nier::services::item_alarm::spawn(state.clone());
+        nier::services::listeners::spawn(state.clone());
+        state.hook_port.apply(&state).await;
         if state.config.sort_weekly {
             nier::services::sort::spawn_weekly(state.clone());
         }
@@ -193,6 +215,11 @@ async fn serve(feed: Option<nier::services::applog::Feed>) -> anyhow::Result<()>
         nier::services::agent_runs::spawn_watch(state.clone());
         nier::services::transcripts::spawn_scanner(state.clone());
         nier::services::upkeep::spawn_daily(state.clone());
+        if let Err(e) = nier::services::run_records::switch(&state.config) {
+            tracing::warn!(error = %e, "the runner's folder was not set up");
+        }
+        nier::services::run_records::ingest::spawn(state.clone());
+        nier::services::rules_source::spawn_follow(state.clone());
         nier::services::auth::spawn_reconciler(state.clone());
         let captures = state.clone();
         tokio::spawn(async move { nier::services::capture::image::at_start(&captures).await });
@@ -205,6 +232,17 @@ async fn serve(feed: Option<nier::services::applog::Feed>) -> anyhow::Result<()>
         Ok(nier::http::boot::Ready { main: nier::router(state.clone()), extra: nier::extra_router(state) })
     })
     .await
+}
+
+fn rules_cmd() -> anyhow::Result<()> {
+    let args: Vec<String> = std::env::args().skip(2).collect();
+    match args.as_slice() {
+        [check, folder] if check == "check" => std::process::exit(nier::cli::rules::check(std::path::Path::new(folder))),
+        _ => {
+            eprintln!("{USAGE}{USAGE_SERVICE}");
+            std::process::exit(2);
+        }
+    }
 }
 
 async fn mcp() -> anyhow::Result<()> {
@@ -333,8 +371,6 @@ async fn open_cmd(command: &str) -> anyhow::Result<()> {
 }
 
 async fn update_cmd() -> anyhow::Result<()> {
-    #[cfg(windows)]
-    nier::cli::win::load_settings()?;
     let _ = rustls::crypto::ring::default_provider().install_default();
     let args: Vec<String> = std::env::args().skip(2).collect();
     let cmd = match nier::cli::update::parse(&args) {

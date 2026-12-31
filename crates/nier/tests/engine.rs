@@ -562,6 +562,7 @@ async fn claude_code_gets_a_60_kb_rules_text_as_a_private_file_at_a_start_and_a_
 mod pi {
     use super::*;
     use nier::engine::pi::{PiConfig, PiEngine};
+    use nier::engine::{Access, Limits, Resume};
 
     fn pcfg(dir: &std::path::Path) -> PiConfig {
         let mut c = PiConfig::new("pi".into(), dir.join("pi-sessions"), "/opt/nier/bin/nier".into(), dir.join("sock"));
@@ -598,6 +599,8 @@ mod pi {
         let first = tokio::time::timeout(Duration::from_secs(3), rx.recv()).await.unwrap().unwrap().kind;
         assert!(matches!(first, EngineEventKind::AssistantText { .. }));
         let began = std::time::Instant::now();
+        let failed = tokio::time::timeout(Duration::from_secs(3), rx.recv()).await.unwrap().unwrap().kind;
+        assert!(matches!(failed, EngineEventKind::Failed { .. }), "{failed:?}");
         let end = tokio::time::timeout(Duration::from_secs(3), rx.recv()).await.unwrap().unwrap().kind;
         assert_eq!(end, EngineEventKind::TurnEnd);
         assert!(began.elapsed() >= Duration::from_millis(50), "{:?}", began.elapsed());
@@ -682,6 +685,116 @@ mod pi {
         assert!(kinds.iter().any(|k| matches!(k, EngineEventKind::Usage { .. })), "{kinds:?}");
         assert!(!kinds.iter().any(|k| matches!(k, EngineEventKind::ContextUsed { .. } | EngineEventKind::ContextWindow { .. } | EngineEventKind::ContextPercent { .. })), "{kinds:?}");
         assert!(!ran.exists(), "nothing asks pi for its models");
+    }
+
+    fn child(dir: &std::path::Path, access: Access, bootstrap: Option<&str>) -> WorkerSpec {
+        let limits = Limits { access, network: access == Access::Full, writable: Vec::new(), deny_read: Vec::new(), managed: false };
+        WorkerSpec { name: "nier-pi-sub-3".into(), env: Vec::new(), limits: Some(limits), ..spec(dir, bootstrap) }
+    }
+
+    /// The engine, and the folder of the session files of `spec`, already there: a start waits `settle` only.
+    fn ready(dir: &std::path::Path, spec: &WorkerSpec) -> (Arc<FakeTmux>, PiEngine, std::path::PathBuf) {
+        let tmux = Arc::new(FakeTmux::default());
+        let cfg = pcfg(dir);
+        let sessions = nier::engine::pi::transcript::session_dir(&cfg.sessions_root, &spec.cwd);
+        std::fs::create_dir_all(&spec.cwd).unwrap();
+        std::fs::create_dir_all(&sessions).unwrap();
+        (tmux.clone(), PiEngine::new(tmux, cfg), sessions)
+    }
+
+    fn line(id: &str, role: &str, text: &str) -> String {
+        format!("{}\n", json!({"type": "message", "id": id, "message": {"role": role, "stopReason": "stop", "content": [{"type": "text", "text": text}]}}))
+    }
+
+    async fn heard(rx: &mut tokio::sync::mpsc::Receiver<nier::engine::EngineEvent>) -> Vec<String> {
+        let mut said = Vec::new();
+        while let Ok(Some(e)) = tokio::time::timeout(Duration::from_millis(300), rx.recv()).await {
+            said.push(match e.kind {
+                EngineEventKind::UserText { text } | EngineEventKind::AssistantText { text, .. } => text,
+                EngineEventKind::TurnEnd => "end".into(),
+                other => format!("{other:?}"),
+            });
+        }
+        said
+    }
+
+    #[tokio::test]
+    async fn a_pi_sub_agent_has_no_mcp_server_and_a_reading_one_names_its_folders() {
+        for access in [Access::Read, Access::Full] {
+            let dir = tempfile::tempdir().unwrap();
+            let sp = child(dir.path(), access, Some("look around"));
+            let (tmux, engine, _) = ready(dir.path(), &sp);
+            let handle = engine.start(sp.clone()).await.unwrap();
+            let calls = tmux.calls();
+            let command = calls[0].args.last().unwrap();
+            assert!(calls.iter().all(|c| c.args[0] != "load-buffer" && c.args[0] != "paste-buffer" && c.args[0] != "send-keys"), "{calls:?}");
+            assert_eq!(std::fs::read_to_string(sp.settings_dir.join("prompt.md")).unwrap(), "look around");
+            assert!(!sp.cwd.join(".pi").exists(), "no mcp.json is written for a sub-agent");
+            assert!(command.contains("--no-mcp"), "{command}");
+            assert_eq!(command.contains("--tools read,grep,find,ls"), access == Access::Read, "{command}");
+            assert_eq!(command.contains("--no-approve"), access == Access::Read, "{command}");
+            let roots = calls[0].args.iter().find_map(|a| a.strip_prefix("NIER_READ_ROOTS="));
+            let named = (access == Access::Read).then(|| json!([sp.cwd, dir.path().join("scratch")]).to_string());
+            assert_eq!(roots.map(String::from), named);
+            engine.stop(&handle).await.unwrap();
+        }
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn the_first_message_of_a_pi_sub_agent_arrives_whole_as_an_argument() {
+        let dir = tempfile::tempdir().unwrap();
+        let text = "-- say \"hi\" to 'them'\n$HOME `id` $(id) \\ ; & |\n\n@file /quit !ls";
+        let sp = child(dir.path(), Access::Read, Some(text));
+        let (tmux, _, _) = ready(dir.path(), &sp);
+        let (given, got) = (dir.path().join("given"), dir.path().join("got"));
+        let body = format!("for last; do :; done\nprintf '%s' \"$last\" > {}\necho \"$@\" > {}", crate::common::sh_path(&got), crate::common::sh_path(&given));
+        let fake = crate::common::fake_program(dir.path(), "pi", &body);
+        let mut cfg = pcfg(dir.path());
+        cfg.pi_bin = fake.display().to_string();
+        let engine = PiEngine::new(tmux.clone(), cfg);
+        engine.start(sp.clone()).await.unwrap();
+        // tmux hands the one string of the command to a shell.
+        let command = tmux.calls()[0].args.last().unwrap().clone();
+        assert!(std::process::Command::new("sh").arg("-c").arg(command).status().unwrap().success());
+        assert_eq!(std::fs::read_to_string(got).unwrap(), text);
+        let given = std::fs::read_to_string(given).unwrap();
+        assert!(given.contains("--no-mcp --tools read,grep,find,ls ") && given.contains(" -- -- say "), "{given}");
+    }
+
+    #[tokio::test]
+    async fn a_resumed_pi_sub_agent_keeps_its_session_and_tells_no_old_turn() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut sp = child(dir.path(), Access::Read, Some("more"));
+        sp.resume = Some(Resume { session: "s-old".into(), fork: false });
+        let (tmux, engine, sessions) = ready(dir.path(), &sp);
+        let file = sessions.join("2026-11-30T22-00-00-000Z_s-old.jsonl");
+        let waiting = json!({"type": "message", "id": "a2", "message": {"role": "assistant", "stopReason": "error", "errorMessage": "500", "content": []}});
+        let old = format!("{}{}{waiting}\n", line("u1", "user", "first"), line("a1", "assistant", "one"));
+        std::fs::write(&file, &old).unwrap();
+        let handle = engine.start(sp).await.unwrap();
+        assert_eq!(engine.session_id(&handle).await.as_deref(), Some("s-old"));
+        assert!(tmux.calls()[0].args.last().unwrap().contains("--session-id s-old "));
+        std::fs::write(&file, format!("{old}{}{}", line("u2", "user", "more"), line("a3", "assistant", "two"))).unwrap();
+        let mut rx = engine.events(&handle).await.unwrap();
+        assert_eq!(heard(&mut rx).await, ["more", "two", "end"]);
+        engine.stop(&handle).await.unwrap();
+    }
+
+    #[tokio::test]
+    async fn a_pi_sub_agent_followed_again_is_read_from_the_last_line_stored() {
+        let dir = tempfile::tempdir().unwrap();
+        let sp = child(dir.path(), Access::Read, None);
+        let (_, engine, sessions) = ready(dir.path(), &sp);
+        let turns = [line("u1", "user", "first"), line("a1", "assistant", "one"), line("u2", "user", "more")].concat();
+        std::fs::write(sessions.join("2026-11-30T22-00-00-000Z_s1.jsonl"), turns).unwrap();
+        for (name, stored, told) in [("nier-pi-sub-3", "u2", vec!["more"]), ("nier-pi-sub-3", "usage:a1", vec!["one", "end", "more"]), ("nier-pi-7", "u2", vec!["first", "one", "end", "more"])] {
+            let handle = engine.attach_from(name, &sp.cwd, Some("s1"), Some(stored)).await.unwrap();
+            let mut rx = engine.events(&handle).await.unwrap();
+            assert_eq!(heard(&mut rx).await, told, "{name} {stored}");
+        }
+        let lost = engine.attach_from("nier-pi-sub-3", &sp.cwd, Some("s1"), Some("gone:failed")).await.unwrap_err();
+        assert!(lost.to_string().contains("does not hold the last line stored"), "{lost}");
     }
 
     #[tokio::test]
@@ -792,7 +905,6 @@ mod codex {
     use std::sync::{Arc, Mutex};
     use std::time::Duration;
     use tokio::io::AsyncBufReadExt;
-    use tokio::net::unix::pipe;
 
     type Lines = Arc<Mutex<Vec<Value>>>;
 
@@ -848,8 +960,9 @@ done"#
     }
 
     fn read_input(fifo: PathBuf, out: PathBuf, answer: Option<Value>, lines: Lines) {
-        let receiver = pipe::OpenOptions::new().read_write(true).open_receiver(&fifo).unwrap();
+        let (receiver, writer) = crate::common::fifo_reader(&fifo);
         tokio::spawn(async move {
+            let _writer = writer;
             let mut reader = tokio::io::BufReader::new(receiver).lines();
             while let Ok(Some(line)) = reader.next_line().await {
                 let v: Value = serde_json::from_str(&line).unwrap();
@@ -954,7 +1067,7 @@ done"#
     fn limited(dir: &Path, resume: Option<&str>) -> WorkerSpec {
         let mut spec = spec(dir, resume);
         spec.env = vec![];
-        spec.limits = Some(Limits { access: Access::Read, network: false, writable: vec![], deny_read: vec!["/h/key".into()] });
+        spec.limits = Some(Limits { access: Access::Read, network: false, writable: vec![], deny_read: vec!["/h/key".into()], managed: false });
         spec
     }
 
@@ -994,6 +1107,22 @@ done"#
             assert!(why.contains(named), "{why}");
             assert!(tmux.sessions().is_empty(), "{named}: its server still runs");
         }
+    }
+
+    #[tokio::test]
+    async fn a_managed_thread_without_the_managed_profile_is_sent_nothing() {
+        let dir = tempfile::tempdir().unwrap();
+        let tmux = Arc::new(FakeTmux::default());
+        let lines = fake_server(dir.path(), &tmux, Some(under(":danger-full-access")));
+        let engine = CodexEngine::new(tmux.clone(), config(dir.path()));
+        let mut managed = limited(dir.path(), None);
+        managed.limits = Some(Limits { access: Access::Full, network: true, writable: vec![], deny_read: vec![], managed: true });
+        managed.bootstrap = Some("look around".into());
+        let Err(EngineError::NoSandbox(why)) = engine.start(managed).await else { panic!("started") };
+        assert_eq!(why, "Codex did not apply its managed profile");
+        assert!(tmux.sessions().is_empty(), "its server still runs");
+        let said = wait_lines(&lines, 3).await;
+        assert!(said.iter().all(|l| l["method"] != "turn/start"), "{said:?}");
     }
 
     #[tokio::test]
@@ -1379,14 +1508,13 @@ done"#
 mod agy {
     use nier::engine::agy::{AgyConfig, AgyEngine};
     use nier::engine::claude_code::tmux::FakeTmux;
-    use nier::engine::{Engine, EngineError, EngineEvent, EngineEventKind, Key, Resume, WorkerSpec};
+    use nier::engine::{Access, Engine, EngineError, EngineEvent, EngineEventKind, Key, Limits, Resume, WorkerSpec};
     use serde_json::{Value, json};
     use std::io::Write;
     use std::path::{Path, PathBuf};
     use std::sync::{Arc, Mutex};
     use std::time::Duration;
     use tokio::io::AsyncBufReadExt;
-    use tokio::net::unix::pipe;
 
     type Lines = Arc<Mutex<Vec<Value>>>;
 
@@ -1427,8 +1555,9 @@ mod agy {
     }
 
     fn read_input(fifo: PathBuf, out: PathBuf, start: Option<Value>, lines: Lines) {
-        let receiver = pipe::OpenOptions::new().read_write(true).open_receiver(&fifo).unwrap();
+        let (receiver, writer) = crate::common::fifo_reader(&fifo);
         tokio::spawn(async move {
+            let _writer = writer;
             let mut reader = tokio::io::BufReader::new(receiver).lines();
             while let Ok(Some(line)) = reader.next_line().await {
                 let v: Value = serde_json::from_str(&line).unwrap();
@@ -1441,6 +1570,12 @@ mod agy {
                     && let Some(a) = &start
                 {
                     append(&out, a);
+                }
+                let v = lines.lock().unwrap().last().cloned().unwrap_or_default();
+                if v["method"] == "session/set_config_option" {
+                    let value = &v["params"]["value"];
+                    let said = if value == "gemini-unknown" { ("error", json!({"code": -32602, "message": "unknown model"})) } else { ("result", json!({})) };
+                    append(&out, &json!({"jsonrpc": "2.0", "id": id, said.0: said.1}));
                 }
             }
         });
@@ -1567,6 +1702,98 @@ mod agy {
         assert_eq!(l[1]["params"]["sessionId"], "old-session");
         assert!(l[1]["params"].get("_meta").is_none());
         assert!(l[1]["params"]["mcpServers"][0]["name"] == "nier");
+    }
+
+    fn child(dir: &Path, model: &str) -> WorkerSpec {
+        let limits = Limits { access: Access::Full, network: true, writable: vec![], deny_read: vec![], managed: false };
+        WorkerSpec { effort: None, model: model.into(), limits: Some(limits), ..spec(dir, None) }
+    }
+
+    #[tokio::test]
+    async fn a_sub_agent_gets_none_of_niers_tools_and_its_model_is_known_after_a_restart() {
+        let dir = tempfile::tempdir().unwrap();
+        let tmux = Arc::new(FakeTmux::default());
+        let lines = fake_server(dir.path(), &tmux, Some(started()));
+        let engine = AgyEngine::new(tmux.clone(), config(dir.path()));
+        engine.start(child(dir.path(), "gemini-4-hydrogen")).await.unwrap();
+        let l = wait_lines(&lines, 3).await;
+        assert_eq!(l[1]["params"]["mcpServers"], json!([]));
+        assert_eq!(l[2]["params"]["value"], "gemini-4-hydrogen");
+
+        let again = AgyEngine::new(tmux.clone(), config(dir.path()));
+        let handle = again.attach("nier-agy-7", &dir.path().join("cwd"), Some(SESSION)).await.unwrap();
+        let mut rx = again.events(&handle).await.unwrap();
+        append(&dir.path().join("7/out.jsonl"), &end_turn(9));
+        loop {
+            if let EngineEventKind::Usage { model, .. } = next(&mut rx).await.kind {
+                assert_eq!(model, "gemini-4-hydrogen");
+                break;
+            }
+        }
+    }
+
+    async fn turn_end(rx: &mut tokio::sync::mpsc::Receiver<EngineEvent>) {
+        while next(rx).await.kind != EngineEventKind::TurnEnd {}
+    }
+
+    #[tokio::test]
+    async fn a_message_arriving_as_a_turn_ends_is_answered_and_the_engine_says_it_is_working_until_then() {
+        let dir = tempfile::tempdir().unwrap();
+        let tmux = Arc::new(FakeTmux::default());
+        let lines = fake_server(dir.path(), &tmux, Some(started()));
+        let engine = AgyEngine::new(tmux.clone(), config(dir.path()));
+        let handle = engine.start(child(dir.path(), "gemini-4-hydrogen")).await.unwrap();
+        let mut rx = engine.events(&handle).await.unwrap();
+        let out = dir.path().join("7/out.jsonl");
+        let prompt = async |n: usize| wait_lines(&lines, n).await[n - 1].clone();
+        assert!(!engine.working(&handle).await);
+        engine.send(&handle, "one").await.unwrap();
+        let first = prompt(4).await["id"].as_i64().unwrap();
+
+        // Sent after agy wrote the end of the turn, before Nier read it.
+        append(&out, &end_turn(first));
+        engine.send(&handle, "two").await.unwrap();
+        turn_end(&mut rx).await;
+        assert!(engine.working(&handle).await, "the end of the first turn leaves a message to answer");
+        let second = prompt(5).await;
+        assert_eq!(second["params"]["prompt"][0]["text"], "two");
+        append(&out, &end_turn(second["id"].as_i64().unwrap()));
+        turn_end(&mut rx).await;
+        assert!(!engine.working(&handle).await);
+
+        // Sent after Nier read the end of the turn, before the run acted on it.
+        engine.send(&handle, "three").await.unwrap();
+        append(&out, &end_turn(prompt(6).await["id"].as_i64().unwrap()));
+        turn_end(&mut rx).await;
+        engine.send(&handle, "four").await.unwrap();
+        assert!(engine.working(&handle).await);
+        let fourth = prompt(7).await;
+        assert_eq!(fourth["params"]["prompt"][0]["text"], "four");
+        append(&out, &end_turn(fourth["id"].as_i64().unwrap()));
+        turn_end(&mut rx).await;
+        assert!(!engine.working(&handle).await);
+    }
+
+    #[tokio::test]
+    async fn an_option_agy_refuses_fails_the_start_of_a_sub_agent_and_stops_it() {
+        let dir = tempfile::tempdir().unwrap();
+        let tmux = Arc::new(FakeTmux::default());
+        fake_server(dir.path(), &tmux, Some(started()));
+        let engine = AgyEngine::new(tmux.clone(), config(dir.path()));
+        let err = engine.start(child(dir.path(), "gemini-unknown")).await.unwrap_err();
+        assert!(matches!(&err, EngineError::Failed(m) if m == "Antigravity refused the model gemini-unknown: unknown model"), "{err}");
+        assert!(tmux.calls().iter().any(|c| c.args[0] == "kill-session"));
+        assert!(engine.session_id(&nier::engine::WorkerHandle { name: "nier-agy-7".into() }).await.is_none());
+    }
+
+    #[tokio::test]
+    async fn a_start_agy_refuses_without_an_account_is_signed_out() {
+        let dir = tempfile::tempdir().unwrap();
+        let tmux = Arc::new(FakeTmux::default());
+        fake_server(dir.path(), &tmux, Some(json!({"jsonrpc": "2.0", "id": 2, "error": {"code": -32000, "message": "Authentication required"}})));
+        let engine = AgyEngine::new(tmux.clone(), config(dir.path()));
+        let err = engine.start(child(dir.path(), "gemini-4-hydrogen")).await.unwrap_err();
+        assert!(matches!(err, EngineError::SignedOut(_)), "{err}");
     }
 
     #[tokio::test]

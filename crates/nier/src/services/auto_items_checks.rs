@@ -67,7 +67,7 @@ async fn classify(state: &AppState, check: &Check) {
     let Check { thread_id, event_id, ref reply, turn_started } = *check;
     let Err(e) = run(state, thread_id, reply, event_id, turn_started).await else { return };
     tracing::warn!(thread_id, error = %e, "items from the reply not made");
-    if !matches!(e, crate::error::ServiceError::Timeout(_)) {
+    if e.status() != axum::http::StatusCode::GATEWAY_TIMEOUT {
         return;
     }
     let delay = Duration::from_millis(state.config.auto_items_retry_ms);

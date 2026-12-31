@@ -7,6 +7,7 @@ import { getState, set } from "../store";
 import { fail, openThread, openTopic, toast } from "./nav";
 import { applyItem, commitAnswer } from "./items";
 import { refresh } from "./stream";
+import { t, told } from "../../lang";
 
 export interface PicksSlice {
   picks: Picks;
@@ -22,7 +23,7 @@ export function resultToast(item: Item) {
   const r = item.result;
   if (!r || item.closed?.fail) return;
   const name = r.name ?? "";
-  const text = item.what === "note" ? `Note kept for ${name}` : item.kind === "route" ? `Sent to ${name}` : r.created ? `Created ${name}` : r.summary;
+  const text = item.what === "note" ? t("Note kept for {name}", { name }) : item.kind === "route" ? t("Sent to {name}", { name }) : r.created ? t("Created {name}", { name }) : told(r.said, r.summary);
   const thread = r.thread_id ?? null;
   const topic = r.topic_id ?? null;
   void refresh();
@@ -35,7 +36,7 @@ export function resultToast(item: Item) {
       openTopic(topic);
     }
   };
-  toast(text, thread !== null || topic !== null ? { label: "Open", run: () => void open() } : undefined);
+  toast(text, thread !== null || topic !== null ? { label: t("Open"), run: () => void open() } : undefined);
 }
 
 export async function pickItem(item: Item, choiceIndex: number, note: string) {
@@ -50,13 +51,13 @@ export async function pickItem(item: Item, choiceIndex: number, note: string) {
     resultToast(done);
   } catch (e) {
     set((s) => ({ picks: clearPick(s.picks, item.id) }));
-    toast(`Answer not saved: ${fail(e)}`);
+    toast(t("Answer not saved: {error}", { error: fail(e) }));
   }
 }
 
 /** Sends each card as it stands, oldest first; one that fails stays open and its reason is returned. */
 export async function sendAll(cards: { item: Item; text?: string }[]): Promise<Record<number, string>> {
-  set((s) => ({ picks: cards.reduce((p, c) => setPick(p, c.item.id, { ans: "send", label: "Send", note: "", pending: true }), s.picks) }));
+  set((s) => ({ picks: cards.reduce((p, c) => setPick(p, c.item.id, { ans: "send", label: t("Send"), note: "", pending: true }), s.picks) }));
   const failed: Record<number, string> = {};
   const sent: string[] = [];
   const noted: string[] = [];
@@ -72,7 +73,7 @@ export async function sendAll(cards: { item: Item; text?: string }[]): Promise<R
   }
   if (sent.length || noted.length) {
     void refresh();
-    toast([sent.length ? `Sent to ${sent.join(", ")}` : "", noted.length ? `Note kept for ${noted.join(", ")}` : ""].filter(Boolean).join(". "));
+    toast([sent.length ? t("Sent to {name}", { name: sent.join(", ") }) : "", noted.length ? t("Note kept for {name}", { name: noted.join(", ") }) : ""].filter(Boolean).join(". "));
   }
   return failed;
 }
@@ -84,7 +85,7 @@ export async function unpick(id: number) {
     try {
       applyItem(await api.undoItem(id));
     } catch (e) {
-      toast(`Could not undo: ${fail(e)}`);
+      toast(t("Could not undo: {error}", { error: fail(e) }));
     }
   }
 }
@@ -105,6 +106,6 @@ export async function sendQueued(topic: number) {
   try {
     await api.sendTopicItems(topic);
   } catch (e) {
-    toast(`Could not send: ${fail(e)}`);
+    toast(t("Could not send: {error}", { error: fail(e) }));
   }
 }

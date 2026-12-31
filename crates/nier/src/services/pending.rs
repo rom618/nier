@@ -1,3 +1,4 @@
+use crate::util::said::{Said, said, shown};
 use crate::AppState;
 use crate::db::pending::{self as q, PendingRow};
 use crate::db::items::{self as items_q, By, NewItem};
@@ -43,11 +44,11 @@ pub fn normalize_choices(data: Option<&Value>) -> Vec<Choice> {
     let Some(list) = data.and_then(|d| d.get("choices")).and_then(Value::as_array) else { return Vec::new() };
     list.iter()
         .filter_map(|c| match c {
-            Value::String(s) => Some(Choice { id: s.clone(), label: s.clone() }),
+            Value::String(s) => Some(Choice { id: s.clone(), label: s.clone(), said: None }),
             Value::Object(o) => {
                 let label = o.get("label").and_then(Value::as_str)?.to_string();
                 let id = o.get("id").and_then(Value::as_str).map(str::to_string).unwrap_or_else(|| label.clone());
-                Some(Choice { id, label })
+                Some(Choice { id, label, said: None })
             }
             _ => None,
         })
@@ -113,14 +114,18 @@ struct HoldGuard {
     armed: bool,
 }
 
-pub const WHY_HOOK_GONE: &str = "the agent stopped waiting for it";
-pub const WHY_WORKER_DEAD: &str = "the agent's session ended";
-pub const WHY_ANSWERED_IN_TERMINAL: &str = "it was answered or closed in the agent's terminal";
-pub const WHY_GIVEN_UP: &str = "Claude Code stopped waiting for your answer and went on without it";
+pub const WHY_HOOK_GONE: &str = shown!("the agent stopped waiting for it");
+pub const WHY_WORKER_DEAD: &str = shown!("the agent's session ended");
+pub const WHY_ANSWERED_IN_TERMINAL: &str = shown!("it was answered or closed in the agent's terminal");
+pub const WHY_GIVEN_UP: &str = shown!("Claude Code stopped waiting for your answer and went on without it");
 const DIALOG_AFTER_HOOK_MS: u64 = 3000;
 
 pub fn expired_notice(summary: &str, why: &str) -> String {
-    format!("\"{summary}\" expired before you answered ({why}); ask the agent to run it again if it is still needed.")
+    expired_said(summary, why).text
+}
+
+fn expired_said(summary: &str, why: &str) -> Said {
+    said!("\"{summary}\" expired before you answered ({why}); ask the agent to run it again if it is still needed.", summary = summary, why = Said::fixed(why))
 }
 
 async fn expire_one(state: &AppState, id: i64, why: &str) -> ServiceResult<()> {
@@ -135,9 +140,9 @@ pub async fn expire(state: &AppState, row: PendingRow, why: &str) -> ServiceResu
     state.pending_waiters.take(row.id);
     let (id, thread_id, kind) = (row.id, row.thread_id, row.kind.clone());
     state.bus.send(StreamMsg::Pending { pending_id: id, thread_id, kind, open: false });
-    close_for_pending(state, id, "expired", crate::db::items::By::Nier).await?;
+    close_for_pending(state, id, shown!("expired"), crate::db::items::By::Nier).await?;
     let summary = PendingView::from(row).summary;
-    let notice = crate::services::conversation::Append { thread_id, kind: "notice", role: "system", body: json!({"text": expired_notice(&summary, why)}), internal: false, source_uuid: None, ts: None };
+    let notice = crate::services::conversation::Append { thread_id, kind: "notice", role: "system", body: expired_said(&summary, why).body(), internal: false, source_uuid: None, ts: None };
     crate::services::conversation::append(state, notice).await?;
     Ok(())
 }
@@ -219,7 +224,7 @@ async fn keeps_form(state: &AppState, id: i64) -> ServiceResult<bool> {
     }
 }
 
-pub const OVERTAKEN_LINE: &str = "overtaken by your message";
+pub const OVERTAKEN_LINE: &str = shown!("overtaken by your message");
 
 pub const ASK_TOOL: &str = "AskUserQuestion";
 
@@ -305,10 +310,10 @@ pub fn question_context(id: i64, payload: &Value) -> String {
 
 fn check_answer(row: &PendingRow, payload: &Value, a: &AnswerIn, permission_allow: Option<bool>) -> ServiceResult<()> {
     if row.kind == "permission" && permission_allow.is_none() {
-        return Err(ServiceError::BadRequest("allow, or choice allow, allow_always or deny, is required for a permission".into()));
+        return Err(ServiceError::BadRequest(shown!("allow, or choice allow, allow_always or deny, is required for a permission").into()));
     }
     if row.kind == "question" && a.choice.is_none() && a.text.is_none() && a.answers.is_none() {
-        return Err(ServiceError::BadRequest("answers, choice or text is required for a question".into()));
+        return Err(ServiceError::BadRequest(shown!("answers, choice or text is required for a question").into()));
     }
     if payload.get("questions").is_some() && let Some(note) = &a.text {
         check_length(note)?;
@@ -323,7 +328,7 @@ pub async fn answer(state: &AppState, id: i64, a: AnswerIn, session: &str) -> Se
 pub async fn answer_with_also(state: &AppState, id: i64, a: AnswerIn, also: Option<&str>, session: &str) -> ServiceResult<AnswerOut> {
     let row = q::get(&state.pool, id).await?.ok_or(ServiceError::NotFound)?;
     if row.answered.is_some() {
-        return Err(ServiceError::Conflict("already answered".into()));
+        return Err(ServiceError::Conflict(shown!("already answered").into()));
     }
     let payload: Value = serde_json::from_str(&row.payload_json).unwrap_or(Value::Null);
     let permission_allow = allows(&payload, &a);
@@ -336,7 +341,7 @@ pub async fn answer_with_also(state: &AppState, id: i64, a: AnswerIn, also: Opti
         stored["early"] = json!(true);
     }
     if !q::answer(&state.pool, id, &stored.to_string(), session, now_ms()).await? {
-        return Err(ServiceError::Conflict("already answered".into()));
+        return Err(ServiceError::Conflict(shown!("already answered").into()));
     }
     state.bus.send(StreamMsg::Pending { pending_id: id, thread_id: row.thread_id, kind: row.kind.clone(), open: false });
     let waiter = state.pending_waiters.take(id);
@@ -372,10 +377,10 @@ pub async fn answer_with_also(state: &AppState, id: i64, a: AnswerIn, also: Opti
 
 fn answered_line(kind: &str, payload: &Value, a: &AnswerIn) -> String {
     match (kind, allows(payload, a)) {
-        ("permission", Some(true)) if a.choice.as_deref() == Some(ALLOW_ALWAYS) => "allowed always".to_string(),
-        ("permission", Some(true)) => "allowed".to_string(),
-        ("permission", Some(false)) if crate::services::form_view::is_plan(payload) => "kept planning".to_string(),
-        ("permission", _) => "denied".to_string(),
+        ("permission", Some(true)) if a.choice.as_deref() == Some(ALLOW_ALWAYS) => shown!("allowed always").to_string(),
+        ("permission", Some(true)) => shown!("allowed").to_string(),
+        ("permission", Some(false)) if crate::services::form_view::is_plan(payload) => shown!("kept planning").to_string(),
+        ("permission", _) => shown!("denied").to_string(),
         ("question", _) if payload.get("questions").is_some() => form_answers_text(a),
         _ => a.choice.clone().or(a.text.clone()).unwrap_or_default(),
     }
@@ -386,12 +391,13 @@ pub async fn mirror_pending(state: &AppState, thread_id: i64, pending_id: i64, k
     let text = if kind == "permission" { permission_summary(payload) } else { payload.get("text").and_then(|t| t.as_str()).unwrap_or("").to_string() };
     let mut choices = normalize_choices(Some(payload));
     if kind == "permission" && crate::services::form_view::is_plan(payload) {
-        choices = crate::services::form_view::PLAN_CHOICES.iter().map(|(id, label, _)| Choice { id: (*id).into(), label: (*label).into() }).collect();
+        choices = crate::services::form_view::PLAN_CHOICES.iter().map(|(id, label, _)| Choice { id: (*id).into(), label: (*label).into(), said: None }).collect();
     } else if kind == "permission" {
+        let always = always_said(payload);
         choices = vec![
-            Choice { id: "allow".into(), label: "Allow".into() },
-            Choice { id: ALLOW_ALWAYS.into(), label: always_label(payload) },
-            Choice { id: "deny".into(), label: "Deny".into() },
+            Choice { id: "allow".into(), label: shown!("Allow").into(), said: None },
+            Choice { id: ALLOW_ALWAYS.into(), label: always.text.clone(), said: Some(always) },
+            Choice { id: "deny".into(), label: shown!("Deny").into(), said: None },
         ];
     }
     let item = NewItem {
@@ -413,7 +419,7 @@ pub async fn mirror_pending(state: &AppState, thread_id: i64, pending_id: i64, k
     {
         // The answer can land before the item exists, so this close may be the only one.
         let stored: Value = serde_json::from_str(answer).map_err(|e| ServiceError::Internal(e.to_string()))?;
-        let gone = if stored.get("overtaken").is_some() { Some(OVERTAKEN_LINE) } else { stored.get("expired").or(stored.get("withdrawn")).map(|_| "closed") };
+        let gone = if stored.get("overtaken").is_some() { Some(OVERTAKEN_LINE) } else { stored.get("expired").or(stored.get("withdrawn")).map(|_| shown!("closed")) };
         let line = match gone {
             Some(line) => line.to_string(),
             None => answered_line(kind, payload, &serde_json::from_value(stored).map_err(|e| ServiceError::Internal(e.to_string()))?),
@@ -490,7 +496,7 @@ mod tests {
     #[test]
     fn choices_accept_strings_and_objects() {
         let d = json!({"choices": ["a", {"id": "b", "label": "Bee"}, {"label": "c"}, 5]});
-        assert_eq!(normalize_choices(Some(&d)), vec![Choice { id: "a".into(), label: "a".into() }, Choice { id: "b".into(), label: "Bee".into() }, Choice { id: "c".into(), label: "c".into() }]);
+        assert_eq!(normalize_choices(Some(&d)), vec![Choice { id: "a".into(), label: "a".into(), said: None }, Choice { id: "b".into(), label: "Bee".into(), said: None }, Choice { id: "c".into(), label: "c".into(), said: None }]);
         assert!(normalize_choices(None).is_empty());
     }
 

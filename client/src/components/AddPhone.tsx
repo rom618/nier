@@ -5,6 +5,7 @@ import { fail, setModal, toast } from "../store/actions";
 import { pairPhone } from "../store/phones";
 import { useStore } from "../store/store";
 import { Btn, Modal, useNow } from "./Primitives";
+import { t } from "../lang";
 
 /** Where each system the server runs on keeps the settings, and how Nier restarts there; a Mac is not in the list. */
 const SYSTEMS: Record<string, { settings: string; restart: string }> = {
@@ -13,10 +14,10 @@ const SYSTEMS: Record<string, { settings: string; restart: string }> = {
 };
 
 const setup = ({ settings, restart }: { settings: string; restart: string }): { title: string; note?: string; command?: string }[] => [
-  { title: "Install Tailscale on this computer and the phone", note: "Free private network; sign in to the same account on both" },
-  { title: "Run this in a terminal", note: "It prints the address for step 3", command: "tailscale serve --bg 7342" },
-  { title: `Add two lines to ${settings}`, command: "NIER_HTTP_EXTRA=127.0.0.1:7342\nNIER_PHONE_URL=https://desk.example.ts.net" },
-  { title: "Restart Nier", command: restart },
+  { title: t("Install Tailscale on this computer and the phone"), note: t("Free private network; sign in to the same account on both") },
+  { title: t("Run this in a terminal"), note: t("It prints the address for step 3"), command: "tailscale serve --bg 7342" },
+  { title: t("Add two lines to {file}", { file: settings }), command: "NIER_HTTP_EXTRA=127.0.0.1:7342\nNIER_PHONE_URL=https://desk.example.ts.net" },
+  { title: t("Restart Nier"), command: restart },
 ];
 
 function CopyBtn({ text, label }: { text: string; label: string }) {
@@ -27,11 +28,11 @@ function CopyBtn({ text, label }: { text: string; label: string }) {
         setCopied(true);
         setTimeout(() => setCopied(false), 1500);
       },
-      (e: unknown) => toast(`Could not copy: ${fail(e)}`),
+      (e: unknown) => toast(t("Could not copy: {error}", { error: fail(e) })),
     );
   return (
     <Btn small onClick={copy}>
-      {copied ? "Copied" : label}
+      {copied ? t("Copied") : label}
     </Btn>
   );
 }
@@ -48,7 +49,7 @@ function Steps({ os }: { os: string }) {
             {s.command && (
               <div className="phcmd">
                 <code>{s.command}</code>
-                <CopyBtn text={s.command} label="Copy" />
+                <CopyBtn text={s.command} label={t("Copy")} />
               </div>
             )}
           </div>
@@ -62,25 +63,25 @@ function Scan({ code, busy, onNew }: { code: PairView; busy: boolean; onNew: () 
   const left = countdown(code.expires - useNow());
   const renew = (
     <Btn small loading={busy} onClick={onNew}>
-      New code
+      {t("New code")}
     </Btn>
   );
   if (!left)
     return (
       <div className="phgone">
-        <b>This code no longer works</b>
+        <b>{t("This code no longer works")}</b>
         {renew}
       </div>
     );
   return (
     <div className="phscan">
-      <img className="phqr" alt="Code to scan" src={`data:image/svg+xml,${encodeURIComponent(code.svg)}`} />
+      <img className="phqr" alt={t("Code to scan")} src={`data:image/svg+xml,${encodeURIComponent(code.svg)}`} />
       <div className="phtext">
-        <b>Scan it with the phone's camera</b>
-        <p className="phmuted">Works once, for {left} more. Tailscale must be on.</p>
-        <p className="phwarn">Whoever holds the phone unlocked can give your agents orders.</p>
+        <b>{t("Scan it with the phone's camera")}</b>
+        <p className="phmuted">{t("Works once, for {left} more. Tailscale must be on.", { left })}</p>
+        <p className="phwarn">{t("Whoever holds the phone unlocked can give your agents orders.")}</p>
         <div className="acts">
-          <CopyBtn text={code.url} label="Copy the link" />
+          <CopyBtn text={code.url} label={t("Copy the link")} />
           {renew}
         </div>
       </div>
@@ -98,7 +99,7 @@ function usePairing() {
     try {
       setOffer({ code: await pairPhone() });
     } catch (e) {
-      setOffer({ error: `Could not make a code: ${fail(e)}` });
+      setOffer({ error: t("Could not make a code: {error}", { error: fail(e) }) });
     }
     setBusy(false);
   };
@@ -123,8 +124,8 @@ export function AddPhone({ os }: { os: string }) {
     <Modal id="addPhone" onClose={close}>
       <div className="mbox phbox">
         <div className="phhead">
-          <h2>{off ? "Phone access is off" : "Add a phone"}</h2>
-          <p className="phmuted">{unset ? "Not set up on a Mac yet: a phone that comes through Tailscale is refused there today" : off ? "Four steps, once" : "This window tells you when the phone is connected"}</p>
+          <h2>{off ? t("Phone access is off") : t("Add a phone")}</h2>
+          <p className="phmuted">{unset ? t("Not set up on a Mac yet: a phone that comes through Tailscale is refused there today") : off ? t("Four steps, once") : t("This window tells you when the phone is connected")}</p>
         </div>
         <div className="phbody">
           {connected ? (
@@ -132,7 +133,7 @@ export function AddPhone({ os }: { os: string }) {
               <span className="phbig" aria-hidden="true">
                 {"\u2713"}
               </span>
-              <b>{connected.name} is connected</b>
+              <b>{t("{name} is connected", { name: connected.name })}</b>
             </div>
           ) : (
             <>
@@ -148,11 +149,11 @@ export function AddPhone({ os }: { os: string }) {
         </div>
         <div className="acts end">
           <Btn autoFocus variant={connected ? "primary" : "plain"} onClick={close}>
-            Close
+            {t("Close")}
           </Btn>
           {!connected && !unset && (off || (offer && "error" in offer)) && (
             <Btn variant="primary" loading={busy} onClick={retry}>
-              Try again
+              {t("Try again")}
             </Btn>
           )}
         </div>

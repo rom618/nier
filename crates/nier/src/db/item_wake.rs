@@ -4,6 +4,12 @@ use super::{DbError, Pool, begin_write};
 
 pub async fn set_wait(pool: &Pool, id: i64, not_before: Option<i64>, after: &[i64], now: i64) -> Result<bool, DbError> {
     let mut tx = begin_write(pool).await?;
+    let set = set_wait_in(&mut tx, id, not_before, after, now).await?;
+    tx.commit().await?;
+    Ok(set)
+}
+
+pub async fn set_wait_in(tx: &mut sqlx::SqliteConnection, id: i64, not_before: Option<i64>, after: &[i64], now: i64) -> Result<bool, DbError> {
     let old: Option<ItemRow> = sqlx::query_as(item_select!("WHERE id = ? AND state = 'open' AND owner = 'agent' AND kind IN ('later', 'check')")).bind(id).fetch_optional(&mut *tx).await?;
     let Some(old) = old else { return Ok(false) };
     let mut wanted = after.to_vec();
@@ -17,9 +23,28 @@ pub async fn set_wait(pool: &Pool, id: i64, not_before: Option<i64>, after: &[i6
         .bind(id)
         .execute(&mut *tx)
         .await?;
-    replace(&mut tx, id, &wanted).await?;
-    tx.commit().await?;
+    replace(tx, id, &wanted).await?;
     Ok(true)
+}
+
+/// The waiting to-dos that closing `id` makes due, marked woken: what a run closes starts no agent.
+pub async fn mark_waiting_on_woken_in(conn: &mut sqlx::SqliteConnection, id: i64, now: i64) -> Result<(), DbError> {
+    sqlx::query(
+        "UPDATE items SET woken_at = ?1 WHERE owner = 'agent' AND kind IN ('later', 'check') AND state = 'open' AND woken_at IS NULL AND (not_before IS NULL OR not_before <= ?1) \
+         AND id IN (SELECT item_id FROM item_links WHERE after_id = ?2) \
+         AND NOT EXISTS (SELECT 1 FROM item_links l JOIN items b ON b.id = l.after_id WHERE l.item_id = items.id AND b.state NOT IN ('closed', 'dismissed') AND NOT (b.kind = 'script' AND b.exit_code IS NOT NULL))",
+    )
+    .bind(now)
+    .bind(id)
+    .execute(conn)
+    .await?;
+    Ok(())
+}
+
+/// Undoes `mark_waiting_on_woken_in` done at `at`.
+pub async fn release_waiting_on(pool: &Pool, id: i64, at: i64) -> Result<(), DbError> {
+    sqlx::query("UPDATE items SET woken_at = NULL WHERE woken_at = ?1 AND state = 'open' AND id IN (SELECT item_id FROM item_links WHERE after_id = ?2)").bind(at).bind(id).execute(pool).await?;
+    Ok(())
 }
 
 pub async fn due_unwoken(pool: &Pool, now: i64) -> Result<Vec<ItemRow>, DbError> {

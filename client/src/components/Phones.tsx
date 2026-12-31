@@ -6,6 +6,7 @@ import { loadPhones, removePhone } from "../store/phones";
 import { useStore } from "../store/store";
 import { AddPhone } from "./AddPhone";
 import { Btn, SetRow } from "./Primitives";
+import { t } from "../lang";
 
 function Phone({ phone, asking, onAsk, onRemove }: { phone: PhoneRow; asking: boolean; onAsk: (ask: boolean) => void; onRemove: () => Promise<void> }) {
   const [busy, setBusy] = useState(false);
@@ -16,24 +17,24 @@ function Phone({ phone, asking, onAsk, onRemove }: { phone: PhoneRow; asking: bo
   };
   const title = (
     <>
-      {phone.name} {phone.refused_at != null && <span className="tag bad">refused</span>}
+      {phone.name} {phone.refused_at != null && <span className="tag bad">{t("refused")}</span>}
     </>
   );
   return (
     <SetRow title={title} hint={phoneLine(phone, Date.now())}>
       {asking ? (
         <div className="acts">
-          <span className="setv">Its agents keep working</span>
+          <span className="setv">{t("Its agents keep working")}</span>
           <Btn small variant="ghost" onClick={() => onAsk(false)}>
-            Keep
+            {t("Keep")}
           </Btn>
           <Btn small variant="primary" loading={busy} onClick={() => void remove()}>
-            Remove
+            {t("Remove")}
           </Btn>
         </div>
       ) : (
         <Btn small onClick={() => onAsk(true)}>
-          Remove
+          {t("Remove")}
         </Btn>
       )}
     </SetRow>
@@ -52,7 +53,7 @@ export function Phones() {
         setView(v);
         setError(null);
       })
-      .catch((e) => setError(`Could not read the phones: ${fail(e)}`));
+      .catch((e) => setError(t("Could not read the phones: {error}", { error: fail(e) })));
   useEffect(() => {
     void load();
   }, [adding, joined]);
@@ -62,13 +63,13 @@ export function Phones() {
       setAsking(null);
       await load();
     } catch (e) {
-      setError(`Could not remove the phone: ${fail(e)}`);
+      setError(t("Could not remove the phone: {error}", { error: fail(e) }));
     }
   };
   if (!view && !error) return null;
   return (
     <>
-      <h3 className="seth">Phones</h3>
+      <h3 className="seth">{t("Phones")}</h3>
       {error && (
         <p className="bad" role="alert">
           {error}
@@ -76,9 +77,9 @@ export function Phones() {
       )}
       {view && (
         <div id="phones">
-          <SetRow title="Phone access" hint={accessLine(view)}>
+          <SetRow title={t("Phone access")} hint={accessLine(view)}>
             <Btn variant="primary" id="addPhoneBtn" onClick={() => setModal("addPhone")}>
-              Add a phone
+              {t("Add a phone")}
             </Btn>
           </SetRow>
           {view.phones.map((p) => (

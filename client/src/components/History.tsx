@@ -7,6 +7,7 @@ import { HISTORY_PAGE, entryTitle, importNotice, lastId, mergePage, msgCount, ra
 import { useStore } from "../store/store";
 import { Blocks } from "./Blocks";
 import { Btn, Chev } from "./Primitives";
+import { t } from "../lang";
 
 const NONE: HistoryEntry[] = [];
 
@@ -87,12 +88,12 @@ function Session({ entry }: { entry: HistoryEntry }) {
         <div className="hbody" data-readonly="true">
           {notice && <div className="sysline" data-import={entry.import_state}>{notice}</div>}
           {events && <Blocks blocks={groupEvents(events, Date.now())} detail={detail} />}
-          {events && !events.length && !busy && !notice && <div className="sysline">No messages in this session</div>}
-          {busy && <div className="sysline">Loading</div>}
+          {events && !events.length && !busy && !notice && <div className="sysline">{t("No messages in this session")}</div>}
+          {busy && <div className="sysline">{t("Loading")}</div>}
           {error && <div className="sysline bad">{error}</div>}
           {more && !busy && events && (
             <Btn small data-act="more-history" onClick={() => void loadPage(lastId(events), events)}>
-              Load more
+              {t("Load more")}
             </Btn>
           )}
         </div>
@@ -112,7 +113,7 @@ export function History({ thread }: { thread: number }) {
   if (!list.length) return null;
   return (
     <details className="hist" id="history" ref={ref}>
-      <summary>Earlier sessions ({list.length})</summary>
+      <summary>{t("Earlier sessions ({n})", { n: list.length })}</summary>
       <ul>
         {list.map((e) => (
           <Session key={e.transcript_id} entry={e} />

@@ -26,6 +26,11 @@ import type { Dispatch,
   HealthOut,
   BootHealthOut,
   UpdateStatus,
+  UpdateChange,
+  UpdateChoice,
+  UpdatePrompt,
+  UpdateRow,
+  UpdateUndo,
   OptionIn,
   OptionsView,
   ToldRules,
@@ -46,6 +51,12 @@ import type { Dispatch,
   PairView,
   PermissionsView,
   PhonesView,
+  ListenerView,
+  ListenerIn,
+  ListenerSwitch,
+  SignalRow,
+  SecretOut,
+  HookAddressOut,
   ProposalView,
   RawEvent,
   SearchHit,
@@ -68,6 +79,8 @@ import type { Dispatch,
   UsageView,
   WorkerSnapshot,
 } from "./types";
+import { known, t, told } from "../lang";
+import type { Said } from "./schema.gen";
 
 export class ApiError extends Error {
   status: number;
@@ -135,7 +148,7 @@ export async function authHeaders(): Promise<Record<string, string>> {
 }
 
 export async function rawFetch(path: string, init: RequestInit = {}): Promise<Response> {
-  if (blocksWrite(readOnly, init.method ?? "GET", path)) throw new ApiError(403, "read-only (this view is read-only)");
+  if (blocksWrite(readOnly, init.method ?? "GET", path)) throw new ApiError(403, t("read-only (this view is read-only)"));
   const f = await transport();
   await resolveBase();
   const headers = { ...(await authHeaders()), ...((init.headers as Record<string, string>) ?? {}) };
@@ -144,8 +157,10 @@ export async function rawFetch(path: string, init: RequestInit = {}): Promise<Re
 
 function errorText(raw: string): string {
   try {
-    const v = JSON.parse(raw) as { error?: unknown; hint?: unknown };
-    if (typeof v.error === "string") return typeof v.hint === "string" && v.hint ? `${v.error} (${v.hint})` : v.error;
+    const v = JSON.parse(raw) as { error?: unknown; hint?: unknown; said?: Said };
+    if (typeof v.error !== "string") return raw;
+    const error = v.said ? told(v.said, v.error) : known(v.error);
+    return typeof v.hint === "string" && v.hint ? `${error} (${known(v.hint)})` : error;
   } catch {
     return raw;
   }
@@ -186,6 +201,17 @@ export const startUpdate = () => request<{ started: boolean }>("POST", "/api/upd
 
 export const getPlanPrices = () => request<PlanPrice[]>("GET", "/api/plan-prices");
 export const savePlanPrice = (engine: string, body: PlanPriceIn) => request<PlanPrice[]>("PUT", `/api/plan-prices/${engine}`, body);
+
+export const listUpdates = () => request<UpdatePrompt[]>("GET", "/api/update-prompts");
+
+export const updateRows = (id: string) => request<UpdateRow[]>("GET", `/api/update-prompts/${id}/rows`);
+
+export const answerUpdate = (id: string, choice: UpdateChoice, words: string | null) => request<UpdatePrompt>("POST", `/api/update-prompts/${id}/answer`, { choice, words });
+
+export const updateChanges = (id: string) => request<UpdateChange[]>("GET", `/api/update-prompts/${id}/changes`);
+
+export const undoUpdate = (id: string, dry_run: boolean) => request<UpdateUndo>("POST", `/api/update-prompts/${id}/undo`, { dry_run });
+
 export const getOptions = () => request<OptionsView>("GET", "/api/options");
 
 export const saveOption = (id: string, body: OptionIn) => request<OptionsView>("PUT", `/api/options/${id}`, body);
@@ -198,9 +224,39 @@ export const pairPhone = () => request<PairView>("POST", "/api/phones/pair");
 
 export const connectPhone = (code: string, name: string) => request<void>("POST", "/auth/phone", { code, name });
 
+export const listListeners = async (topic: number) => (await request<{ listeners: ListenerView[] }>("GET", `/api/topics/${topic}/listeners`)).listeners;
+
+export const createListener = (thread: number, body: ListenerIn) => request<ListenerView>("POST", `/api/threads/${thread}/listeners`, body);
+
+export const updateListener = (id: number, body: ListenerIn) => request<ListenerView>("PUT", `/api/listeners/${id}`, body);
+
+export const switchListener = (id: number, to: ListenerSwitch) => request<ListenerView>("POST", `/api/listeners/${id}/state`, { to });
+
+export const checkListener = (id: number) => request<ListenerView>("POST", `/api/listeners/${id}/check`);
+
+export const removeListener = (id: number) => request<void>("DELETE", `/api/listeners/${id}`);
+
+export const listSignals = async (id: number, before?: number) => (await request<{ signals: SignalRow[] }>("GET", `/api/listeners/${id}/signals${before === undefined ? "" : `?before=${before}`}`)).signals;
+
+export const listenerSecret = (id: number) => request<SecretOut>("GET", `/api/listeners/${id}/secret`);
+
+export const newListenerSecret = (id: number) => request<SecretOut>("POST", `/api/listeners/${id}/secret`);
+
+export const pasteListenerSecret = (id: number, secret: string) => request<ListenerView>("PUT", `/api/listeners/${id}/secret`, { secret });
+
+export const getHookAddress = () => request<HookAddressOut>("GET", "/api/hook-address");
+
+export const setHookAddress = (url: string) => request<HookAddressOut>("PUT", "/api/hook-address", { url });
+
+export const removeHookAddress = () => request<void>("DELETE", "/api/hook-address");
+
 export const getRules = () => request<ToldRules>("GET", "/api/rules");
 
 export const setRule = (id: string, on: boolean) => request<ToldRules>("PUT", `/api/rules/${id}`, { on });
+
+export const plugRulesRepo = (address: string) => request<ToldRules>("POST", "/api/rules/repo", { address });
+
+export const unplugRulesRepo = () => request<ToldRules>("DELETE", "/api/rules/repo");
 
 export const getMe = async (): Promise<Me> => {
   try {

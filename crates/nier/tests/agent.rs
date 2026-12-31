@@ -1264,7 +1264,7 @@ async fn an_item_undo_writes_only_if_the_item_is_still_as_recorded() {
     let closed = nier::services::item_change::ItemSnap::of(&nier::db::items::get(pool, id).await.unwrap().unwrap());
     let open = nier::services::item_change::ItemSnap { state: "open".into(), closed_line: None, closed_by: None, ..closed.clone() };
     sqlx::query("UPDATE items SET text = 'edited by the person' WHERE id = ?").bind(id).execute(pool).await.unwrap();
-    assert!(!nier::db::items::restore_snap(pool, &closed, &open, 5).await.unwrap());
+    assert!(!nier::db::items::restore_snap(pool, &closed, &open, false, 5).await.unwrap());
     let row = nier::db::items::get(pool, id).await.unwrap().unwrap();
     assert_eq!((row.state.as_str(), row.text.as_str()), ("closed", "edited by the person"));
     let (s, v) = undo(&env, &w, a, false).await;

@@ -1,6 +1,7 @@
 import type { ConversationEvent, Item, Topic } from "../api/types";
 import { ageStr, minutesSince } from "./format";
 import { topicState, waitingSince } from "./threads";
+import { t as tr } from "../lang";
 
 export interface NotifyMemo {
   needs: Set<number>;
@@ -36,7 +37,7 @@ export function dueNotes(
     else if (!memo.needs.has(t.id)) {
       memo.needs.add(t.id);
       const first = items.filter((i) => i.topic_id === t.id && !i.closed && i.blocking).sort((a, b) => a.created - b.created)[0];
-      if (t.id !== focused) notes.push({ topic: t.id, title: `${t.name} needs you`, body: first?.short ?? "" });
+      if (t.id !== focused) notes.push({ topic: t.id, title: tr("{name} needs you", { name: t.name }), body: first?.short ?? "" });
     }
     const since = !s.needs && !s.working && s.turn ? waitingSince(t, items, events) : null;
     if (since === null) {
@@ -46,7 +47,7 @@ export function dueNotes(
     if (now - since < afterMin * 60000 || memo.turn.get(t.id) === since) continue;
     memo.turn.set(t.id, since);
     const line = t.threads.find((x) => x.state === "your-turn")?.last_line ?? "";
-    if (t.id !== focused) notes.push({ topic: t.id, title: `${t.name}: reply unread for ${ageStr(minutesSince(since, now))}`, body: line });
+    if (t.id !== focused) notes.push({ topic: t.id, title: tr("{name}: reply unread for {time}", { name: t.name, time: ageStr(minutesSince(since, now)) }), body: line });
   }
   return notes;
 }

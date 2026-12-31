@@ -2,6 +2,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import * as api from "../api/client";
 import type { AllHit, Topic } from "../api/types";
 import { engineTags, initialEngine, pickable } from "../logic/engines";
+import { dateTimeText } from "../logic/format";
 import { dayLabel } from "../logic/events";
 import { hitPlace, wantsConversationSearch } from "../logic/searchAll";
 import { fuzzy } from "../logic/keys";
@@ -12,20 +13,21 @@ import { cancelPick, chooseMoveTarget, createTopicNamed, moveTopic, openHit, ope
 import { useStore } from "../store/store";
 import { Btn, Chip, Ind, Modal } from "./Primitives";
 import { EnginePick } from "./EnginePick";
+import { type PlainKey, t as tr, tn } from "../lang";
 
-const LABELS: Record<Group, string> = {
+const LABELS: Record<Group, PlainKey> = {
   needs: "Needs you",
   turn: "Your turn",
-  working: "Working",
+  working: "Working##mark",
   recent: "Recent",
   paused: "Paused",
-  done: "Done",
+  done: "Done##group",
   archive: "Archived",
 };
 
-function score(q: string, t: Topic): number | null {
-  const a = fuzzy(q, t.name);
-  const b = fuzzy(q, `${t.name} ${t.threads.map((x) => x.title).join(" ")}`);
+function score(q: string, topic: Topic): number | null {
+  const a = fuzzy(q, topic.name);
+  const b = fuzzy(q, `${topic.name} ${topic.threads.map((x) => x.title).join(" ")}`);
   if (a === null && b === null) return null;
   return a === null ? b! + 20 : a;
 }
@@ -47,12 +49,12 @@ function TopicRow({ t, i, sel, topics, free, open }: RowProps) {
   const pick = useStore((s) => s.pickTarget);
   const pos = slotOf(slots, t.id);
   const into = t.moved_to ? topics.find((x) => x.id === t.moved_to?.topic_id)?.name : undefined;
-  const last = t.threads.length ? t.threads[0].last_line : into ? `now in ${into}` : "";
+  const last = t.threads.length ? t.threads[0].last_line : into ? tr("now in {topic}", { topic: into }) : "";
   const count = openCount(t, items);
   const ts = topicState(t, items);
   const label = topicLabel(t);
   return (
-        <div className={`swr${i === sel ? " sel" : ""}${t.pending ? " pending" : ""}`} data-i={i} title={t.pending ? "Creating" : undefined}>
+        <div className={`swr${i === sel ? " sel" : ""}${t.pending ? " pending" : ""}`} data-i={i} title={t.pending ? tr("Creating") : undefined}>
           <button className="swopen" data-open={t.name} onClick={() => open(t)}>
             <Ind mark={markOf(ts)} bg={ts.background} />
             <span>{t.name}</span>
@@ -63,12 +65,12 @@ function TopicRow({ t, i, sel, topics, free, open }: RowProps) {
               </span>
             ))}
             {count > 0 && (
-              <span className={`swc${ts.needs ? " amb" : ""}`} title={`${count} open item${count === 1 ? "" : "s"}`} aria-label={`${count} open item${count === 1 ? "" : "s"}`}>
+              <span className={`swc${ts.needs ? " amb" : ""}`} title={tn(count, "{n} open item", "{n} open items")} aria-label={tn(count, "{n} open item", "{n} open items")}>
                 {count}
               </span>
             )}
             {pos > -1 && (
-              <span className="swk" title={`In slot ${pos + 1}`} aria-label={`in slot ${pos + 1}`}>
+              <span className="swk" title={tr("In slot {n}", { n: pos + 1 })} aria-label={tr("in slot {n}", { n: pos + 1 })}>
                 {pos + 1}
               </span>
             )}
@@ -78,17 +80,17 @@ function TopicRow({ t, i, sel, topics, free, open }: RowProps) {
             <>
               {free > -1 && (
                 <button className="swpin" onClick={() => moveTopic(t.id)}>
-                  Move to {free + 1}
+                  {tr("Move to {n}", { n: free + 1 })}
                 </button>
               )}
               <button className="swpin" onClick={() => closeSlot(pos)}>
-                Unpin
+                {tr("Unpin")}
               </button>
             </>
           ) : (
             free > -1 && (
               <button className="swpin" onClick={() => pinTopic(t.id)}>
-                Pin to {free + 1}
+                {tr("Pin to {n}", { n: free + 1 })}
               </button>
             )
           )}
@@ -195,7 +197,7 @@ export function Switcher({ naming: startNaming = false }: { naming?: boolean }) 
   const newEntry = canNew && (
     <div key="new" className={`swr${newAt === sel ? " sel" : ""}`} data-i={newAt}>
       <button className="swopen" id="swNew" onClick={create}>
-        <span>{name ? `New topic \u201c${name}\u201d` : "New topic\u2026"}</span>
+        <span>{name ? tr("New topic \u201c{name}\u201d", { name }) : tr("New topic\u2026")}</span>
       </button>
     </div>
   );
@@ -206,35 +208,35 @@ export function Switcher({ naming: startNaming = false }: { naming?: boolean }) 
       <div className="mbox">
         {step && (
           <div className="newstep" id="newTopicStep">
-            <div className="swg">{`New topic \u201c${step.name}\u201d: which engine?`}</div>
+            <div className="swg">{tr("New topic \u201c{name}\u201d: which engine?", { name: step.name })}</div>
             <EnginePick value={step.engine} onChange={(engine) => setStep({ ...step, engine })} onSubmit={submit} autoFocus />
-            <div className="hint">{pickable(engines).length > 1 && `Arrows or 1 to ${pickable(engines).length} to choose, `}Enter creates, Esc cancels. You can change it per thread later.</div>
+            <div className="hint">{pickable(engines).length > 1 && `${tr("Arrows or 1 to {n} to choose,", { n: pickable(engines).length })} `}{tr("Enter creates, Esc cancels. You can change it per thread later.")}</div>
             <div className="acts">
               <Btn variant="primary" id="newTopicCreate" onClick={submit}>
-                Create
+                {tr("Create")}
               </Btn>
               <Btn id="newTopicBack" onClick={() => setStep(null)}>
-                Back
+                {tr("Back")}
               </Btn>
             </div>
           </div>
         )}
         {!step && pick && (
           <div className="swg" id="swPick">
-            {"route" in pick ? "Send this message to which topic?" : "Move this thread to which topic?"}
+            {"route" in pick ? tr("Send this message to which topic?") : tr("Move this thread to which topic?")}
           </div>
         )}
         {!step && assign !== null && (
           <div className="swg" id="swAssign">
-            Slot {assign + 1} is empty: choose the topic that goes here
+            {tr("Slot {n} is empty: choose the topic that goes here", { n: assign + 1 })}
           </div>
         )}
         {!step && <input
           ref={input}
           id="swq"
           type="search"
-          placeholder={naming ? "Name the new topic" : "Search topics"}
-          aria-label="Search topics"
+          placeholder={naming ? tr("Name the new topic") : tr("Search topics")}
+          aria-label={tr("Search topics")}
           autoComplete="off"
           value={q}
           onChange={(e) => {
@@ -256,33 +258,33 @@ export function Switcher({ naming: startNaming = false }: { naming?: boolean }) 
         />}
         {!step && <div className="swfilter">
           <Chip id="swNeeds" pressed={onlyNeeds} onClick={() => { setOnlyNeeds(!onlyNeeds); setSel(0); }}>
-            Needs you
+            {tr("Needs you")}
           </Chip>
         </div>}
         {!step && <div className="swres" id="swres">
           {newAt === 0 && newEntry}
           {groups.map(({ g, list }) => (
             <div key={g}>
-              {!((needsOnly || onlyNeeds) && !query) && <div className="swg">{LABELS[g]}</div>}
+              {!((needsOnly || onlyNeeds) && !query) && <div className="swg">{tr(LABELS[g])}</div>}
               {list.map((t) => {
                 idx++;
                 return <TopicRow key={t.id} t={t} i={idx} sel={sel} topics={topics} free={free} open={open} />;
               })}
             </div>
           ))}
-          {!rows.length && !canNew && <div className="swg">No match</div>}
+          {!rows.length && !canNew && <div className="swg">{tr("No match")}</div>}
           {newAt > 0 && newEntry}
           {searchAll && hits.q === searchAll && (
             <div id="swAll">
-              <div className="swg">{found.length ? "Search in all conversations" : "No match in any conversation"}</div>
+              <div className="swg">{found.length ? tr("Search in all conversations") : tr("No match in any conversation")}</div>
               {found.map((h, k) => (
                 <div key={`${h.kind}${h.event_id ?? h.transcript_id ?? h.topic_id}`} className={`swr swhit${hitAt + k === sel ? " sel" : ""}`} data-i={hitAt + k}>
                   <button className="swopen" data-hit={h.event_id ?? ""} onClick={() => jump(h)}>
                     <span className="swwhere">
                       <span>{hitPlace(h)}</span>
-                      {h.kind === "session" && <span className="tag">session</span>}
-                      {h.archived && <span className="tag">archived</span>}
-                      <span className="swn" title={new Date(h.ts).toLocaleString()}>{dayLabel(h.ts, Date.now())}</span>
+                      {h.kind === "session" && <span className="tag">{tr("session##tag")}</span>}
+                      {h.archived && <span className="tag">{tr("archived")}</span>}
+                      <span className="swn" title={dateTimeText(h.ts)}>{dayLabel(h.ts, Date.now())}</span>
                     </span>
                     <span className="swsnip">{h.snippet}</span>
                   </button>
@@ -292,7 +294,7 @@ export function Switcher({ naming: startNaming = false }: { naming?: boolean }) 
           )}
           {!pick && !readOnly && (
             <button className="swopen swsort" id="swSort" onClick={showSort}>
-              Sort topics
+              {tr("Sort topics")}
             </button>
           )}
         </div>}

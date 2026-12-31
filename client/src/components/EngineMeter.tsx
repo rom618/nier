@@ -2,13 +2,15 @@ import { useEffect, useRef, useState } from "react";
 import type { AccountUsage, EngineUsage } from "../api/types";
 import type { AccountMark } from "../logic/accounts";
 import { DEFAULT_ENGINE } from "../logic/engines";
-import { scale } from "../logic/format";
-import { NOTHING_LEFT, accountNotes, currentEngine, figure, fiveHoursLeft, noAccountLine, offCount, relative, servingAccount, shownEngines, stands, tone } from "../logic/left";
+import { percent, scale } from "../logic/format";
+import { accountNotes, currentEngine, figure, fiveHoursLeft, noAccountLine, nothingLeft, offCount, relative, servingAccount, shownEngines, stands, tone } from "../logic/left";
 import { engineName } from "../logic/pool";
 import { showStats } from "../store/actions";
 import { currentThread, useCurrentProvider } from "../store/selectors";
 import { useStore } from "../store/store";
 import { IconArrowRight } from "./Icon";
+import { t, type PlainKey, known, told } from "../lang";
+import { T } from "../lang/T";
 
 const cls = (used: number) => (scale(used) === "good" ? "" : ` ${scale(used)}`);
 
@@ -25,7 +27,7 @@ interface PanelProps {
   note?: string;
 }
 
-const COLUMNS = [
+const COLUMNS: { key: string; head: PlainKey }[] = [
   { key: "5h", head: "5 hours left" },
   { key: "7d", head: "Week left" },
   { key: "month", head: "Plan month used" },
@@ -34,12 +36,12 @@ const COLUMNS = [
 function cell(a: AccountUsage, key: string, now: number) {
   const w = a.windows.find((x) => x.key === key && stands(x, now));
   if (!w) return null;
-  if (key === "month") return <>{Math.round(w.used_pct)}%</>;
+  if (key === "month") return <>{percent(Math.round(w.used_pct))}</>;
   return (
     <>
-      {Math.max(0, Math.round(100 - w.used_pct))}%{w.resets_at !== null && (
+      {percent(Math.max(0, Math.round(100 - w.used_pct)))}{w.resets_at !== null && (
         <small>
-          <span className="ulw">resets </span>in {relative(w.resets_at - now)}
+          <T k="<w>resets </w>in {time}" v={{ time: relative(w.resets_at - now) }} tags={{ w: (word) => <span className="ulw">{word}</span> }} />
         </small>
       )}
     </>
@@ -53,9 +55,9 @@ function AccountTable({ e, serving, mark }: { e: EngineUsage; serving: AccountUs
     <table>
       <thead>
         <tr>
-          <th>Account</th>
+          <th>{t("Account")}</th>
           {columns.map((c) => (
-            <th key={c.key}>{c.head}</th>
+            <th key={c.key}>{t(c.head)}</th>
           ))}
         </tr>
       </thead>
@@ -68,7 +70,7 @@ function AccountTable({ e, serving, mark }: { e: EngineUsage; serving: AccountUs
             <tr key={a.name} data-account={a.name} className={`${on ? "on" : ""}${gone ? " gone" : ""}`}>
               <td>
                 {a.name}
-                {on && <small>this conversation</small>}
+                {on && <small>{t("this conversation")}</small>}
                 {on && !gone && mark?.framed === a.name && <small>{mark.frameTip}</small>}
               </td>
               {gone || a.windows.length === 0 ? (
@@ -88,21 +90,21 @@ function SingleAccount({ e, a, said: above }: { e: EngineUsage; a: AccountUsage;
   const now = Date.now();
   const windows = e.out.length ? [] : a.windows.filter((w) => stands(w, now));
   const said = windows.map((w) => {
-    const resets = w.resets_at === null ? "" : `, ${w.key === "month" ? "renews" : "resets"} in ${relative(w.resets_at - now)}`;
-    if (w.key === "month") return `month ${Math.round(w.used_pct)}% of the plan used${resets}`;
-    const name = w.key === "5h" ? "5 hours" : w.key === "7d" ? "week" : w.key;
-    return `${name} ${Math.max(0, Math.round(100 - w.used_pct))}% left${resets}`;
+    const resets = w.resets_at === null ? "" : `, ${t(w.key === "month" ? "renews in {time}" : "resets in {time}", { time: relative(w.resets_at - now) })}`;
+    if (w.key === "month") return t("month {n}% of the plan used", { n: Math.round(w.used_pct) }) + resets;
+    const name = w.key === "5h" ? t("5 hours") : w.key === "7d" ? t("week") : w.key;
+    return t("{window} {n}% left", { window: name, n: Math.max(0, Math.round(100 - w.used_pct)) }) + resets;
   });
   const signedIn = e.from === "sign_in" && a.state.kind !== "signed_out";
-  const lines = [...(signedIn ? ["signed in on this computer"] : []), ...said, ...accountNotes(e, a, now).filter((n) => n !== above)];
+  const lines = [...(signedIn ? [t("signed in on this computer")] : []), ...said, ...accountNotes(e, a, now).filter((n) => n !== above)];
   return <p className="uone">{lines.join(" · ")}</p>;
 }
 
 function Section({ e, current, active, mark }: { e: EngineUsage } & Omit<PanelProps, "list" | "note">) {
   const count = e.accounts.length;
-  const total = count > 1 && e.left_pct !== null && !e.none_available ? ` of ${100 * count}%` : "";
-  const sentence = e.left_pct === null || e.none_available ? "" : count > 1 ? `The week left of ${count} accounts, added up. 100% = one account's full week.` : "100% = one account's full week.";
-  const why = e.none_available && count > 0 ? null : e.why;
+  const total = count > 1 && e.left_pct !== null && !e.none_available ? ` ${t("of {n}%", { n: 100 * count })}` : "";
+  const sentence = e.left_pct === null || e.none_available ? "" : count > 1 ? `${t("The week left of {n} accounts, added up.", { n: count })} ${t("100% = one account's full week")}.` : `${t("100% = one account's full week")}.`;
+  const why = (e.none_available && count > 0) || !e.why ? null : told(e.why_said, known(e.why));
   return (
     <section data-engine={e.key}>
       <div className="uph">
@@ -128,7 +130,7 @@ function UsagePanel({ at, note, list, ...rest }: PanelProps & { at: Spot }) {
       {list.map((e) => (
         <Section key={e.key} e={e} {...rest} />
       ))}
-      <div className="ufoot">Click to open Stats</div>
+      <div className="ufoot">{t("Click to open Stats")}</div>
     </div>
   );
 }
@@ -142,11 +144,11 @@ function FiveHours({ left }: { left: number | null }) {
     <span className="u5h">
       {left !== null && (
         <>
-          <span className="ul">5 h</span>
+          <span className="ul">{t("5 h")}</span>
           <span className={`ub${cls(100 - left)}`}>
             <i style={{ width: `${left}%` }} />
           </span>
-          <span className="up">{left}%</span>
+          <span className="up">{percent(left)}</span>
         </>
       )}
     </span>
@@ -155,16 +157,19 @@ function FiveHours({ left }: { left: number | null }) {
 
 function EngineFigure({ e, on, five, wide }: { e: EngineUsage; on: boolean; five: number | null; wide: boolean }) {
   const off = offCount(e);
-  const said = `${e.label}${on ? ", this conversation" : ""}: ${figure(e)}${five === null ? "" : `, 5 hours ${five}% left`}${e.why ? `, ${e.why}` : ""}. Open Stats`;
+  const why = e.why ? told(e.why_said, known(e.why)) : "";
+  const figures = [figure(e), five === null ? "" : t("5 hours {n}% left", { n: five }), why].filter(Boolean).join(", ");
+  const values = { engine: e.label, figure: figures };
+  const said = on ? t("{engine}, this conversation: {figure}. Open Stats", values) : t("{engine}: {figure}. Open Stats", values);
   return (
     <button type="button" className={`ueng${on ? " on" : ""}`} data-engine={e.key} data-status={e.status} aria-label={said} onClick={() => showStats(true, e.key)}>
       <EngineDot family={e.key} hollow={e.left_pct === null} />
       <span className="ename">
         {e.label}
-        {e.none_available && figure(e) !== NOTHING_LEFT && ":"}
+        {e.none_available && figure(e) !== nothingLeft() && ":"}
       </span>
       <b className={`uv ${tone(e)}`}>{figure(e)}</b>
-      {off > 0 && <i className="uoff">{off} off</i>}
+      {off > 0 && <i className="uoff">{t("{n} off", { n: off })}</i>}
       {wide && <FiveHours left={five} />}
     </button>
   );
@@ -175,7 +180,7 @@ function ServingBox({ e, a, mark, reportsCache }: { e: EngineUsage; a: AccountUs
   const warm = mark?.framed === a.name;
   const next = mark?.next ?? null;
   const out = e.out.find((o) => o.name === a.name && o.reason.kind !== "limit");
-  const tip = [warm ? mark?.frameTip : mark && reportsCache ? "cache cold" : "", next ? mark?.nextTip : ""].filter(Boolean).join(". ");
+  const tip = [warm ? mark?.frameTip : mark && reportsCache ? t("cache cold") : "", next ? mark?.nextTip : ""].filter(Boolean).join(". ");
   return (
     <button
       type="button"
@@ -185,7 +190,7 @@ function ServingBox({ e, a, mark, reportsCache }: { e: EngineUsage; a: AccountUs
       data-warm={warm ? "true" : "false"}
       data-next={next ? "true" : "false"}
       aria-current="true"
-      aria-label={`${a.name ?? e.label} usage, serving this conversation${tip ? `, ${tip}` : ""}`}
+      aria-label={tip ? t("{name} usage, serving this conversation, {tip}", { name: a.name ?? e.label, tip }) : t("{name} usage, serving this conversation", { name: a.name ?? e.label })}
       onClick={() => showStats(true, e.key)}
     >
       <span className="aname">
@@ -199,7 +204,7 @@ function ServingBox({ e, a, mark, reportsCache }: { e: EngineUsage; a: AccountUs
           </>
         )}
       </span>
-      {out && <span className="ul">{out.reason.kind === "signed_out" ? "signed out" : "not serving"}</span>}
+      {out && <span className="ul">{out.reason.kind === "signed_out" ? t("signed out") : t("not serving")}</span>}
     </button>
   );
 }
@@ -224,7 +229,7 @@ export function EngineMeter({ list, current, active, mark, engine }: MeterProps)
   const account = servingAccount(mine, active);
   const fives = shown.map((e) => fiveHoursLeft(e, e.key === current?.key ? active : null, Date.now()));
   const reportsCache = (engine ?? DEFAULT_ENGINE) === DEFAULT_ENGINE;
-  const cold = mark?.framed !== account?.name && mark && reportsCache ? "cache cold" : "";
+  const cold = mark?.framed !== account?.name && mark && reportsCache ? t("cache cold") : "";
   const note = mine && account && mine.accounts.length > 1 ? [cold, mark?.next ? mark.nextTip : ""].filter(Boolean).join(". ") : "";
   if (!shown.length) return null;
   return (
@@ -268,7 +273,7 @@ export function EngineStrip({ list, current, active, mark }: Omit<MeterProps, "e
         className="ustrip uown"
         id="ustrip"
         data-count={shown.length}
-        aria-label={`Usage limits. ${shown.map((e) => `${e.label}: ${figure(e)}`).join(". ")}`}
+        aria-label={t("Usage limits. {detail}", { detail: shown.map((e) => t("{name}: {state}", { name: e.label, state: figure(e) })).join(". ") })}
         onClick={(e) => toggle(e.currentTarget)}
       >
         {shown.map((e) => (
@@ -276,18 +281,16 @@ export function EngineStrip({ list, current, active, mark }: Omit<MeterProps, "e
             <EngineDot family={e.key} hollow={e.left_pct === null} />
             <span className="ename">
               {e.label}
-              {e.none_available && figure(e) !== NOTHING_LEFT && ":"}
+              {e.none_available && figure(e) !== nothingLeft() && ":"}
             </span>
             <b className={`uv ${tone(e)}`}>
               {e.left_pct !== null && !e.none_available ? (
-                <>
-                  {Math.round(e.left_pct)}%<span className="ulw"> left</span>
-                </>
+                <T k="{n}%<w> left</w>" v={{ n: Math.round(e.left_pct) }} tags={{ w: (word) => <span className="ulw">{word}</span> }} />
               ) : (
                 figure(e)
               )}
             </b>
-            {offCount(e) > 0 && <i className="uoff">{offCount(e)} off</i>}
+            {offCount(e) > 0 && <i className="uoff">{t("{n} off", { n: offCount(e) })}</i>}
           </span>
         ))}
       </button>

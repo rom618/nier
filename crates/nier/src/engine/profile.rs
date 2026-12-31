@@ -1,6 +1,7 @@
 #[path = "probe.rs"]
 pub mod probe;
 
+use crate::util::said::{Said, said};
 use super::EngineKind;
 use super::parse::LineParser;
 use crate::config::Config;
@@ -285,11 +286,15 @@ fn found(program: &str) -> bool {
 
 /// Why this Nier refuses `engine`, when it is one it knows and cannot run.
 pub fn refusal(config: &Config, engine: &str) -> Option<String> {
+    refusal_said(config, engine).map(|said| said.text)
+}
+
+pub fn refusal_said(config: &Config, engine: &str) -> Option<Said> {
     let p = profile_of(engine)?;
     if !available(config, p.kind) {
-        return Some(format!("{} is not available in Nier on Windows yet", p.label));
+        return Some(said!("{engine} is not available in Nier on Windows yet", engine = p.label));
     }
-    (!found((p.program)(config))).then(|| format!("{} is not installed on this computer: install it from {}, or set {} to its path", p.label, p.install, p.setting))
+    (!found((p.program)(config))).then(|| said!("{engine} is not installed on this computer: install it from {url}, or set {setting} to its path", engine = p.label, url = p.install, setting = p.setting))
 }
 
 #[cfg(test)]

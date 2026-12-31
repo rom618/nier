@@ -9,6 +9,7 @@ use super::winsettings;
 use crate::config::PermissionJudge;
 use crate::engine::profile::FALLBACK_PREFIX as NAME_PREFIX;
 use crate::engine::{Access, ContextRead, Engine, SessionRead, EngineError, EngineEvent, EngineResult, InputBox, Key, WorkerHandle, WorkerSpec, handoff_prompt};
+use crate::platform::{real_path, spellings};
 use async_trait::async_trait;
 use serde_json::json;
 use std::path::{Path, PathBuf};
@@ -109,6 +110,18 @@ pub struct ClaudeCodeEngine {
 }
 
 pub fn secret_deny_rules(secrets: &[PathBuf], home: Option<&Path>) -> Vec<String> {
+    let mut rules = rules_as_written(secrets, home);
+    // Claude Code sees where a link leads, and a command may name either spelling.
+    let real: Vec<PathBuf> = secrets.iter().map(|p| real_path(p)).collect();
+    for rule in rules_as_written(&real, home.map(real_path).as_deref()) {
+        if !rules.contains(&rule) {
+            rules.push(rule);
+        }
+    }
+    rules
+}
+
+fn rules_as_written(secrets: &[PathBuf], home: Option<&Path>) -> Vec<String> {
     let mut rules = Vec::new();
     for path in secrets {
         let abs = path.to_string_lossy();
@@ -138,8 +151,8 @@ pub const NIER_MCP_RULE: &str = "mcp__nier__*";
 
 pub fn settings_json(nier_exe: &Path, cwd: &Path, extra_allow: &[String], deny: &[String], disabled_plugins: &[String], plugin_dirs: &[PathBuf], judge: PermissionJudge) -> String {
     let (hook, status) = winsettings::commands(nier_exe);
-    let handoffs = format!("{}/handoffs/**", winsettings::rule_path(&cwd.to_string_lossy()));
-    let mut allow = vec![format!("Write({handoffs})"), format!("Edit({handoffs})"), NIER_MCP_RULE.to_string()];
+    let handoffs = spellings(cwd).into_iter().map(|at| format!("{}/handoffs/**", winsettings::rule_path(&at.to_string_lossy())));
+    let mut allow: Vec<String> = handoffs.flat_map(|h| [format!("Write({h})"), format!("Edit({h})")]).chain([NIER_MCP_RULE.to_string()]).collect();
     allow.extend(extra_allow.iter().cloned());
     let mut settings = json!({
         "permissions": {"allow": allow, "deny": deny},

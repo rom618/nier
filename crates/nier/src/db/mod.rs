@@ -7,6 +7,7 @@ pub mod bugs;
 pub mod bundle;
 pub mod ccflare;
 pub mod client_ids;
+pub mod command_runs;
 pub mod dispatches;
 pub mod echoes;
 pub mod engine_costs;
@@ -17,10 +18,12 @@ pub mod item_links;
 pub mod item_wake;
 pub mod items;
 pub mod limits;
+pub mod listeners;
 pub mod migrate;
 pub mod notes;
 pub mod options;
 pub mod pending;
+pub mod rules_repo;
 pub mod perm_rules;
 pub mod phones;
 pub mod plan_prices;
@@ -34,6 +37,7 @@ pub mod topics;
 pub mod usage_slices;
 pub mod transcripts;
 pub mod update_prompts;
+pub mod update_runs;
 pub mod warmups;
 pub mod workers;
 
@@ -84,6 +88,10 @@ pub async fn connect_reporting(path: &Path, report: &(dyn Fn(Stage) + Send + Syn
     migrator().run(&pool).await?;
     Ok(pool)
 }
+
+/// A write of several statements, for services that pass it to db functions.
+pub type Tx = sqlx::Transaction<'static, sqlx::Sqlite>;
+pub type Conn = sqlx::SqliteConnection;
 
 /// Takes the write lock at BEGIN: a deferred transaction that reads first fails with SQLITE_BUSY_SNAPSHOT (517) when another writer commits before its first write, and busy_timeout cannot retry that.
 pub async fn begin_write(pool: &SqlitePool) -> Result<sqlx::Transaction<'static, sqlx::Sqlite>, sqlx::Error> {
@@ -266,6 +274,11 @@ fn mirror_scrub() -> Vec<String> {
         format!("DELETE FROM message_client_ids WHERE thread_id IN ({t})"),
         format!("DELETE FROM engine_costs WHERE thread_id IN ({t})"),
         format!("DELETE FROM warmups WHERE thread_id IN ({t}) OR topic_id IN ({p})"),
+        format!("DELETE FROM command_runs WHERE thread_id IN ({t})"),
+        format!("DELETE FROM command_days WHERE thread_id IN ({t})"),
+        format!("DELETE FROM listener_signals WHERE listener_id IN (SELECT id FROM listeners WHERE thread_id IN ({t}))"),
+        format!("DELETE FROM listener_days WHERE listener_id IN (SELECT id FROM listeners WHERE thread_id IN ({t}))"),
+        format!("DELETE FROM listeners WHERE thread_id IN ({t})"),
         format!("DELETE FROM workers WHERE thread_id IN ({t})"),
         format!("DELETE FROM agent_run_events WHERE run_id IN (SELECT id FROM agent_runs WHERE thread_id IN ({t}))"),
         format!("DELETE FROM agent_runs WHERE thread_id IN ({t})"),
@@ -310,6 +323,7 @@ pub async fn scrub_for_mirror(snapshot: &Path, mark: &str) -> Result<(), sqlx::E
         sqlx::query("UPDATE pending SET payload_json = json_set(payload_json, '$.tool_input', ?, '$.permission_suggestions', ?) WHERE json_type(payload_json, '$.tool_input') IS NOT NULL").bind(mark).bind(mark).execute(&mut *tx).await?;
         sqlx::query("UPDATE pending SET answer_json = json_set(answer_json, '$.updated_input', ?) WHERE json_type(answer_json, '$.updated_input') IS NOT NULL").bind(mark).execute(&mut *tx).await?;
         sqlx::query("UPDATE items SET text = ?, short = ?, cmd = CASE WHEN cmd IS NULL THEN NULL ELSE ? END WHERE kind = 'permission' AND pending_id IS NOT NULL").bind(mark).bind(mark).bind(mark).execute(&mut *tx).await?;
+        sqlx::query("UPDATE command_runs SET program = ?").bind(mark).execute(&mut *tx).await?;
         tx.commit().await?;
         sqlx::query("VACUUM").execute(&pool).await?;
         Ok::<(), sqlx::Error>(())
@@ -360,6 +374,8 @@ mod tests {
             "INSERT INTO bugs (fingerprint, kind, first, last, count) VALUES ('fp', 'Kind', 1, 1, 1)",
             r#"INSERT INTO pending (id, thread_id, kind, payload_json, created, answered, answer_json) VALUES (5, 10, 'permission', '{"tool_name":"Bash","tool_input":{"command":"cat key","description":"Read the key"},"permission_suggestions":[{"type":"addRules","rules":[{"toolName":"Bash","ruleContent":"cat key"}]}]}', 1, NULL, NULL), (6, 10, 'question', '{"tool_name":"AskUserQuestion","tool_input":{"questions":[{"question":"cat key?"}]}}', 1, 2, '{"allow":true,"updated_input":{"questions":[{"question":"cat key?"}],"answers":{"cat key?":"yes"}}}')"#,
             "INSERT INTO items (kind, text, short, topic_id, thread_id, blocking, pending_id, cmd, created, updated) VALUES ('permission', 'Read the key', 'Read the key', 1, 10, 1, 5, 'cat key', 1, 1), ('later', 'water the plants', 'water', 1, 10, 0, NULL, NULL, 1, 1)",
+            "INSERT INTO command_runs (id, thread_id, program, words_hash, folder, queued, started, result) VALUES ('open', 10, 'cat key', 'h', 'f', 1, 1, 'done'), ('secret', 20, 'diary', 'h', 'f', 1, 1, 'done')",
+            "INSERT INTO command_days (thread_id, day, commands, cpu_ms) VALUES (10, '2026-01-01', 1, 5), (20, '2026-01-01', 1, 5)",
         ] {
             sqlx::query(sql).execute(&pool).await.unwrap();
         }
@@ -388,6 +404,10 @@ mod tests {
         assert!(payloads[0].contains("\"tool_name\":\"Bash\""));
         let items: Vec<(String, String, Option<String>)> = sqlx::query_as("SELECT text, short, cmd FROM items ORDER BY id").fetch_all(&snap).await.unwrap();
         assert_eq!(items, [("[private]".to_string(), "[private]".to_string(), Some("[private]".to_string())), ("water the plants".to_string(), "water".to_string(), None)], "the private topic's item is gone, a permission item keeps no command");
+        let runs: Vec<(String, String)> = sqlx::query_as("SELECT id, program FROM command_runs").fetch_all(&snap).await.unwrap();
+        assert_eq!(runs, [("open".to_string(), "[private]".to_string())]);
+        let days: Vec<i64> = sqlx::query_scalar("SELECT thread_id FROM command_days").fetch_all(&snap).await.unwrap();
+        assert_eq!(days, [10]);
         snap.close().await;
         let raw = std::fs::read(&snapshot).unwrap();
         assert!(!raw.windows(5).any(|w| w == b"diary") && !raw.windows(7).any(|w| w == b"hunter2") && !raw.windows(7).any(|w| w == b"cat key"), "deleted text is not left in free pages");

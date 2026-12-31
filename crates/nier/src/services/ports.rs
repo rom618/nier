@@ -1,4 +1,6 @@
 use crate::error::{ServiceError, ServiceResult};
+use crate::util::said::{Said, said};
+use axum::http::StatusCode;
 use crate::services::model::event::{Append, EventView, Origin};
 use crate::services::model::subagent::SubAgentView;
 use crate::services::model::turn::TurnReply;
@@ -49,7 +51,7 @@ impl From<SwapError> for ServiceError {
 
 pub fn not_stopped(who: &str, e: ServiceError) -> ServiceError {
     match e {
-        ServiceError::Conflict(why) => ServiceError::Conflict(format!("{who} could not be stopped: {why}")),
+        ServiceError::Conflict(why) => ServiceError::Told(StatusCode::CONFLICT, said!("{who} could not be stopped: {why}", who = Said::fixed(who), why = Said::fixed(&why))),
         e => e,
     }
 }

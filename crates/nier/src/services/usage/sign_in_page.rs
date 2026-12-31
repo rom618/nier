@@ -1,5 +1,6 @@
 //! Stats and `/cost` of a plain sign-in: the engine's own meter or cost figure, shared by topic.
 
+use crate::util::said::{said, shown};
 use crate::db::{Pool, engine_costs, limits, usage_slices};
 use crate::engine::{EngineKind, list_prices};
 use crate::error::ServiceResult;
@@ -156,7 +157,10 @@ async fn subscription(pool: &Pool, key: &str, engine: &str, midnights: &[i64], n
         })
         .collect();
     let tool = if key == "claude" { "Claude Code" } else { "Codex" };
-    let outside = outside.map(|t| StatsOutside { label: "Outside Nier".into(), hint: format!("{tool} sessions on this computer that no topic holds"), pct: t.pct, eur: money(rate, t.pct) });
+    let outside = outside.map(|t| {
+        let hint = said!("{tool} sessions on this computer that no topic holds", tool = tool);
+        StatsOutside { label: shown!("Outside Nier").into(), hint: hint.text.clone(), hint_said: Some(hint), pct: t.pct, eur: money(rate, t.pct) }
+    });
     Ok(Some(StatsGroup {
         key: key.into(),
         label: engine_label(key),

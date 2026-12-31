@@ -1,4 +1,8 @@
+use axum::http::StatusCode;
+use crate::util::said::said;
+use crate::util::said::Said;
 use super::projection::{self, DbState};
+use crate::util::said::shown;
 use crate::AppState;
 use crate::db::events as events_q;
 use crate::db::workers::{self as q, InsertOutcome};
@@ -80,7 +84,7 @@ pub async fn ensure(state: &AppState, thread_id: i64) -> ServiceResult<Arc<Runni
     state.disk.ensure_room()?;
     let (thread, _guard) = loop {
         if !state.workers.wait_not_stopping(thread_id, Duration::from_secs(300)).await {
-            return Err(ServiceError::Conflict("worker swap did not finish".into()));
+            return Err(ServiceError::Conflict(shown!("worker swap did not finish").into()));
         }
         let guard = state.workers.start_lock.lock().await;
         if state.workers.get(thread_id).is_some_and(|r| r.read(|s| s.stopping)) {
@@ -88,8 +92,8 @@ pub async fn ensure(state: &AppState, thread_id: i64) -> ServiceResult<Arc<Runni
         }
         let thread = topics_q::get_thread(&state.pool, thread_id).await?.ok_or(ServiceError::NotFound)?;
         match thread.state.as_str() {
-            "done" => return Err(ServiceError::Conflict("thread is done".into())),
-            "paused" => return Err(ServiceError::Conflict("thread is paused".into())),
+            "done" => return Err(ServiceError::Conflict(shown!("thread is done").into())),
+            "paused" => return Err(ServiceError::Conflict(shown!("thread is paused").into())),
             _ => {}
         }
         break (thread, guard);
@@ -110,7 +114,7 @@ pub async fn ensure(state: &AppState, thread_id: i64) -> ServiceResult<Arc<Runni
         let handle = WorkerHandle { name: row.tmux_name.clone() };
         if state.engine.alive(&handle).await {
             bugs::report_with(state, BugKind::TwoWorkersOneThread, None, &format!("worker row {} alive but not tracked", row.id), BugContext::default().with("thread_id", thread_id).with("worker_id", row.id)).await;
-            return Err(ServiceError::Conflict("a worker for this thread is not tracked".into()));
+            return Err(ServiceError::Conflict(shown!("a worker for this thread is not tracked").into()));
         }
         set_dead(state, row.id).await?;
     }
@@ -124,7 +128,7 @@ pub async fn ensure(state: &AppState, thread_id: i64) -> ServiceResult<Arc<Runni
     Ok(started)
 }
 
-pub const RESUME_TEXT: &str = "Resumed the full session";
+pub const RESUME_TEXT: &str = shown!("Resumed the full session");
 
 pub(super) async fn previous_session(state: &AppState, thread: &topics_q::ThreadRow) -> ServiceResult<Option<String>> {
     if !state.engine.has(&thread.engine, "resume") {
@@ -219,6 +223,14 @@ pub(super) async fn release_unechoed(state: &AppState, thread_id: i64, resumed: 
     Ok(())
 }
 
+/// What a worker of this topic does without asking: what the person allowed, and opening the pages of its rules.
+async fn allowed(state: &AppState, topic: &topics_q::TopicRow, engine: &str) -> ServiceResult<Vec<String>> {
+    let chat = topic.kind == crate::services::topics::TopicKind::Chat.as_str();
+    let mut rules = crate::services::perm_rules::allow_list(state, topic.id).await?;
+    rules.extend(crate::services::rules::page_reads(state, engine, chat).await?);
+    Ok(rules)
+}
+
 pub(super) async fn start_worker_inner(state: &AppState, thread: &topics_q::ThreadRow, resume: Option<String>) -> ServiceResult<Arc<Running>> {
     let topic = topics_q::get_topic(&state.pool, thread.topic_id).await?.ok_or(ServiceError::NotFound)?;
     let folder = std::path::PathBuf::from(&topic.folder);
@@ -236,7 +248,7 @@ pub(super) async fn start_worker_inner(state: &AppState, thread: &topics_q::Thre
         InsertOutcome::Inserted(id) => id,
         InsertOutcome::LiveWorkerExists => {
             bugs::report_with(state, BugKind::TwoWorkersOneThread, None, &format!("second worker requested for thread {}", thread.id), BugContext::default().with("thread_id", thread.id)).await;
-            return Err(ServiceError::Conflict("thread already has a worker".into()));
+            return Err(ServiceError::Conflict(shown!("thread already has a worker").into()));
         }
     };
     let areas = crate::services::topic_files::Areas::of(&state.config, topic.id, &topic.folder);
@@ -252,7 +264,7 @@ pub(super) async fn start_worker_inner(state: &AppState, thread: &topics_q::Thre
     let (perm_mode, notice) = crate::services::worker_spec::worker_mode(state, &topic, &thread.engine);
     match notice {
         crate::services::worker_spec::Notice::None => {}
-        crate::services::worker_spec::Notice::AutoOff => notice_once(state, thread.id, crate::services::worker_spec::AUTO_OFF_NOTICE).await?,
+        crate::services::worker_spec::Notice::AutoOff => notice_once(state, thread.id, &Said::fixed(crate::services::worker_spec::AUTO_OFF_NOTICE)).await?,
         crate::services::worker_spec::Notice::Unchecked => notice_once(state, thread.id, &crate::services::worker_spec::unchecked_text(state, &thread.engine)).await?,
     }
     let spec = WorkerSpec {
@@ -266,7 +278,7 @@ pub(super) async fn start_worker_inner(state: &AppState, thread: &topics_q::Thre
         bootstrap: text,
         rules,
         extra_dirs: std::iter::once(areas.scratch).chain(repos).collect(),
-        allow_rules: crate::services::perm_rules::allow_list(state, topic.id).await?,
+        allow_rules: allowed(state, &topic, &thread.engine).await?,
         resume: resume.map(|session| crate::engine::Resume { session, fork: false }),
         ephemeral: false,
         confine,
@@ -300,9 +312,9 @@ pub(super) async fn start_worker_inner(state: &AppState, thread: &topics_q::Thre
     Ok(running)
 }
 
-pub(super) async fn notice_once(state: &AppState, thread_id: i64, text: &str) -> ServiceResult<()> {
-    if !events_q::has_notice(&state.pool, thread_id, text).await? {
-        conversation::append(state, Append { thread_id, kind: "notice", role: "system", body: json!({"text": text}), internal: false, source_uuid: None, ts: None }).await?;
+pub(super) async fn notice_once(state: &AppState, thread_id: i64, text: &Said) -> ServiceResult<()> {
+    if !events_q::has_notice(&state.pool, thread_id, &text.text).await? {
+        conversation::append(state, Append { thread_id, kind: "notice", role: "system", body: text.body(), internal: false, source_uuid: None, ts: None }).await?;
     }
     Ok(())
 }
@@ -324,38 +336,38 @@ pub(super) async fn save_session(state: &AppState, running: &Running) {
 pub async fn resume_full(state: &AppState, thread_id: i64) -> ServiceResult<()> {
     let thread = topics_q::get_thread(&state.pool, thread_id).await?.ok_or(ServiceError::NotFound)?;
     match thread.state.as_str() {
-        "done" => return Err(ServiceError::Conflict("thread is done".into())),
-        "paused" => return Err(ServiceError::Conflict("thread is paused".into())),
+        "done" => return Err(ServiceError::Conflict(shown!("thread is done").into())),
+        "paused" => return Err(ServiceError::Conflict(shown!("thread is paused").into())),
         _ => {}
     }
     if !state.engine.has(&thread.engine, "resume") {
-        return Err(ServiceError::Conflict(format!("{} cannot resume a session", thread.engine)));
+        return Err(ServiceError::Told(StatusCode::CONFLICT, said!("{engine} cannot resume a session", engine = thread.engine)));
     }
-    let (seq, session) = events_q::latest_swap(&state.pool, thread_id).await?.ok_or_else(|| ServiceError::Conflict("there is no swapped session to resume".into()))?;
-    let session = session.ok_or_else(|| ServiceError::Conflict("the swap kept no session id".into()))?;
+    let (seq, session) = events_q::latest_swap(&state.pool, thread_id).await?.ok_or_else(|| ServiceError::Conflict(shown!("there is no swapped session to resume").into()))?;
+    let session = session.ok_or_else(|| ServiceError::Conflict(shown!("the swap kept no session id").into()))?;
     if let Some(engine) = q::engine_of_session(&state.pool, &session).await?
         && engine != thread.engine
     {
-        return Err(ServiceError::Conflict(format!("the swapped session ran on {engine}, this thread now runs on {}", thread.engine)));
+        return Err(ServiceError::Told(StatusCode::CONFLICT, said!("the swapped session ran on {engine}, this thread now runs on {now}", engine = engine, now = thread.engine)));
     }
     if events_q::last_reset(&state.pool, thread_id).await?.is_some_and(|(reset, _, _)| reset > seq) {
-        return Err(ServiceError::Conflict("the conversation was cleared or rewound after the swap".into()));
+        return Err(ServiceError::Conflict(shown!("the conversation was cleared or rewound after the swap").into()));
     }
     if events_q::last_move_seq(&state.pool, thread_id).await?.is_some_and(|m| m > seq) {
-        return Err(ServiceError::Conflict("messages were moved into or out of this conversation after the swap".into()));
+        return Err(ServiceError::Conflict(shown!("messages were moved into or out of this conversation after the swap").into()));
     }
     if let Some(running) = state.workers.get(thread_id)
         && busy(state, &running).await
     {
-        return Err(ServiceError::Conflict("the agent is working; resume when it is idle".into()));
+        return Err(ServiceError::Conflict(shown!("the agent is working; resume when it is idle").into()));
     }
     if pending_q::count_waiting_for_thread(&state.pool, thread_id).await? > 0 || state.lanes.busy(thread_id) {
-        return Err(ServiceError::Conflict("the agent is working; resume when it is idle".into()));
+        return Err(ServiceError::Conflict(shown!("the agent is working; resume when it is idle").into()));
     }
     let _guard = state.workers.start_lock.lock().await;
     if let Some(running) = state.workers.get(thread_id) {
         if running.read(|s| s.session_id.as_deref() == Some(session.as_str())) {
-            return Err(ServiceError::Conflict("the thread already runs that session".into()));
+            return Err(ServiceError::Conflict(shown!("the thread already runs that session").into()));
         }
         crate::services::folder_trust::check_worker_start(state, &thread.engine).await?;
         stop_without_handoff(state, &running).await;
@@ -401,6 +413,8 @@ pub async fn rebuild(state: &AppState) -> ServiceResult<()> {
             let context = if mid_turn { Some(died_context(state, row.id, cause).await) } else { None };
             if !alive {
                 crate::services::cut_answer::lost_with_worker(state, row.thread_id, row.id, row.last_activity).await?;
+                // When it ended is unknown: counted as now, so what it was given stays while a message may resume it.
+                projection::touch(&state.pool, row.id, now_ms()).await?;
             }
             if let Err(e) = set_dead(state, row.id).await {
                 tracing::warn!(worker = row.id, error = %e, "gone worker not marked dead");

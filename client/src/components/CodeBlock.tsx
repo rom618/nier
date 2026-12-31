@@ -19,6 +19,7 @@ import typescript from "highlight.js/lib/languages/typescript";
 import xml from "highlight.js/lib/languages/xml";
 import yaml from "highlight.js/lib/languages/yaml";
 import { useState } from "react";
+import { t } from "../lang";
 
 const LANGS = { bash, c, cpp, css, diff, go, ini, java, javascript, json, markdown, nix, python, rust, shell, sql, typescript, xml, yaml };
 for (const [name, def] of Object.entries(LANGS)) hljs.registerLanguage(name, def);
@@ -51,8 +52,8 @@ export function CodeBlock({ code, lang }: { code: string; lang?: string }) {
   };
   return (
     <div className="code">
-      <button type="button" className="codecopy" data-act="copy-code" aria-label="Copy code" onClick={copy}>
-        {copied ? "Copied" : "Copy"}
+      <button type="button" className="codecopy" data-act="copy-code" aria-label={t("Copy code")} onClick={copy}>
+        {copied ? t("Copied") : t("Copy")}
       </button>
       {html === null ? <pre>{code}</pre> : <pre className="hl" data-lang={lang} dangerouslySetInnerHTML={{ __html: html }} />}
     </div>

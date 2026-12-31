@@ -1,0 +1,10 @@
+{
+  "bundle": {
+    "targets": ["app"],
+    "icon": ["icons/icon.icns"],
+    "macOS": {
+      "signingIdentity": "-",
+      "minimumSystemVersion": "13.0"
+    }
+  }
+}

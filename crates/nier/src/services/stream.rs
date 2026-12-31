@@ -20,6 +20,10 @@ pub enum StreamMsg {
     Tasks { thread_id: i64, tasks: Vec<crate::services::model::task::TaskLine> },
     Snapshot { as_of: i64 },
     Topics,
+    /// The listeners of this topic, their signals or their state changed.
+    Listeners { topic_id: i64 },
+    /// What the Rules screen shows may have changed.
+    Rules,
     /// The person had a conversation in front of them, in this window or another.
     Visit { thread_id: i64, read_at: i64 },
     Phone { name: String },
@@ -44,6 +48,8 @@ impl StreamMsg {
             StreamMsg::WorkerMeta { .. } => "worker_meta",
             StreamMsg::Snapshot { .. } => "snapshot",
             StreamMsg::Topics => "topics",
+            StreamMsg::Listeners { .. } => "listeners",
+            StreamMsg::Rules => "rules",
             StreamMsg::Visit { .. } => "visit",
             StreamMsg::Phone { .. } => "phone",
             StreamMsg::Disk { .. } => "disk",

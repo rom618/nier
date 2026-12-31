@@ -1,10 +1,14 @@
+use crate::util::said::{ItemSaid, Said, said};
 use crate::AppState;
 use crate::util::text::clip_chars;
 use crate::db::items::{self as iq, NewItem};
 pub use crate::db::items::Owner;
 use crate::db::topics::{self as tq, TopicRow};
-use crate::db::now_ms;
+use crate::db::{Tx, now_ms};
+use crate::db::item_wake as wq;
+use crate::services::change_log::{run_of, writing};
 use crate::error::{ServiceError, ServiceResult};
+use crate::services::info_change;
 use crate::services::item_change;
 use crate::services::item_wait::{self, Wait, WaitIn};
 use crate::services::items;
@@ -181,7 +185,7 @@ pub async fn topic_get(state: &AppState, reference: &str) -> ServiceResult<Agent
     Ok(agent_topic(topics::view(state, t).await?, true))
 }
 
-pub async fn topic_info(state: &AppState, reference: &str, patch: InfoPatch, dry_run: bool) -> ServiceResult<TopicOut> {
+pub async fn topic_info(state: &AppState, reference: &str, patch: InfoPatch, actor: &str, dry_run: bool) -> ServiceResult<TopicOut> {
     let t = resolve_topic(state, reference).await?;
     let before = (t.goal.clone(), t.notes.clone(), t.doc_page.clone());
     if dry_run {
@@ -197,11 +201,13 @@ pub async fn topic_info(state: &AppState, reference: &str, patch: InfoPatch, dry
                 .collect();
             (vec![format!("set {} of {}", fields.join(", "), t.name)], "nothing changed yet; send dry_run false to apply".to_string())
         };
-        return Ok(TopicOut { dry_run: true, changed: false, topic: Some(topic), plan, hint: Some(hint) });
+        return Ok(TopicOut { id: None, dry_run: true, changed: false, topic: Some(topic), plan, hint: Some(hint) });
     }
-    let v = topics::set_info(state, t.id, patch).await?;
-    let changed = before != (v.topic.goal.clone(), v.topic.notes.clone(), v.topic.doc_page.clone());
-    Ok(TopicOut::applied(changed, agent_topic(v, true)))
+    let (v, applied) = info_change::set(state, t.id, patch, actor).await?;
+    let mut out = TopicOut::applied(applied.is_some(), agent_topic(v, true));
+    out.id = applied;
+    out.hint = applied.map(|id| format!("undo with POST /api/agent/undo/{id} (dry_run false to apply)"));
+    Ok(out)
 }
 
 pub async fn folder_list(state: &AppState, reference: &str, dir: &str) -> ServiceResult<Vec<FileEntry>> {
@@ -223,6 +229,8 @@ pub async fn folder_raw(state: &AppState, reference: &str, path: &str) -> Servic
 
 #[derive(Clone, Debug, Serialize, ToSchema)]
 pub struct TopicOut {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub id: Option<i64>,
     pub dry_run: bool,
     pub changed: bool,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -235,7 +243,7 @@ pub struct TopicOut {
 
 impl TopicOut {
     fn applied(changed: bool, topic: AgentTopic) -> Self {
-        TopicOut { dry_run: false, changed, topic: Some(topic), plan: Vec::new(), hint: None }
+        TopicOut { id: None, dry_run: false, changed, topic: Some(topic), plan: Vec::new(), hint: None }
     }
 }
 
@@ -257,7 +265,7 @@ pub async fn topic_create(state: &AppState, name: &str, kind: &str, initial_stat
         let topic = topic_get(state, &existing.id.to_string()).await?;
         if dry_run {
             let hint = Some(format!("nothing to do: topic {} exists (id {})", topic.name, topic.id));
-            return Ok(TopicOut { dry_run: true, changed: false, topic: Some(topic), plan: Vec::new(), hint });
+            return Ok(TopicOut { id: None, dry_run: true, changed: false, topic: Some(topic), plan: Vec::new(), hint });
         }
         return Ok(TopicOut::applied(false, topic));
     }
@@ -272,7 +280,7 @@ pub async fn topic_create(state: &AppState, name: &str, kind: &str, initial_stat
         extras.extend(engine.map(|e| format!("engine: {e}")));
         let tail = if extras.is_empty() { String::new() } else { format!(" ({})", extras.join(", ")) };
         let plan = vec![format!("create {} topic {name}{tail}", if kind == TopicKind::Area { "area" } else { "task" })];
-        return Ok(TopicOut { dry_run: true, changed: false, topic: None, plan, hint: Some("nothing changed yet; send dry_run false to apply".into()) });
+        return Ok(TopicOut { id: None, dry_run: true, changed: false, topic: None, plan, hint: Some("nothing changed yet; send dry_run false to apply".into()) });
     }
     let view = topics::create_with_engine(state, &name, kind, None, engine).await?;
     if let Some(s) = initial_state.filter(|s| *s != "active") {
@@ -321,6 +329,11 @@ pub async fn item_create(state: &AppState, topic: &str, kind: &str, text: &str, 
     }
     let n = NewItem { kind: kind.into(), short: items::short_of(text), text: text.into(), topic_id: Some(topic.id), thread_id, allow_other: true, choices_json: Some(r#"[{"id":"done","label":"Done"}]"#.into()), owner, ..Default::default() };
     if let Some(existing) = items::find_open_same(state, &n, kind).await? {
+        if let Some(run) = run_of(actor)
+            && !crate::db::update_runs::touches(&state.pool, run, actor, existing.id, existing.topic_id).await?
+        {
+            return Err(ServiceError::Forbidden(format!("item {} is already open with these words and is not one of this update's", existing.id)));
+        }
         let nothing = format!("nothing to do: item {} is already open with this text", existing.id);
         if wait.is_empty() {
             return Ok(ItemOut::already(dry_run, item_view(state, existing).await?, nothing));
@@ -335,21 +348,14 @@ pub async fn item_create(state: &AppState, topic: &str, kind: &str, text: &str, 
         }
         return Ok(ItemOut::dry(None, Some(plan), String::new()));
     }
-    let view = items::create(state, n).await?;
-    let row = match wait {
-        Some(wait) => {
-            let row = item_wait::write(state, view.id, wait).await?;
-            items::publish(state, row.clone()).await?;
-            row
-        }
-        None => iq::get(&state.pool, view.id).await?.ok_or(ServiceError::NotFound)?,
-    };
-    let summary = format!("created {} item {}: {}", row.kind, row.id, row.short);
-    let applied = item_change::record(state, "item_add", None, &row, &summary, actor).await?;
-    let mut out = ItemOut::applied(true, item_view(state, row).await?);
-    out.id = Some(applied);
-    out.hint = Some(format!("undo with POST /api/agent/undo/{applied} (dry_run false to apply)"));
-    Ok(out)
+    let mut tx = writing(state, actor, Some(topic.id)).await?;
+    let id = iq::insert_in(&mut tx, &n, now_ms()).await?;
+    if let Some(wait) = wait
+        && !wq::set_wait_in(&mut tx, id, wait.not_before, &wait.after, now_ms()).await?
+    {
+        return Err(item_raced());
+    }
+    recorded(state, tx, "item_add", None, id, |row| said!("created {kind} item {id}: {short}", kind = Said::word(&row.kind), id = row.id, short = row.short), actor).await
 }
 
 async fn wait_note(state: &AppState, wait: &Wait) -> ServiceResult<String> {
@@ -366,10 +372,11 @@ async fn item_rewait(state: &AppState, row: iq::ItemRow, input: &WaitIn, nothing
         let plan = format!("set the wait of item {}: {}{}", row.id, row.short, wait_note(state, &wait).await?);
         return Ok(ItemOut::dry(Some(item_view(state, row).await?), Some(plan), String::new()));
     }
-    let after = item_wait::write(state, row.id, wait).await?;
-    items::publish(state, after.clone()).await?;
-    let summary = format!("set the wait of item {}: {}", after.id, after.short);
-    recorded(state, "item_update", &row, after, &summary, actor).await
+    let mut tx = writing(state, actor, row.topic_id).await?;
+    if !wq::set_wait_in(&mut tx, row.id, wait.not_before, &wait.after, now_ms()).await? {
+        return Err(item_raced());
+    }
+    recorded(state, tx, "item_update", Some(&row), row.id, |after| said!("set the wait of item {id}: {short}", id = after.id, short = after.short), actor).await
 }
 
 async fn own_item(state: &AppState, id: i64) -> ServiceResult<iq::ItemRow> {
@@ -391,8 +398,15 @@ fn item_raced() -> ServiceError {
     ServiceError::Conflict("the item changed since you read it".into())
 }
 
-async fn recorded(state: &AppState, action: &str, before: &iq::ItemRow, after: iq::ItemRow, summary: &str, actor: &str) -> ServiceResult<ItemOut> {
-    let applied = item_change::record(state, action, Some(before), &after, summary, actor).await?;
+/// Reads the item as written, logs the change and commits both; a run's agent to-do wakes nobody.
+async fn recorded(state: &AppState, mut tx: Tx, action: &str, before: Option<&iq::ItemRow>, id: i64, summary: impl FnOnce(&iq::ItemRow) -> Said, actor: &str) -> ServiceResult<ItemOut> {
+    if run_of(actor).is_some() {
+        iq::mark_woken_in(&mut tx, id, now_ms()).await?;
+    }
+    let after = iq::get_in(&mut tx, id).await?.ok_or(ServiceError::NotFound)?;
+    let applied = item_change::record(&mut tx, action, before, &after, &summary(&after), actor).await?;
+    tx.commit().await?;
+    items::publish(state, after.clone()).await?;
     let mut out = ItemOut::applied(true, item_view(state, after).await?);
     out.id = Some(applied);
     out.hint = Some(format!("undo with POST /api/agent/undo/{applied} (dry_run false to apply)"));
@@ -406,17 +420,21 @@ pub async fn item_close(state: &AppState, id: i64, note: Option<&str>, actor: &s
         return Ok(ItemOut::already(dry_run, item_view(state, row).await?, nothing));
     }
     let note = note.map(str::trim).filter(|n| !n.is_empty()).map(|n| n.chars().take(ITEM_TEXT_MAX).collect::<String>());
-    let line = format!("closed by the agent: {}", note.unwrap_or_else(|| row.short.clone()));
+    let said = said!("closed by the agent: {note}", note = note.unwrap_or_else(|| row.short.clone()));
+    let line = said.text.clone();
     if dry_run {
         return Ok(ItemOut::dry(Some(item_view(state, row.clone()).await?), Some(format!("close item {id}: {}", row.short)), String::new()));
     }
-    if !iq::close_from(&state.pool, id, &row.state, &line, iq::By::Agent, now_ms()).await? {
+    let mut tx = writing(state, actor, row.topic_id).await?;
+    let now = now_ms();
+    if !iq::close_from_in(&mut tx, id, &row.state, &line, iq::By::Agent, now).await? {
         return Err(item_raced());
     }
-    let after = iq::get(&state.pool, id).await?.ok_or(ServiceError::NotFound)?;
-    items::publish(state, after.clone()).await?;
-    let summary = format!("closed item {id}: {}", after.short);
-    recorded(state, "item_close", &row, after, &summary, actor).await
+    iq::say(&mut tx, id, &ItemSaid { text: None, closed_line: Some(said) }).await?;
+    if run_of(actor).is_some() {
+        wq::mark_waiting_on_woken_in(&mut tx, id, now).await?;
+    }
+    recorded(state, tx, "item_close", Some(&row), id, |after| said!("closed item {id}: {short}", id = id, short = after.short), actor).await
 }
 
 pub async fn item_reopen(state: &AppState, id: i64, from: Option<i64>, actor: &str, dry_run: bool) -> ServiceResult<ItemOut> {
@@ -431,13 +449,11 @@ pub async fn item_reopen(state: &AppState, id: i64, from: Option<i64>, actor: &s
     if dry_run {
         return Ok(ItemOut::dry(Some(item_view(state, row.clone()).await?), Some(format!("reopen item {id}: {}", row.short)), String::new()));
     }
-    if !iq::reopen(&state.pool, id, now_ms()).await? {
+    let mut tx = writing(state, actor, row.topic_id).await?;
+    if !iq::reopen_in(&mut tx, id, now_ms()).await? {
         return Err(ServiceError::Conflict("an open item with the same source exists".into()));
     }
-    let after = iq::get(&state.pool, id).await?.ok_or(ServiceError::NotFound)?;
-    items::publish(state, after.clone()).await?;
-    let summary = format!("reopened item {id}: {}", after.short);
-    recorded(state, "item_reopen", &row, after, &summary, actor).await
+    recorded(state, tx, "item_reopen", Some(&row), id, |after| said!("reopened item {id}: {short}", id = id, short = after.short), actor).await
 }
 
 /// Chat hands work to a topic by a route card only, never through the to-dos of its sessions; nier-update takes none from outside it.
@@ -494,17 +510,14 @@ pub async fn item_update(state: &AppState, id: i64, text: Option<&str>, topic: O
         return Ok(ItemOut::dry(Some(item_view(state, row.clone()).await?), Some(format!("update item {id}: {}{note}", row.short)), String::new()));
     }
     let short = if new_text == row.text { row.short.clone() } else { items::short_of(&new_text) };
-    if rewritten && !iq::set_text_topic(&state.pool, id, &row.state, &new_text, &short, new_topic, now_ms()).await? {
+    let mut tx = writing(state, actor, row.topic_id).await?;
+    if rewritten && !iq::set_text_topic_in(&mut tx, id, &row.state, &new_text, &short, new_topic, now_ms()).await? {
         return Err(item_raced());
     }
-    if rewaited {
-        item_wait::write(state, id, new_wait).await?;
+    if rewaited && !wq::set_wait_in(&mut tx, id, new_wait.not_before, &new_wait.after, now_ms()).await? {
+        return Err(item_raced());
     }
-    let before = row;
-    let row = iq::get(&state.pool, id).await?.ok_or(ServiceError::NotFound)?;
-    items::publish(state, row.clone()).await?;
-    let summary = format!("updated item {id}: {}", row.short);
-    recorded(state, "item_update", &before, row, &summary, actor).await
+    recorded(state, tx, "item_update", Some(&row), id, |after| said!("updated item {id}: {short}", id = id, short = after.short), actor).await
 }
 
 pub async fn item_owner(state: &AppState, id: i64, owner: iq::Owner, from: Option<i64>, actor: &str, dry_run: bool) -> ServiceResult<ItemOut> {
@@ -531,13 +544,11 @@ pub async fn item_owner(state: &AppState, id: i64, owner: iq::Owner, from: Optio
         let effect = if owner == iq::Owner::Agent { format!("it leaves the user's Later list for the tasks of {}", topic.name) } else { format!("it leaves the tasks of {} for the user's Later list", topic.name) };
         return Ok(ItemOut::dry(Some(item_view(state, row).await?), Some(format!("give item {id} to {who}: {effect}")), String::new()));
     }
-    if !iq::set_owner(&state.pool, id, &row.state, owner.as_str(), now_ms()).await? {
+    let mut tx = writing(state, actor, Some(topic_id)).await?;
+    if !iq::set_owner_in(&mut tx, id, &row.state, owner.as_str(), now_ms()).await? {
         return Err(item_raced());
     }
-    let after = iq::get(&state.pool, id).await?.ok_or(ServiceError::NotFound)?;
-    items::publish(state, after.clone()).await?;
-    let summary = format!("gave item {id} to {who}: {}", after.short);
-    recorded(state, "item_owner", &row, after, &summary, actor).await
+    recorded(state, tx, "item_owner", Some(&row), id, |after| said!("gave item {id} to {who}: {short}", id = id, who = Said::word(who), short = after.short), actor).await
 }
 
 #[cfg(test)]

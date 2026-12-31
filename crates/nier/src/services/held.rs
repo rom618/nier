@@ -1,3 +1,4 @@
+use crate::util::said::shown;
 use crate::AppState;
 use crate::db::held as q;
 pub use crate::db::held::HeldRow;
@@ -54,9 +55,9 @@ pub async fn hold(state: &AppState, thread_id: i64, text: &str, client_id: Optio
 pub async fn take_back(state: &AppState, thread_id: i64, held_id: i64) -> ServiceResult<String> {
     topics_q::get_thread(&state.pool, thread_id).await?.ok_or(ServiceError::NotFound)?;
     if state.lanes.held_is_taken(held_id) {
-        return Err(ServiceError::Conflict("already sent".into()));
+        return Err(ServiceError::Conflict(shown!("already sent").into()));
     }
-    let row = q::take(&state.pool, thread_id, held_id).await?.ok_or_else(|| ServiceError::Conflict("already sent".into()))?;
+    let row = q::take(&state.pool, thread_id, held_id).await?.ok_or_else(|| ServiceError::Conflict(shown!("already sent").into()))?;
     publish(state, thread_id).await;
     Ok(row.text)
 }
@@ -82,7 +83,7 @@ pub async fn send_now(state: &AppState, thread_id: i64) -> ServiceResult<EventVi
     topics_q::get_thread(&state.pool, thread_id).await?.ok_or(ServiceError::NotFound)?;
     let taken = state.lanes.take_held(q::list(&state.pool, thread_id).await?);
     if taken.is_empty() {
-        return Err(ServiceError::Conflict("nothing is queued".into()));
+        return Err(ServiceError::Conflict(shown!("nothing is queued").into()));
     }
     let mut rows = match without_sent(state, thread_id, taken.clone()).await {
         Ok(rows) => rows,
@@ -93,7 +94,7 @@ pub async fn send_now(state: &AppState, thread_id: i64) -> ServiceResult<EventVi
     };
     if rows.is_empty() {
         publish(state, thread_id).await;
-        return Err(ServiceError::Conflict("nothing is queued".into()));
+        return Err(ServiceError::Conflict(shown!("nothing is queued").into()));
     }
     loop {
         let text = rows.iter().map(|r| r.text.as_str()).collect::<Vec<_>>().join("\n\n");

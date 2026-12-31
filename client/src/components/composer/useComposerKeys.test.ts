@@ -19,6 +19,7 @@ const ctx: KeyCtx = {
   canTakeBack: false,
   historyLen: 0,
   histIdx: -1,
+  mac: false,
 };
 
 const ev = (key: string, mods: Partial<KeyEv> = {}): KeyEv => ({ key, ctrl: false, meta: false, alt: false, shift: false, composing: false, ...mods });
@@ -37,6 +38,10 @@ const rows: Row[] = [
   ["Ctrl+C with text clears", ev("c", { ctrl: true }), {}, { t: "clear", prevent: true }],
   ["Ctrl+C on an empty box while working interrupts", ev("c", { ctrl: true }), { boxEmpty: true, working: true }, { t: "interrupt", prevent: true }],
   ["Ctrl+C with a selection is left to the browser", ev("c", { ctrl: true }), { selStart: 0, selEnd: 3 }, { t: "noop" }],
+  ["Ctrl+C on a Mac clears", ev("c", { ctrl: true }), { mac: true }, { t: "clear", prevent: true }],
+  ["Cmd+C on a Mac with nothing selected keeps the text", ev("c", { meta: true }), { mac: true }, null],
+  ["Cmd+C on an empty box of a Mac does not interrupt", ev("c", { meta: true }), { mac: true, boxEmpty: true, working: true }, null],
+  ["Meta+C elsewhere clears", ev("c", { meta: true }), {}, { t: "clear", prevent: true }],
   ["Ctrl+S with text stashes", ev("s", { ctrl: true }), {}, { t: "stash", prevent: true, stop: true }],
   ["Ctrl+S on an empty box restores", ev("s", { ctrl: true }), { boxEmpty: true }, { t: "unstash", prevent: true, stop: true }],
   ["Ctrl+] arms the jump", ev("]", { ctrl: true }), {}, { t: "arm-jump", prevent: true }],

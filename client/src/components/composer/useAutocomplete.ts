@@ -4,6 +4,7 @@ import type { CommandView } from "../../api/types";
 import { menuFor } from "../../logic/commands";
 import { type Caps, allowedCommands } from "../../logic/engines";
 import { slashToken } from "../../logic/keys";
+import { known } from "../../lang";
 
 export interface Ac {
   type: "slash" | "file";
@@ -35,7 +36,7 @@ export function useAutocomplete({ ta, threadId, topicId, shell, commands, caps, 
   const updateAc = (v: string, caret: number) => {
     const tok = shell ? null : slashToken(v, caret);
     if (tok && (!tok.atStart || /^\/\S*$/.test(v))) {
-      const items = menuFor(tok.query, allowedCommands(commands ?? [], caps)).map((c) => ["/" + c.name, c.desc] as [string, string]);
+      const items = menuFor(tok.query, allowedCommands(commands ?? [], caps)).map((c) => ["/" + c.name, c.kind === "nier" ? known(c.desc) : c.desc] as [string, string]);
       setAc(items.length ? { type: "slash", items, sel: 0, from: tok.from, mid: !tok.atStart } : null);
       return;
     }

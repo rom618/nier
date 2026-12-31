@@ -52,8 +52,7 @@ async fn select_undo_and_outbox_then_delivered_with_next_message() {
     let sent = env.engine.sent("nier-1");
     assert_eq!(sent.len(), 2, "one delivery: {sent:?}");
     assert_eq!(sent[1], format!("go on\n\nMy answers in Nier:\n- Item #{id}: Postgres\n\n{}", nier::engine::from_app(&format!("The items the person's answers refer to:\n- Item #{id} (decision): \"Which db?\"."))), "the person's words first as plain lines, Nier's part after");
-    let (_, list) = env.call("GET", &format!("/api/items?topic={topic}&all=true"), None).await;
-    assert_eq!(list[0]["state"], "closed");
+    common::wait_for("the answered item being closed", async || env.call("GET", &format!("/api/items?topic={topic}&all=true"), None).await.1[0]["state"] == "closed").await;
     let (s, _) = env.call("POST", &format!("/api/items/{id}/undo"), None).await;
     assert_eq!(s, 409);
 }

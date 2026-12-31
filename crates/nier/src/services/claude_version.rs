@@ -1,3 +1,5 @@
+use crate::util::said::shown;
+use crate::util::said::{Said, said};
 use crate::AppState;
 use crate::config::Config;
 use crate::db::items::{self as items_q, By, NewItem, Owner};
@@ -104,11 +106,14 @@ pub fn write_notified(dir: &Path, n: &Notified) -> std::io::Result<()> {
 }
 
 pub fn item_text(installed: &str, tested: &str, build_tested: Option<&str>) -> String {
-    let checked = match build_tested.and_then(token) {
-        Some(v) => format!(" (checked with Claude Code {v})"),
-        None => String::new(),
-    };
-    format!("Claude Code updated to {installed}; this Nier was checked with {tested}. A Nier update is ready{checked}: Settings > About > Update.")
+    item_said(installed, tested, build_tested).text
+}
+
+fn item_said(installed: &str, tested: &str, build_tested: Option<&str>) -> Said {
+    match build_tested.and_then(token) {
+        Some(v) => said!("Claude Code updated to {installed}; this Nier was checked with {tested}. A Nier update is ready (checked with Claude Code {version}): Settings > About > Update.", installed = installed, tested = tested, version = v),
+        None => said!("Claude Code updated to {installed}; this Nier was checked with {tested}. A Nier update is ready: Settings > About > Update.", installed = installed, tested = tested),
+    }
 }
 
 async fn close_open(state: &AppState, id: i64, line: &str) -> ServiceResult<()> {
@@ -137,7 +142,7 @@ async fn run(state: &AppState) -> ServiceResult<()> {
     if !newer(&installed, tested()) {
         if let Some(n) = notified {
             if let Some(id) = n.item_id {
-                close_open(state, id, "this Nier now matches Claude Code").await?;
+                close_open(state, id, shown!("this Nier now matches Claude Code")).await?;
             }
             let _ = std::fs::remove_file(config.update_dir.join(NOTIFIED_FILE));
         }
@@ -153,11 +158,12 @@ async fn run(state: &AppState) -> ServiceResult<()> {
         return Ok(());
     }
     if let Some(id) = notified.and_then(|n| n.item_id) {
-        close_open(state, id, "replaced by a newer Claude Code notice").await?;
+        close_open(state, id, shown!("replaced by a newer Claude Code notice")).await?;
     }
-    let text = item_text(&installed, tested(), latest.claude_version.as_deref());
+    let said = item_said(&installed, tested(), latest.claude_version.as_deref());
+    let text = said.text.clone();
     let topic = topics::general(state).await?;
-    let n = NewItem { kind: "later".into(), short: items::short_of(&text), text, topic_id: Some(topic.id), owner: Owner::Person, ..Default::default() };
+    let n = NewItem { kind: "later".into(), short: items::short_of(&text), text, topic_id: Some(topic.id), owner: Owner::Person, said: Some(said), ..Default::default() };
     let made = items::create(state, n).await?;
     if let Err(e) = write_notified(&config.update_dir, &Notified { version: installed, item_id: Some(made.id) }) {
         tracing::warn!(error = %e, "claude notice state was not saved");

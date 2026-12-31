@@ -1,5 +1,6 @@
 import type { AskOption, Item, ItemAnswerIn } from "../api/types";
 import { rowChoices } from "./outbox";
+import { t } from "../lang";
 
 export interface Choice {
   label: string;
@@ -62,13 +63,13 @@ export function choicesOf(item: Item): Choice[] {
   if (item.kind === "script") return [];
   if (item.form) {
     const opts = item.form.options.map((o): Choice => ({ label: o.label, ans: o.label, desc: o.description, preview: o.preview }));
-    const other: Choice = { label: opts.length ? "Other" : "Answer", free: true };
-    return item.form.multi && opts.length ? [...opts, other, { label: "Next", next: true }] : [...opts, other];
+    const other: Choice = { label: opts.length ? t("Other") : t("Answer"), free: true };
+    return item.form.multi && opts.length ? [...opts, other, { label: t("Next"), next: true }] : [...opts, other];
   }
   const base: Choice[] = rowChoices(item).map((c) => ({ label: c.label, ans: c.ans }));
   if (item.kind === "permission" || item.allow_other === false) return base;
-  if (item.kind !== "question") return base.concat([{ label: "Comment", free: true }]);
-  return base.concat([{ label: base.length ? "Other" : "Answer", free: true }]);
+  if (item.kind !== "question") return base.concat([{ label: t("Comment"), free: true }]);
+  return base.concat([{ label: base.length ? t("Other") : t("Answer"), free: true }]);
 }
 
 export function loneFree(item: Item): boolean {

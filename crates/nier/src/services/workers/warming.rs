@@ -13,7 +13,7 @@ use std::time::Duration;
 
 pub const MIN_WARM_TOKENS: i64 = 50_000;
 pub const LARGE_TOKENS: i64 = 200_000;
-pub const CACHE_TTL_MS: i64 = 60 * 60 * 1000;
+pub use crate::db::warmups::CACHE_TTL_MS;
 pub const WARM_EVERY_MS: i64 = 55 * 60 * 1000;
 pub const WARM_LATEST_MS: i64 = 58 * 60 * 1000;
 pub const SUMMARY_MARGIN_MS: i64 = 5 * 60 * 1000;

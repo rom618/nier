@@ -5,6 +5,8 @@ import { useInsteadNote } from "../logic/route";
 import { loadPreview, pickItem } from "../store/actions";
 import { useStore } from "../store/store";
 import { LinkBtn } from "./Primitives";
+import { T } from "../lang/T";
+import { t } from "../lang";
 
 export function ProposalPreview({ item }: { item: Item }) {
   const text = useStore((s) => s.previews[item.id]);
@@ -15,16 +17,16 @@ export function ProposalPreview({ item }: { item: Item }) {
     <>
       {text && (
         <div className="prev" data-preview={item.id}>
-          <b>Accept will:</b> {text}
+          <b>{t("Accept will:")}</b> {text}
         </div>
       )}
       {similar && refuse >= 0 && (
         <div className="prev rcsim" data-similar={similar.name}>
           <span>
-            Similar: <b>{similar.name}</b>, use it instead?
+            <T k="Similar: <b>{name}</b>, use it instead?" v={{ name: similar.name }} tags={{ b: (x) => <b>{x}</b> }} />
           </span>
           <LinkBtn data-act="use-similar" onClick={() => void pickItem(item, refuse, useInsteadNote(similar.name))}>
-            Use {similar.name} instead
+            {t("Use {name} instead", { name: similar.name })}
           </LinkBtn>
         </div>
       )}

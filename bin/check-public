@@ -34,7 +34,7 @@ import sys
 from bisect import bisect_left
 from pathlib import Path
 
-FIRST_COMMIT = "21a1a705964c80260ef4e78e43333759d9e5e630"  # added by the second commit of the public repository
+FIRST_COMMIT = ""  # added by the second commit of the public repository
 
 PRIVATE_ADDRESS = "71142302+rom618@users.noreply.github.com"
 WEB_ADDRESS = "noreply@" + "github.com"

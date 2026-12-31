@@ -3,14 +3,13 @@
 //! on Linux), so stopping it terminates it.
 
 pub mod env;
-mod logs;
 mod process;
 
 use super::service::{Reply, Request, Verb, address};
+use crate::cli::logs::Logs;
 use crate::config::BAD_SETTING_EXIT;
 use crate::platform::{dirs, files, ipc};
 use axum::serve::Listener as _;
-use logs::Logs;
 use process::Record;
 use std::future::pending;
 use std::io;

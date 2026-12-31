@@ -1,4 +1,7 @@
+use axum::http::StatusCode;
+use crate::util::said::shown;
 use crate::AppState;
+use crate::util::said::{Said, said};
 use crate::db::now_ms;
 use crate::db::sort::{self as q, ProposalRow, RunRow};
 use crate::db::topics as topics_q;
@@ -123,10 +126,10 @@ pub fn prompt(count: usize, scratch: &str, tool_search: bool) -> String {
 
 pub async fn propose_sessions(state: &AppState) -> ServiceResult<RunRow> {
     if let Some(running) = q::runs(&state.pool).await?.into_iter().find(|r| r.state == "running") {
-        return Err(ServiceError::Conflict(format!("sort run {} is still running", running.id)));
+        return Err(ServiceError::Told(StatusCode::CONFLICT, said!("sort run {run} is still running", run = running.id)));
     }
     if groups(state).await?.is_empty() {
-        return Err(ServiceError::BadRequest("no unsorted sessions to sort; scan transcripts first".into()));
+        return Err(ServiceError::BadRequest(shown!("no unsorted sessions to sort; scan transcripts first").into()));
     }
     let name = format!("sort-{}", now_ms());
     let view = topics::create(state, &name, TopicKind::Task, None).await?;
@@ -192,7 +195,7 @@ pub async fn record_group_proposal(state: &AppState, worker_thread: i64, text: &
         "new_topic" => {
             let name = topics::valid_name(target.unwrap_or(""))?;
             if topics_q::get_topic_by_name(&state.pool, &name).await?.is_some() {
-                return Err(ServiceError::BadRequest(format!("topic {name} already exists; use attach_session")));
+                return Err(ServiceError::Told(StatusCode::BAD_REQUEST, said!("topic {name} already exists; use attach_session", name = name)));
             }
         }
         _ => {}
@@ -210,13 +213,13 @@ pub async fn resolve_ids(state: &AppState, p: &ProposalRow) -> ServiceResult<Vec
     let all = groups(state).await?;
     let ids: Vec<i64> = all.iter().filter(|g| g.key == key).flat_map(|g| g.sessions.iter()).filter(|s| wanted.as_ref().is_none_or(|w| w.contains(&s.id))).map(|s| s.id).collect();
     if ids.is_empty() {
-        return Err(ServiceError::Conflict(format!("no unsorted session of group {key} is left for this proposal")));
+        return Err(ServiceError::Told(StatusCode::CONFLICT, said!("no unsorted session of group {key} is left for this proposal", key = key)));
     }
     Ok(ids)
 }
 
 fn change_of(out: transcript_change::TranscriptChangeOut, topic_id: Option<i64>) -> ChangeOut {
-    ChangeOut { id: out.id, dry_run: out.dry_run, changed: out.changed, action: out.action, topic_id, summary: out.summary, plan: out.plan, hint: out.hint, transcript_ids: out.transcript_ids }
+    ChangeOut { id: out.id, dry_run: out.dry_run, changed: out.changed, action: out.action, topic_id, summary: out.summary, said: out.said, plan: out.plan, plan_said: Vec::new(), hint: out.hint, transcript_ids: out.transcript_ids }
 }
 
 pub async fn apply_group(state: &AppState, p: &ProposalRow, action: &str, target: Option<&str>, actor: &str, dry_run: bool) -> ServiceResult<ChangeOut> {
@@ -231,11 +234,12 @@ pub async fn apply_group(state: &AppState, p: &ProposalRow, action: &str, target
             let name = topics::valid_name(target.unwrap_or(""))?;
             let topic_state = p.topic_state.as_deref().unwrap_or("paused");
             if topics_q::get_topic_by_name(&state.pool, &name).await?.is_some() {
-                return Err(ServiceError::Conflict(format!("topic {name} already exists; edit the proposal to attach_session")));
+                return Err(ServiceError::Told(StatusCode::CONFLICT, said!("topic {name} already exists; edit the proposal to attach_session", name = name)));
             }
             if dry_run {
                 let plan = vec![format!("create the {topic_state} task topic {name}"), format!("link {} session(s) (and their subagents) to its thread and import their events", ids.len())];
-                return Ok(ChangeOut { id: None, dry_run: true, changed: true, action: "new_topic".into(), topic_id: None, summary: format!("new topic {name} with {} session(s)", ids.len()), plan, hint: Some("nothing changed yet; send dry_run false to apply".into()), transcript_ids: ids });
+                let summary = said!("new topic {name} with {n} session(s)", name = name, n = ids.len());
+                return Ok(ChangeOut { id: None, dry_run: true, changed: true, action: "new_topic".into(), topic_id: None, summary: summary.text.clone(), said: Some(summary), plan, plan_said: Vec::new(), hint: Some("nothing changed yet; send dry_run false to apply".into()), transcript_ids: ids });
             }
             let view = topics::create(state, &name, TopicKind::Task, None).await?;
             if topic_state != "active" {
@@ -244,7 +248,8 @@ pub async fn apply_group(state: &AppState, p: &ProposalRow, action: &str, target
             let out = transcript_change::attach_with(state, &ids, &view.topic.name, None, actor, Some(p.id), false).await?;
             let mut change = change_of(out, Some(view.topic.id));
             change.action = "new_topic".into();
-            change.summary = format!("new topic {name}: {}", change.summary);
+            let summary = said!("new topic {name}: {then}", name = name, then = change.said.clone().unwrap_or_else(|| Said::words(change.summary.clone())));
+            (change.summary, change.said) = (summary.text.clone(), Some(summary));
             Ok(change)
         }
         "cull" => {

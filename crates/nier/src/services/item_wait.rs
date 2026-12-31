@@ -1,3 +1,4 @@
+use crate::util::said::shown;
 use crate::AppState;
 use crate::db::items::{self as iq, ItemRow};
 use crate::db::{item_links as lq, item_wake as wq, now_ms, topics as tq};
@@ -230,7 +231,7 @@ pub(crate) async fn date_ms(state: &AppState, text: &str, now: i64) -> ServiceRe
     };
     let at = wq::local_to_utc_ms(&state.pool, &value, local).await?.ok_or_else(|| ServiceError::BadRequest(DATE_HELP.into()))?;
     if too_far(at, now) {
-        return Err(ServiceError::BadRequest("not_before is more than 2 years ahead".into()));
+        return Err(ServiceError::BadRequest(shown!("not_before is more than 2 years ahead").into()));
     }
     Ok(at)
 }
@@ -308,7 +309,7 @@ pub async fn set(state: &AppState, item: &ItemRow, input: &WaitIn) -> ServiceRes
 
 pub async fn write(state: &AppState, id: i64, wait: Wait) -> ServiceResult<ItemRow> {
     if !wq::set_wait(&state.pool, id, wait.not_before, &wait.after, now_ms()).await? {
-        return Err(ServiceError::Conflict("the item changed since you read it".into()));
+        return Err(ServiceError::Conflict(shown!("the item changed since you read it").into()));
     }
     iq::get(&state.pool, id).await?.ok_or(ServiceError::NotFound)
 }

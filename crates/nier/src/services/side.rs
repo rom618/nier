@@ -1,3 +1,6 @@
+use axum::http::StatusCode;
+use crate::util::said::said;
+use crate::util::said::shown;
 use crate::AppState;
 use crate::db::{now_ms, topics as topics_q, transcripts as transcripts_q, workers as workers_q};
 use crate::engine::{EngineError, EngineEvent, EngineEventKind, Resume, WorkerHandle, WorkerSpec};
@@ -102,20 +105,20 @@ pub async fn read_answer(rx: &mut mpsc::Receiver<EngineEvent>, prompt: &str) -> 
 pub async fn ask(state: &AppState, thread_id: i64, question: &str) -> ServiceResult<String> {
     let question = question.trim();
     if question.is_empty() {
-        return Err(ServiceError::BadRequest("question is empty".into()));
+        return Err(ServiceError::BadRequest(shown!("question is empty").into()));
     }
     if question.chars().count() > QUESTION_MAX {
-        return Err(ServiceError::BadRequest(format!("question is longer than {QUESTION_MAX} characters")));
+        return Err(ServiceError::Told(StatusCode::BAD_REQUEST, said!("question is longer than {question_max} characters", question_max = QUESTION_MAX)));
     }
     let thread = topics_q::get_thread(&state.pool, thread_id).await?.ok_or(ServiceError::NotFound)?;
     let topic = topics_q::get_topic(&state.pool, thread.topic_id).await?.ok_or(ServiceError::NotFound)?;
     if !state.engine.has(&thread.engine, "fork") {
-        return Err(ServiceError::Conflict(format!("{} has no side questions", thread.engine)));
+        return Err(ServiceError::Told(StatusCode::CONFLICT, said!("{engine} has no side questions", engine = thread.engine)));
     }
     let running = state.workers.get(thread_id).and_then(|r| r.read(|s| s.session_id.clone()));
     let session = match running {
         Some(s) => s,
-        None => workers_q::sessions_for_thread(&state.pool, thread_id).await?.into_iter().next().ok_or_else(|| ServiceError::Conflict("no session yet".into()))?,
+        None => workers_q::sessions_for_thread(&state.pool, thread_id).await?.into_iter().next().ok_or_else(|| ServiceError::Conflict(shown!("no session yet").into()))?,
     };
     let prompt = side_prompt(&nonce(), question);
     let name = format!("{SIDE_PREFIX}{thread_id}-{}", now_ms());
@@ -206,7 +209,7 @@ async fn run(state: &AppState, spec: WorkerSpec, prompt: &str, topic: &topics_q:
         }
     };
     let handle = started.map_err(|e| match e {
-        EngineError::NotReady(secs) => ServiceError::Timeout(format!("the side question's Claude Code did not start within {secs} s (start phase, {} ms)", began.elapsed().as_millis())),
+        EngineError::NotReady(secs) => ServiceError::Told(StatusCode::GATEWAY_TIMEOUT, said!("the side question's Claude Code did not start within {secs} s (start phase, {ms} ms)", secs = secs, ms = began.elapsed().as_millis())),
         e => ServiceError::Internal(format!("side question failed: {e}")),
     })?;
     let asked = std::time::Instant::now();
@@ -214,7 +217,7 @@ async fn run(state: &AppState, spec: WorkerSpec, prompt: &str, topic: &topics_q:
     if let Err(e) = state.engine.stop(&handle).await {
         tracing::warn!(error = %e, "side question worker not stopped");
     }
-    answer.unwrap_or_else(|_| Err(ServiceError::Timeout(format!("the side question took longer than {} seconds (answer phase, started in {} ms, waited {} ms)", timeout.as_secs(), (asked - began).as_millis(), asked.elapsed().as_millis()))))
+    answer.unwrap_or_else(|_| Err(ServiceError::Told(StatusCode::GATEWAY_TIMEOUT, said!("the side question took longer than {seconds} seconds (answer phase, started in {started} ms, waited {waited} ms)", seconds = timeout.as_secs(), started = (asked - began).as_millis(), waited = asked.elapsed().as_millis()))))
 }
 
 async fn answer_of(state: &AppState, handle: &WorkerHandle, prompt: &str, topic: &topics_q::TopicRow, engine: &str, thread_id: i64) -> ServiceResult<String> {

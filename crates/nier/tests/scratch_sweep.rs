@@ -17,7 +17,8 @@ fn git(dir: &Path, args: &[&str]) {
         .env("GIT_COMMITTER_DATE", &date)
         .arg("-C")
         .arg(dir)
-        .args(["-c", "user.name=t", "-c", "user.email=t@example.com", "-c", "init.defaultBranch=main", "-c", "commit.gpgsign=false"])
+        // A commit otherwise leaves `git maintenance` behind, whose lock file goes while a test ages the folder.
+        .args(["-c", "user.name=t", "-c", "user.email=t@example.com", "-c", "init.defaultBranch=main", "-c", "commit.gpgsign=false", "-c", "maintenance.auto=false"])
         .args(args)
         .output()
         .unwrap();
@@ -288,18 +289,45 @@ fn sleep_reading(file: &Path) -> Running {
     Running(sleeper().stdin(std::fs::File::open(file).unwrap()).spawn().unwrap())
 }
 
+#[cfg(target_os = "linux")]
+fn name_of(pid: u32) -> String {
+    std::fs::read_to_string(format!("/proc/{pid}/comm")).unwrap().trim().to_string()
+}
+
+#[cfg(target_os = "macos")]
+fn name_of(pid: u32) -> String {
+    nier::platform::proc::comm(pid).unwrap_or_default()
+}
+
 #[cfg(unix)]
 fn sleep_reading(file: &Path) -> Running {
     let child = Running(Command::new("sh").args(["-c", "exec 3<\"$1\"; exec sleep 60", "_"]).arg(file).spawn().unwrap());
-    let comm = format!("/proc/{}/comm", child.0.id());
     let start = SystemTime::now();
-    while std::fs::read_to_string(&comm).unwrap().trim() != "sleep" {
+    while name_of(child.0.id()) != "sleep" {
         assert!(start.elapsed().unwrap() < Duration::from_secs(10), "sleep did not start");
         std::thread::sleep(Duration::from_millis(10));
     }
     child
 }
 
+#[cfg(target_os = "macos")]
+#[test]
+fn stand_in() {
+    if std::env::var_os("NIER_STAND_IN").is_some() {
+        std::thread::sleep(Duration::from_secs(60));
+    }
+}
+
+/// The environment of `/bin/sh`, a program of Apple, cannot be read: this test program plays cargo.
+#[cfg(target_os = "macos")]
+fn cargo_building_into(fx: &Fx, target: &Path) -> Running {
+    let bin = fx.env.dir.path().join("bin");
+    std::fs::create_dir_all(&bin).unwrap();
+    std::fs::copy(std::env::current_exe().unwrap(), bin.join("cargo")).unwrap();
+    Running(Command::new(bin.join("cargo")).args(["--exact", "stand_in"]).env("NIER_STAND_IN", "1").env("CARGO_TARGET_DIR", target).current_dir(&bin).stdout(Stdio::null()).spawn().unwrap())
+}
+
+#[cfg(not(target_os = "macos"))]
 fn cargo_building_into(fx: &Fx, target: &Path) -> Running {
     let bin = fx.env.dir.path().join("bin");
     std::fs::create_dir_all(&bin).unwrap();
@@ -337,6 +365,7 @@ async fn an_idle_target_a_process_uses_is_kept() {
     assert_eq!(reason(&by_file), format!("in use: {} (open file)", user_of(&b)));
     if let Some(c) = &c {
         assert_eq!(reason(&by_env), format!("in use: cargo pid {} (CARGO_TARGET_DIR)", c.0.id()));
+        println!("proved: 5 cargo stand-in kept its folder through CARGO_TARGET_DIR");
     }
     let done = feed.drain().into_iter().find(|l| l.msg == "scratch sweep done").expect("the report line");
     assert_eq!(done.fields.get("kept_in_use"), Some(&json!(if cfg!(windows) { 2 } else { 3 })), "{done:?}");
@@ -738,6 +767,18 @@ async fn answering_remove_on_unchanged_uncommitted_files_removes_the_worktree() 
     assert_eq!(status, 200, "{body}");
     assert!(!wt.exists(), "{:?}", row(&fx, id).await);
     assert_eq!(row(&fx, id).await.closed_line.as_deref(), Some("removed; branch same kept"));
+}
+
+#[tokio::test]
+async fn a_worktree_reached_through_a_link_is_removed_on_answer() {
+    let fx = fixture().await;
+    let (scratch, behind) = (fx.env.state.config.scratch_dir.clone(), fx.env.dir.path().join("scratch-behind"));
+    std::fs::rename(&scratch, &behind).unwrap();
+    common::symlink_dir(&behind, &scratch);
+    let (wt, id) = asked_dirty(&fx, "linked").await;
+    let (status, body) = answer(&fx, id, "remove").await;
+    assert_eq!(status, 200, "{body}");
+    assert!(!wt.exists(), "{:?}", row(&fx, id).await);
 }
 
 #[tokio::test]

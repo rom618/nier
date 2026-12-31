@@ -1,9 +1,10 @@
 import { toggleWideChat } from "../store/actions";
 import { useStore } from "../store/store";
+import { t } from "../lang";
 
 export function ChatEdges() {
   const wide = useStore((s) => s.prefs.wideChat);
-  const title = wide ? "Narrow the conversation" : "Widen the conversation";
+  const title = wide ? t("Narrow the conversation") : t("Widen the conversation");
   return (
     <>
       {(["left", "right"] as const).map((side) => (

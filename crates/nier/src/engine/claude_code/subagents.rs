@@ -1,7 +1,7 @@
 mod follow;
 
 use super::transcript::{Parser, parse_timestamp_ms, project_dir};
-use crate::util::text::clip_chars;
+use crate::util::text::{clip_chars, first_line};
 use crate::engine::{Cut, EngineEventKind, STOP_CUT};
 use serde::Serialize;
 use serde_json::Value;
@@ -34,6 +34,9 @@ pub struct SubAgentInfo {
     pub cache_write_tokens: i64,
     pub background: bool,
     pub now: String,
+    /// Set when a plug-in's hook wrote an answer: Claude Code did not give it.
+    #[serde(skip)]
+    pub by_plugin: bool,
     /// Set while the last record of the sub-agent is a cut answer.
     #[serde(skip)]
     pub cut: Option<Cut>,
@@ -193,7 +196,7 @@ struct Transcript {
 }
 
 /// Claude Code gives this id to a message a plugin's hook wrote: the declared model did not run.
-const PLUGIN_MESSAGE_ID: &str = "msg_hook_";
+pub(crate) const PLUGIN_MESSAGE_ID: &str = "msg_hook_";
 
 impl follow::Feed for Transcript {
     fn feed(&mut self, line: &str) {
@@ -230,7 +233,7 @@ impl Transcript {
             EngineEventKind::UserText { text } if info.prompt.is_empty() => info.prompt = clip_chars(&text, 2000),
             EngineEventKind::AssistantText { text, stop_reason, .. } => {
                 info.cut = (stop_reason.as_deref() == Some(STOP_CUT)).then(|| Cut { at: self.last_ts, error: text.clone() });
-                info.now = clip_chars(text.lines().next().unwrap_or(""), 120);
+                info.now = clip_chars(first_line(&text), 120);
                 info.last_active = self.last_ts;
             }
             EngineEventKind::ToolCall { name, input, .. } => {
@@ -261,18 +264,36 @@ impl Transcript {
 static AGENTS: follow::Cache<Transcript> = LazyLock::new(Default::default);
 static SESSIONS: follow::Cache<Notices> = LazyLock::new(Default::default);
 
+fn meta_of(jsonl: &Path) -> Value {
+    std::fs::read_to_string(jsonl.with_extension("meta.json")).ok().and_then(|m| serde_json::from_str(&m).ok()).unwrap_or(Value::Null)
+}
+
+fn without_prefix(kind: &str) -> &str {
+    kind.rsplit(':').next().unwrap_or(kind)
+}
+
+fn type_in(meta: &Value) -> &str {
+    meta.get("agentType").and_then(Value::as_str).unwrap_or("agent")
+}
+
+/// The agent type declared beside a sub-agent's file, without its plug-in prefix.
+pub(crate) fn short_type_of(jsonl: &Path) -> String {
+    without_prefix(type_in(&meta_of(jsonl))).to_string()
+}
+
 fn read_agent(agent_id: &str, jsonl: &Path) -> Option<(SubAgentInfo, Ended)> {
     let (read, last_ts, told, by_plugin) = follow::read(&AGENTS, jsonl, |t| (t.so_far(), t.last_ts, t.told.ended.clone(), t.by_plugin))?;
-    let meta: Value = std::fs::read_to_string(jsonl.with_extension("meta.json")).ok().and_then(|m| serde_json::from_str(&m).ok()).unwrap_or(Value::Null);
+    let meta = meta_of(jsonl);
     let text = |key: &str| meta.get(key).and_then(Value::as_str);
     let finished = meta.get("finished").and_then(Value::as_bool).unwrap_or(false);
-    let kind = text("agentType").unwrap_or("agent");
+    let kind = type_in(&meta);
     let declared = || text("model").filter(|m| !m.is_empty()).map(str::to_string).unwrap_or_else(|| read.model.clone());
     let info = SubAgentInfo {
         agent_id: agent_id.to_string(),
         kind: kind.to_string(),
         desc: text("description").unwrap_or("").to_string(),
-        model: if by_plugin { kind.rsplit(':').next().unwrap_or(kind).to_string() } else { declared() },
+        model: if by_plugin { without_prefix(kind).to_string() } else { declared() },
+        by_plugin,
         effort: text("effort").unwrap_or("").to_string(),
         parent: text("parentAgentId").map(str::to_string),
         depth: meta.get("spawnDepth").and_then(Value::as_i64).unwrap_or(0),
@@ -471,6 +492,15 @@ mod tests {
         assert_eq!(cut.map(|c| (c.error, c.at % 60_000)), Some((error.to_string(), 9000)));
         let woken = more(json!({"type": "user", "uuid": "u3", "isMeta": true, "origin": {"kind": "coordinator"}, "timestamp": "2026-11-30T10:05:00.000Z", "message": {"content": "carry on"}}));
         assert_eq!(woken, None);
+    }
+
+    #[test]
+    fn what_an_agent_is_doing_is_its_first_line_that_is_not_blank() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = fixture(dir.path()).join("agent-abc123.jsonl");
+        let said = json!({"type": "assistant", "uuid": "a3", "timestamp": "2026-11-30T10:00:09.000Z", "message": {"id": "m3", "model": "haiku", "content": [{"type": "text", "text": "\n  \nfound it\nand more"}]}});
+        std::fs::write(&path, format!("{}{said}\n", std::fs::read_to_string(&path).unwrap())).unwrap();
+        assert_eq!(describe("abc123", &path).unwrap().now, "found it");
     }
 
     #[test]

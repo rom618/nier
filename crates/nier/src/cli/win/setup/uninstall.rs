@@ -46,7 +46,7 @@ fn hand_over(purge: bool) -> anyhow::Result<()> {
     std::fs::copy(std::env::current_exe()?, &copy)?;
     println!("uninstalling");
     let mut command = Command::new(&copy);
-    command.args(["setup", "uninstall", "--after", &me.to_string()]).current_dir(&dir);
+    command.args(["setup", "uninstall", "--after", &me.to_string()]).current_dir(&dir).creation_flags(crate::platform::service::no_new_window());
     if purge {
         command.arg("--purge");
     }
@@ -132,7 +132,7 @@ fn set_releases_aside(releases: &Path) -> anyhow::Result<Vec<PathBuf>> {
 }
 
 fn is_own_file(name: &str) -> bool {
-    ["nierw.", "nier-client."].iter().any(|p| name.starts_with(p)) || name == update::STATE_FILE || name == format!("{}.tmp", update::STATE_FILE) || name == format!("{}.part", update::TARBALL)
+    ["nierw.", "nier-client."].iter().any(|p| name.starts_with(p)) || name == update::STATE_FILE || name == update::LOCK_FILE || name == format!("{}.tmp", update::STATE_FILE) || name == format!("{}.part", update::TARBALL)
 }
 
 /// Removes what setup and the updater put in the folder, and the folder when nothing else is there.
@@ -209,6 +209,10 @@ async fn unregister(places: &Places, shortcut_is_ours: bool) -> anyhow::Result<(
     if places.registry.text(registry::RUN_KEY, registry::NAME)?.is_some_and(|v| places.runs_ours(&v)) {
         println!("stop starting Nier at login");
         places.registry.delete_value(registry::RUN_KEY, registry::NAME)?;
+    }
+    if places.registry.has(registry::PROTOCOL_KEY)? && places.protocol_is_ours()? {
+        println!("remove the nier: links");
+        places.registry.delete_key(registry::PROTOCOL_KEY)?;
     }
     Ok(())
 }

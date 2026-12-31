@@ -1,10 +1,12 @@
 import type { Dispatch, Topic } from "../api/types";
+import { hourMinute, monthDay } from "./format";
+import { type PlainKey, t } from "../lang";
 
 export type DispatchState = Dispatch["state"];
 
 const ORDER: DispatchState[] = ["waiting", "not_delivered", "working", "finished", "answered", "no_answer"];
 
-export const WORDS: Record<DispatchState, { full: string; short: string }> = {
+export const WORDS: Record<DispatchState, { full: PlainKey; short: PlainKey }> = {
   waiting: { full: "waiting for you", short: "waiting" },
   not_delivered: { full: "not delivered", short: "not delivered" },
   working: { full: "working", short: "working" },
@@ -24,9 +26,9 @@ export function totals(list: Dispatch[]): { state: DispatchState; count: number 
 
 export function sentWhen(ts: number, now: number): string {
   const d = new Date(ts);
-  if (d.toDateString() === new Date(now).toDateString()) return d.toLocaleTimeString(undefined, { hour: "2-digit", minute: "2-digit" });
-  if (d.toDateString() === new Date(now - 86400000).toDateString()) return "yesterday";
-  return d.toLocaleDateString(undefined, { month: "short", day: "numeric" });
+  if (d.toDateString() === new Date(now).toDateString()) return hourMinute(ts);
+  if (d.toDateString() === new Date(now - 86400000).toDateString()) return t("yesterday");
+  return monthDay(ts);
 }
 
 /** Whether the person had the topic in front of them since `ts`; the conversation that says so does not count. */

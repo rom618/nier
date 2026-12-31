@@ -68,7 +68,7 @@ struct StartIn {
 
 fn ask_of(body: StartIn) -> ServiceResult<Ask> {
     let engine = listed(body.engine, "engine")?;
-    let engine = EngineKind::parse(&engine).ok_or_else(|| ServiceError::BadRequest(format!("{engine} is not an engine: agent_models lists them")))?;
+    let engine = EngineKind::said(&engine).map_err(ServiceError::BadRequest)?;
     let model = listed(body.model, "model")?;
     let access = body.access.map(|a| Access::parse(&a).ok_or_else(|| ServiceError::BadRequest("access is read, work or full".into()))).transpose()?;
     let given = |value: Option<String>, what: &str| value.ok_or_else(|| ServiceError::BadRequest(format!("{what} is required")));

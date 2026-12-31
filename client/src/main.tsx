@@ -5,6 +5,9 @@ import { snapAfterWheel } from "./logic/scrollSnap";
 import { OptionsWindow } from "./components/OptionsWindow";
 import { PairPhone } from "./components/PairPhone";
 import { pairCodeOf } from "./logic/phones";
+import { parsePrefs } from "./logic/prefs";
+import { setLanguage } from "./store/actions";
+import { loadLocal } from "./store/store";
 import "@fontsource/source-sans-3/400.css";
 import "@fontsource/source-sans-3/600.css";
 import "./tokens.css";
@@ -26,15 +29,17 @@ window.addEventListener("hashchange", () => {
   if (pairCodeOf(location.hash) !== null) location.reload();
 });
 
-createRoot(document.getElementById("root")!).render(
-  <StrictMode>
-    {pairing === null ? (
-      <>
-        <App />
-        <OptionsWindow />
-      </>
-    ) : (
-      <PairPhone code={pairing} />
-    )}
-  </StrictMode>,
+void setLanguage(parsePrefs(loadLocal("nier-prefs")).language).then(() =>
+  createRoot(document.getElementById("root")!).render(
+    <StrictMode>
+      {pairing === null ? (
+        <>
+          <App />
+          <OptionsWindow />
+        </>
+      ) : (
+        <PairPhone code={pairing} />
+      )}
+    </StrictMode>,
+  ),
 );

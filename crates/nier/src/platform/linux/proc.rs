@@ -17,6 +17,11 @@ pub fn list_own() -> Vec<Proc> {
     out
 }
 
+/// When the process started, to tell it from another of the same number; none for a dead one.
+pub fn born_at(pid: u32) -> Option<u64> {
+    start_time(pid)
+}
+
 pub fn start_time(pid: u32) -> Option<u64> {
     live_start(&std::fs::read_to_string(format!("/proc/{pid}/stat")).ok()?)
 }

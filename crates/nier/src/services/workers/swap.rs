@@ -1,4 +1,5 @@
 use super::projection::{self, DbState};
+use crate::util::said::shown;
 use crate::AppState;
 use crate::db::agent_runs as runs_q;
 use crate::db::{now_ms, pending as pending_q, topics as topics_q};
@@ -25,7 +26,7 @@ pub async fn swap(state: &AppState, running: &Arc<Running>) -> Result<Summary, S
 
 pub(super) async fn swap_folder(state: &AppState, running: &Running) -> Result<Option<std::path::PathBuf>, SwapError> {
     if pending_q::count_waiting_for_thread(&state.pool, running.thread_id).await? > 0 {
-        return Err(SwapError::Busy("the agent waits for an answer; answer it first"));
+        return Err(SwapError::Busy(shown!("the agent waits for an answer; answer it first")));
     }
     let Some(thread) = topics_q::get_thread(&state.pool, running.thread_id).await? else { return Ok(None) };
     Ok(topics_q::get_topic(&state.pool, thread.topic_id).await?.map(|t| std::path::PathBuf::from(t.folder)))
@@ -34,7 +35,7 @@ pub(super) async fn swap_folder(state: &AppState, running: &Running) -> Result<O
 /// The swap of a conversation nobody waits for; on a cold cache nothing is asked of the model.
 pub(super) async fn swap_idle(state: &AppState, running: &Arc<Running>, cold: bool) -> Result<Summary, SwapError> {
     if super::control::sub_agents_run(state, running.thread_id).await {
-        return Err(SwapError::Busy("sub-agents are still running"));
+        return Err(SwapError::Busy(shown!("sub-agents are still running")));
     }
     swap_with(state, running, None, if cold { Ask::Nothing } else { Ask::SummaryIfAnswered }).await
 }
@@ -45,7 +46,7 @@ pub async fn swap_to(state: &AppState, running: &Arc<Running>, engine: Option<&s
 
 async fn swap_with(state: &AppState, running: &Arc<Running>, engine: Option<&str>, ask: Ask) -> Result<Summary, SwapError> {
     if background_agents_run(state, running).await {
-        return Err(SwapError::Busy("background agents are still running; try again when they finish"));
+        return Err(SwapError::Busy(shown!("background agents are still running; try again when they finish")));
     }
     if let Some(why) = running.apply(WorkerEvent::SwapBegin, now_ms()).refused {
         return Err(SwapError::Busy(why));
@@ -74,7 +75,7 @@ async fn swap_with(state: &AppState, running: &Arc<Running>, engine: Option<&str
         Some(Err(why)) if ask == Ask::SummaryIfAnswered && running.read(|s| s.working && s.last_usage == answered) => {
             tracing::warn!(target: "applog", component = "workers", thread = running.thread_id, worker = running.worker_id, reason = "no_answer", error = why, "idle swap put off");
             keep_warm(state, running).await;
-            return Err(SwapError::Busy("the model did not answer; the conversation is kept and tried again later"));
+            return Err(SwapError::Busy(shown!("the model did not answer; the conversation is kept and tried again later")));
         }
         Some(Err(why)) => {
             bugs::report_with(state, BugKind::BootstrapNoHandoff, None, &format!("swap of thread {} went on without a handoff file ({why})", running.thread_id), BugContext::default().with("thread_id", running.thread_id).with("worker_id", running.worker_id)).await;
@@ -125,8 +126,8 @@ async fn keep_warm(state: &AppState, running: &Running) {
     broadcast_state(state, running.thread_id, "warm");
 }
 
-pub const SWAP_TEXT: &str = "Restarted from a summary";
-pub const SWAP_NO_SUMMARY_TEXT: &str = "Restarted from the record (the previous agent wrote no summary)";
+pub const SWAP_TEXT: &str = shown!("Restarted from a summary");
+pub const SWAP_NO_SUMMARY_TEXT: &str = shown!("Restarted from the record (the previous agent wrote no summary)");
 
 pub(super) async fn mark_swap(state: &AppState, running: &Running, summary: Summary, cold: bool) {
     let context = crate::services::live::context_tokens(state, running).await;

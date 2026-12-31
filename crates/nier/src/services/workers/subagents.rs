@@ -3,6 +3,7 @@ use crate::db::{agent_runs as runs_q, topics as topics_q, transcripts as transcr
 use crate::engine::EngineKind;
 use crate::engine::claude_code::subagents::{self as sa, Step};
 use crate::error::{ServiceError, ServiceResult};
+use crate::services::agent_rules::AgentRules;
 use crate::services::run_view;
 use crate::services::stream::StreamMsg;
 use crate::services::workers::BgShell;
@@ -11,8 +12,9 @@ use std::path::PathBuf;
 
 pub use crate::services::model::subagent::SubAgentView;
 
-fn view(thread_id: i64, s: sa::SubAgentInfo) -> SubAgentView {
-    SubAgentView { engine: EngineKind::ClaudeCode.id().into(), answered_by: None, reason: None, access: None, managed_profile: None, network: None, folder: None, agreed_words: None, can_stop: false, id: format!("{thread_id}-{}", s.agent_id), thread_id, agent_type: s.kind, kind: "agent".into(), desc: s.desc, prompt: s.prompt, model: s.model, effort: s.effort, parent: s.parent.map(|p| format!("{thread_id}-{p}")), depth: s.depth, state: s.state, started: s.started, ended: s.ended, active_ms: s.active_ms, active_until: s.active_until, last_active: s.last_active, turns: s.turns, tokens: s.tokens, input_tokens: s.input_tokens, output_tokens: s.output_tokens, cache_read_tokens: s.cache_read_tokens, cache_write_tokens: s.cache_write_tokens, background: s.background, now: s.now, cut: s.cut }
+fn view(rules: &AgentRules, thread_id: i64, s: sa::SubAgentInfo) -> SubAgentView {
+    let engine = if s.by_plugin { rules.plugin_engines.get(&s.model).copied() } else { Some(EngineKind::ClaudeCode) };
+    SubAgentView { engine: engine.map_or_else(String::new, |k| k.id().into()), answered_by: None, reason: None, access: None, managed_profile: None, network: None, folder: None, agreed_words: None, can_stop: false, id: format!("{thread_id}-{}", s.agent_id), thread_id, agent_type: s.kind, kind: "agent".into(), desc: s.desc, prompt: s.prompt, model: s.model, effort: s.effort, parent: s.parent.map(|p| format!("{thread_id}-{p}")), depth: s.depth, state: s.state, started: s.started, ended: s.ended, active_ms: s.active_ms, active_until: s.active_until, last_active: s.last_active, turns: s.turns, tokens: s.tokens, input_tokens: s.input_tokens, output_tokens: s.output_tokens, cache_read_tokens: s.cache_read_tokens, cache_write_tokens: s.cache_write_tokens, background: s.background, now: s.now, cut: s.cut }
 }
 
 fn orphaned(mut v: SubAgentView, session_gone: bool) -> SubAgentView {
@@ -48,7 +50,7 @@ pub async fn cut(state: &AppState, thread_id: i64) -> ServiceResult<Vec<SubAgent
     let (cwd, background) = thread_cwd(state, thread_id).await?;
     let newest = if background { workers_q::sessions_for_thread(&state.pool, thread_id).await?.into_iter().next() } else { None };
     let Some(session) = newest else { return Ok(Vec::new()) };
-    Ok(agents_of(state, &cwd, &session).await.into_iter().filter(|s| s.cut.is_some() && s.state != "stopped").map(|s| view(thread_id, s)).collect())
+    Ok(agents_of(state, &cwd, &session).await.into_iter().filter(|s| s.cut.is_some() && s.state != "stopped").map(|s| view(&state.agent_rules, thread_id, s)).collect())
 }
 
 pub async fn list(state: &AppState, thread_id: i64) -> ServiceResult<Vec<SubAgentView>> {
@@ -59,7 +61,7 @@ pub async fn list(state: &AppState, thread_id: i64) -> ServiceResult<Vec<SubAgen
     for session in sessions {
         let found = agents_of(state, &cwd, &session).await;
         let gone = live.as_deref() != Some(session.as_str());
-        out.extend(found.into_iter().map(|s| orphaned(view(thread_id, s), gone)));
+        out.extend(found.into_iter().map(|s| orphaned(view(&state.agent_rules, thread_id, s), gone)));
     }
     if let Some(running) = state.workers.get(thread_id) {
         let shells = running.read(|s| s.bg_shells.clone());

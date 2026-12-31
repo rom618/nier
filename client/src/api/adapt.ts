@@ -3,6 +3,7 @@ import type {
   OpenTarget,
   PermMode,
   RawEvent,
+  Said,
   Thread,
   ThreadBase,
   ThreadRow,
@@ -13,8 +14,11 @@ import type {
 } from "./types";
 import { byActivity } from "../logic/threads";
 import { outageText } from "../logic/disk";
+import { t } from "../lang";
 
 const PERM_MODES: PermMode[] = ["default", "accept edits", "plan", "auto"];
+
+const saidOf = (b: Record<string, unknown>) => (b.said ? { said: b.said as Said } : {});
 
 export function adaptThread(row: ThreadRow, lastLine = ""): Thread {
   const base: ThreadBase = row.state === "paused" ? "paused" : row.state === "done" ? "done" : "active";
@@ -87,9 +91,9 @@ export function toolArg(name: string, input: unknown): string {
 
 export function resultSummary(content: string): string {
   const lines = content.split("\n").filter((l) => l.length).length;
-  if (!content) return "no output";
+  if (!content) return t("no output");
   if (lines <= 1) return content.length > 40 ? `${content.slice(0, 37)}...` : content;
-  return `${lines} lines`;
+  return t("{n} lines", { n: lines });
 }
 
 const DELIVERIES = ["sending", "queued", "delivered", "failed"] as const;
@@ -127,7 +131,7 @@ export function adaptEvent(raw: RawEvent): ConversationEvent | null {
         ...base,
         kind: "tool_result",
         role,
-        body: { call_id: str(b.tool_use_id ?? b.call_id), res: b.res !== undefined ? str(b.res) : resultSummary(content), out: content, ok: b.is_error !== true && b.ok !== false },
+        body: { call_id: str(b.tool_use_id ?? b.call_id), ...(b.res !== undefined ? { res: str(b.res) } : { res: resultSummary(content), counted: true }), out: content, ok: b.is_error !== true && b.ok !== false },
       };
     }
     case "button":
@@ -136,19 +140,19 @@ export function adaptEvent(raw: RawEvent): ConversationEvent | null {
       return { ...base, kind: "note", role: "system", body: { text: str(b.text) } };
     case "notice": {
       const out = obj(b.disk_full);
-      const text = typeof out.from === "number" && typeof out.to === "number" ? outageText(out.from, out.to) : str(b.text);
-      return { ...base, kind: "system", role: "system", body: { text } };
+      const outage = typeof out.from === "number" && typeof out.to === "number" ? { from: out.from, to: out.to } : null;
+      return { ...base, kind: "system", role: "system", body: outage ? { text: outageText(outage.from, outage.to), outage } : { text: str(b.text), ...saidOf(b) } };
     }
     case "marker": {
       const swap = b.kind === "swap" ? { session_id: typeof b.session_id === "string" ? b.session_id : null, context_tokens: typeof b.context_tokens === "number" ? b.context_tokens : null, engine: typeof b.engine === "string" ? b.engine : null } : {};
-      return { ...base, kind: "marker", role: "system", body: { kind: str(b.kind), text: str(b.text), ...swap } };
+      return { ...base, kind: "marker", role: "system", body: { kind: str(b.kind), text: str(b.text), ...saidOf(b), ...swap } };
     }
     case "results":
       return {
         ...base,
         kind: "results",
         role: "system",
-        body: { text: str(b.text), items: Array.isArray(b.items) ? b.items.map((i) => ({ id: Number(obj(i).id), line: str(obj(i).line), ...(obj(i).script_failed === true ? { script_failed: true, sudo: obj(i).sudo === true } : {}) })) : [], ...(typeof b.also === "string" ? { also: b.also } : {}) },
+        body: { text: str(b.text), items: Array.isArray(b.items) ? b.items.map((i) => ({ id: Number(obj(i).id), line: str(obj(i).line), ...saidOf(obj(i)), ...(obj(i).script_failed === true ? { script_failed: true, sudo: obj(i).sudo === true } : {}) })) : [], ...(typeof b.also === "string" ? { also: b.also } : {}) },
       };
     default:
       return null;

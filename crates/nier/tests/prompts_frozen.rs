@@ -6,7 +6,8 @@ fn the_auto_items_prompt_is_byte_identical_to_the_frozen_copy() {
     assert_eq!(p, include_str!("fixtures/auto_items_prompt.txt"));
 }
 
-// Both copies of the start texts changed by one sentence only when the "Show before asking" habit was added, after they were proven identical, then by the routing rules of Chat.
+// The start texts were proven identical when the habits became rules. Since then they changed on purpose: the "Show before asking" habit added
+// its sentence to both copies, then the routing rules of Chat changed them, and the line saying which rule wins was added at the top.
 #[cfg(unix)]
 #[test]
 fn the_linux_worker_texts_are_byte_identical_to_the_frozen_copy() {

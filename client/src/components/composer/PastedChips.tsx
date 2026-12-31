@@ -1,4 +1,5 @@
 import { type Pastes, hidePaste, pasteStates, showPaste } from "../../logic/paste";
+import { t } from "../../lang";
 
 export function PastedChips({ value, pastes, onChange }: { value: string; pastes: Pastes; onChange: (v: string) => void }) {
   const list = pasteStates(value, pastes);
@@ -10,11 +11,11 @@ export function PastedChips({ value, pastes, onChange }: { value: string; pastes
           key={p.label}
           type="button"
           className={`pastec${p.shown ? " on" : ""}`}
-          title={p.shown ? "Fold it back into its label" : "Show the text in the box"}
+          title={p.shown ? t("Fold it back into its label") : t("Show the text in the box")}
           onMouseDown={(e) => e.preventDefault()}
           onClick={() => onChange(p.shown ? hidePaste(value, p.label, pastes) : showPaste(value, p.label, pastes))}
         >
-          {p.label.replace(/^\[|\]$/g, "")} {"·"} {p.shown ? "Hide" : "Show"}
+          {p.label.replace(/^\[|\]$/g, "")} {"·"} {p.shown ? t("Hide") : t("Show")}
         </button>
       ))}
     </div>

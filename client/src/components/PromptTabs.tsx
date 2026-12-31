@@ -1,7 +1,8 @@
 import type { Item } from "../api/types";
 import { isPlan } from "../logic/promptForm";
+import { type PlainKey, t } from "../lang";
 
-export const TABN: Record<string, string> = {
+export const TABN: Record<string, PlainKey> = {
   question: "Question",
   permission: "Permission",
   script: "Script",
@@ -15,7 +16,7 @@ export const DROP_AT = 6;
 const WORDS = 4;
 
 export function tabLabelsOf(items: Item[]): string[] {
-  const names = items.map((t) => (t.form ? t.form.header : isPlan(t) ? "Plan" : TABN[t.kind]));
+  const names = items.map((x) => (x.form ? x.form.header : t(isPlan(x) ? "Plan" : TABN[x.kind])));
   return items.map((t, i) => {
     if (!t.form || new Set(names).size === names.length) return names[i];
     const w = t.form.question.trim().split(/\s+/);

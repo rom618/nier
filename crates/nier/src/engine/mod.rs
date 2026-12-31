@@ -16,6 +16,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::path::{Path, PathBuf};
 use tokio::sync::mpsc;
+use crate::util::said::shown;
 
 pub use kind::EngineKind;
 pub use limits::{Access, Limits};
@@ -43,7 +44,7 @@ pub fn is_cut(kind: &EngineEventKind) -> bool {
 // Starts with "<" on purpose: a permission judge can tell a message starting with "<" from words the person typed.
 pub const APP_LABEL: &str = "<nier-app>Sent by the Nier app, not typed by the person.</nier-app>";
 
-pub const DIALOG_OPEN: &str = "a question is open in the agent's terminal; answer it first";
+pub const DIALOG_OPEN: &str = shown!("a question is open in the agent's terminal; answer it first");
 
 /// Claude Code turns a pasted tab into four spaces and drops a typed one, so Nier types a tab as four spaces and an echo is compared with tabs read so.
 pub const TAB: &str = "    ";
@@ -290,6 +291,10 @@ pub trait Engine: Send + Sync {
     async fn followed(&self, _handle: &WorkerHandle, _offset: u64) {}
     /// Text for the agent; where a dialog can hide the box, it waits for the dialog to close.
     async fn send(&self, handle: &WorkerHandle, text: &str) -> EngineResult<()>;
+    /// Whether a message the engine took still waits for its answer: a turn's end then does not end a sub-agent.
+    async fn working(&self, _handle: &WorkerHandle) -> bool {
+        false
+    }
     async fn dialog_closed(&self, _handle: &WorkerHandle) -> EngineResult<()> {
         Ok(())
     }

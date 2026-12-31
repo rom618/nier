@@ -1,19 +1,23 @@
 import type { AcceptAllLine, AppliedView, ProposalView, WriteRow } from "../api/types";
+import { hourMinute, monthDay } from "./format";
+import { type PlainKey, t, tn } from "../lang";
 
 export const SORT_ACTIONS = ["area", "thread_of", "task", "archive", "merge_into", "rename"] as const;
 export const SESSION_ACTIONS = ["attach_session", "new_topic", "cull"] as const;
 
-export const TITLES: Record<string, string> = {
+export const TITLES: Record<string, PlainKey> = {
   area: "Areas",
   thread_of: "Threads of an area",
   task: "Tasks",
-  archive: "Archive",
+  archive: "Archive##group",
   merge_into: "Merge into",
   rename: "Rename",
   attach_session: "Attach to a topic",
   new_topic: "New topic",
   cull: "Cull",
 };
+
+export const title = (action: string): string => (TITLES[action] ? t(TITLES[action]) : action);
 
 export const NEEDS_TARGET = ["thread_of", "merge_into", "rename", "attach_session", "new_topic"];
 
@@ -40,7 +44,7 @@ export function sessionCount(p: ProposalView): number | null {
 
 export function sessionLabel(p: ProposalView): string {
   const n = sessionCount(p);
-  return n === null ? "all sessions of the group" : `${n} session${n === 1 ? "" : "s"}`;
+  return n === null ? t("all sessions of the group") : tn(n, "{n} session", "{n} sessions");
 }
 
 export function canAccept(action: string, target: string): boolean {
@@ -78,7 +82,7 @@ export function writeFailed(w: Pick<WriteRow, "status">): boolean {
 
 export function whenLabel(ts: number, now: number): string {
   const d = new Date(ts);
-  const time = d.toLocaleTimeString(undefined, { hour: "2-digit", minute: "2-digit" });
+  const time = hourMinute(ts);
   if (d.toDateString() === new Date(now).toDateString()) return time;
-  return `${d.toLocaleDateString(undefined, { month: "short", day: "numeric" })} ${time}`;
+  return `${monthDay(ts)} ${time}`;
 }

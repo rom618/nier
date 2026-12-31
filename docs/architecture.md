@@ -187,9 +187,13 @@ Rules: [agent API](use-cases/agent-api.md).
   to Claude Code in its settings.
 - HTML previews use a random address valid once, for 60 seconds, in a sandbox.
 - Markdown never becomes raw HTML, and images from the web are not loaded.
+- [Listeners](use-cases/listeners.md): `/hook/...` is the only route that takes no app token; each call must hold the proof of its listener. From outside it has a port of its own (`NIER_HOOK_PORT`) on this computer that serves nothing else. Webhook secrets are not in the database: they are computed from `hook-key` or kept in `hook-secrets.json`, both beside the app's token, private to you and denied to Claude Code like it. What a site sends is outside text: an agent reads it only where you ticked it, marked as data, which lowers the risk of it being obeyed without removing it. A listener's command runs as you, from what you wrote or accepted, never from what was received.
 
 **Limit:** agents run as your user. These measures stop accidents and shortcuts, not an agent determined to get round them, on Linux or on
 Windows.
+
+**Limit on a Mac:** a phone that comes through a proxy run by root (`tailscale serve` with a system-wide Tailscale) is refused. Nier cannot
+see which process of root holds a connection there, and refuses what it cannot tell.
 
 ## Upkeep
 

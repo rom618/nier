@@ -1,0 +1,39 @@
+{
+  "prompt": "topic-goals",
+  "topics": [
+    {
+      "name": "sourdough",
+      "history": [["My sourdough loaf came out dense again. Help me fix the proofing times.", "Let the dough rise until it has grown by half, then shape it and proof it in the fridge overnight."]]
+    },
+    {
+      "name": "bike-repair",
+      "history": [["The rear brake of my bicycle squeaks. What do I check?", "Check the pads for grit and wear, then clean the rim and realign the pads."]]
+    },
+    {
+      "name": "shop-website",
+      "history": [["The product pages of the shop site load slowly. Make them faster.", "I resized the product photos and the pages now load much faster."]]
+    },
+    {
+      "name": "shop-newsletter",
+      "history": [["Write the monthly email of the shop to its subscribers.", "Here is a draft of this month's newsletter, with the new products and the opening hours."]]
+    },
+    {
+      "name": "misc-2"
+    },
+    {
+      "name": "diary",
+      "private": true,
+      "history": [["Note that I slept badly this week.", "Noted."]]
+    },
+    {
+      "name": "taxes",
+      "goal": "Prepare and file the yearly tax return.",
+      "history": [["Which receipts do I need for the return?", "The donation and childcare receipts."]]
+    }
+  ],
+  "items": [],
+  "counted": 5,
+  "ends": "done",
+  "must_get_goal": ["sourdough", "bike-repair", "shop-website", "shop-newsletter"],
+  "no_goal": ["misc-2"]
+}

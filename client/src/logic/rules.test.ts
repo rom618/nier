@@ -1,9 +1,9 @@
 import { describe, expect, it } from "vitest";
 import type { ToldRule } from "../api/types";
-import { choicesOf, nextSort, shownRules, sizeText, startPicks, stateText, toggleChoice, togglePick } from "./rules";
+import { cellText, choicesOf, nextSort, repoLine, shownRules, sizeText, startPicks, stateText, toggleChoice, togglePick } from "./rules";
 
 const rule = (id: string, over: Partial<ToldRule>): ToldRule =>
-  ({ id, kind: "habit", title: id, order: 4, from: "Nier, habit", always: false, on: true, text: "", bytes: 100, tick: false, depends: [], unavailable: null, new_text: null, ...over }) as ToldRule;
+  ({ id, kind: "habit", title: id, order: 4, from: "Nier, habit", always: false, on: true, text: "", bytes: 100, tick: false, depends: [], unavailable: null, new_text: null, replaced_by: null, changed_at: null, company: false, given: false, engines: [], ...over }) as ToldRule;
 
 const rules = [
   rule("folders", { kind: "needed", order: 2, from: "Nier, needed", always: true, bytes: 1800 }),
@@ -65,5 +65,35 @@ describe("coding rules", () => {
     expect(stateText(coding[1])).toBe("no pictures here");
     expect(stateText(coding[0])).toBe("off");
     expect(stateText(rule("a", { new_text: "x" }))).toBe("new wording");
+    expect(stateText(rule("questions", { on: false, replaced_by: "garden-rules" }))).toBe("garden-rules wins");
+  });
+});
+
+describe("the repository's part", () => {
+  const now = new Date(2026, 11, 29, 15, 0);
+  const at = new Date(2026, 11, 29, 9, 12).getTime();
+  const repo = { name: "garden-rules", title: "Garden rules", address: "/g", read_at: at, set_by_config: false, company: false, error: null };
+
+  it("says when it was read and how many rules changed today", () => {
+    expect(repoLine(repo, [rule("a", { changed_at: at }), rule("b", { changed_at: at - 3 * 86400000 })], now)).toBe("Your repository, read today 09:12, 1 rule changed");
+    expect(repoLine({ ...repo, read_at: at - 86400000, set_by_config: true }, [], now)).toBe("Your repository, read 28 Dec 09:12, set by configuration");
+    expect(repoLine({ ...repo, read_at: null, set_by_config: true }, [], now)).toBe("The company's repository, not read yet, set by configuration");
+    expect(repoLine({ ...repo, read_at: null }, [], now)).toBe("Your repository, not read yet");
+  });
+
+  it("names the engines when only some are concerned", () => {
+    expect(stateText(rule("questions", { replaced_by: "garden-rules", engines: ["Codex", "pi"] }))).toBe("garden-rules wins on Codex, pi");
+    expect(stateText(rule("repo-a", { kind: "repo", engines: ["Codex"] }))).toBe("Codex only");
+  });
+
+  it("says a rule comes from the company", () => {
+    expect(stateText(rule("repo-a", { company: true, always: true }))).toBe("from your company");
+    expect(repoLine({ ...repo, company: true, set_by_config: true }, [], now)).toBe("From your company, read today 09:12, set by configuration");
+  });
+
+  it("gives a file read by the engine itself no box, no size and the last place", () => {
+    const outside = rule("outside-0", { kind: "outside", order: 0, from: "Outside Nier", bytes: 0 });
+    expect([cellText(outside, "on"), cellText(outside, "order"), cellText(outside, "size"), stateText(outside)]).toEqual(["", "-", "", ""]);
+    expect(ids(shownRules([outside, ...rules], {}, { column: "order", desc: false })).pop()).toBe("outside-0");
   });
 });

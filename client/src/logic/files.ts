@@ -1,4 +1,6 @@
 import type { FileEntry } from "../api/types";
+import { t } from "../lang";
+import { num } from "./format";
 
 export type PreviewKind = "html" | "md" | "image" | "text" | "other";
 
@@ -39,9 +41,9 @@ export function notBackedUp(e: FileEntry): boolean {
 }
 
 export function fmtSize(n: number): string {
-  if (n < 1024) return `${n} B`;
-  if (n < 1024 * 1024) return `${(n / 1024).toFixed(n < 10240 ? 1 : 0)} KB`;
-  return `${(n / 1024 / 1024).toFixed(1)} MB`;
+  if (n < 1024) return t("{n} B", { n });
+  if (n < 1024 * 1024) return t("{n} KB", { n: num(n / 1024, n < 10240 ? 1 : 0) });
+  return t("{n} MB", { n: num(n / 1024 / 1024, 1) });
 }
 
 export function validUploadName(name: string): boolean {

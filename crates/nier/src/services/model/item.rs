@@ -1,4 +1,5 @@
 use crate::services::model::task::TaskState;
+use crate::util::said::{ItemSaid, Said};
 use serde::{Deserialize, Serialize};
 use utoipa::ToSchema;
 
@@ -33,6 +34,8 @@ pub struct ClosedView {
 #[derive(Clone, Debug, Serialize, Deserialize, ToSchema)]
 pub struct ItemResult {
     pub summary: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub said: Option<Said>,
     pub name: Option<String>,
     pub topic_id: Option<i64>,
     pub thread_id: Option<i64>,
@@ -79,6 +82,8 @@ pub struct ItemView {
     pub plan: Option<String>,
     pub similar: Option<SimilarTopic>,
     /// `person`: the person's to-do (Later, needs you); `agent`: a session's own to-do, shown with the topic's tasks.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub said: Option<ItemSaid>,
     pub owner: String,
     /// `auto` for an item Nier made from a question or to-do left in a reply (the reply's event is `event_id`, the sentence is `body`), `task` for a task from a checklist; null otherwise.
     pub origin: Option<String>,
@@ -113,6 +118,8 @@ pub struct ToolView {
 pub struct Choice {
     pub id: String,
     pub label: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub said: Option<Said>,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize, ToSchema)]

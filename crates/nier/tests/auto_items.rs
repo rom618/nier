@@ -367,7 +367,7 @@ async fn a_classifier_that_answers_too_slowly_times_out_in_the_answer_phase_and_
     assert!(e.to_string().contains("answer phase"), "{e}");
     env.engine.set_not_ready(true);
     let e = nier::services::side::throwaway(&env.state, format!("{PREFIX}9-2"), "haiku", "q", Duration::from_millis(200)).await.unwrap_err();
-    assert!(matches!(e, nier::error::ServiceError::Timeout(_)) && e.to_string().contains("did not start within 45 s"), "{e}");
+    assert!(e.status() == 504 && e.to_string().contains("did not start within 45 s"), "{e}");
 }
 
 #[tokio::test]

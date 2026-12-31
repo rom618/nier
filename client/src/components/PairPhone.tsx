@@ -2,6 +2,7 @@ import { type FormEvent, useState } from "react";
 import { pairCodeOf } from "../logic/phones";
 import { connectPhone } from "../store/phones";
 import { Btn } from "./Primitives";
+import { t } from "../lang";
 
 type Stage = "ask" | "expired" | "connected";
 
@@ -13,14 +14,14 @@ export function PairPhone({ code }: { code: string }) {
   const [why, setWhy] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const connect = async (with_: string | null) => {
-    if (with_ === null) return setWhy("This is not a link from Add a phone.");
+    if (with_ === null) return setWhy(t("This is not a link from Add a phone."));
     setBusy(true);
     setWhy(null);
     const no = await connectPhone(with_, name.trim());
     setBusy(false);
     if (no === null) return setStage("connected");
     if (!no.expired) return setWhy(no.why);
-    if (stage === "expired") setWhy("That link no longer works either.");
+    if (stage === "expired") setWhy(t("That link no longer works either."));
     setStage("expired");
   };
   const submit = (with_: string | null) => (e: FormEvent) => {
@@ -38,47 +39,47 @@ export function PairPhone({ code }: { code: string }) {
         <span className="phbig" aria-hidden="true">
           {"\u2713"}
         </span>
-        <h2>Connected</h2>
-        <p>Keep Nier on your Home Screen: tap Share, then Add to Home Screen.</p>
+        <h2>{t("Connected")}</h2>
+        <p>{t("Keep Nier on your Home Screen: tap Share, then Add to Home Screen.")}</p>
         <Btn variant="primary" onClick={() => location.reload()}>
-          Open Nier
+          {t("Open Nier")}
         </Btn>
       </main>
     );
   if (stage === "expired")
     return (
       <main className="phs">
-        <h2>This code no longer works</h2>
-        <p>At the computer, open Settings, then Add a phone.</p>
+        <h2>{t("This code no longer works")}</h2>
+        <p>{t("At the computer, open Settings, then Add a phone.")}</p>
         <form onSubmit={submit(pairCodeOf(link))}>
           <label>
-            Or paste the new link
+            {t("Or paste the new link")}
             <input inputMode="url" value={link} placeholder="https://" autoComplete="off" onChange={(e) => setLink(e.target.value)} />
           </label>
           {problem}
           <Btn variant="primary" type="submit" disabled={!link.trim()} loading={busy}>
-            Connect
+            {t("Connect")}
           </Btn>
         </form>
       </main>
     );
   return (
     <main className="phs">
-      <h2>Connect this phone to Nier</h2>
+      <h2>{t("Connect this phone to Nier")}</h2>
       <form onSubmit={submit(code)}>
         <label>
-          Name of this phone
+          {t("Name of this phone")}
           <input value={name} autoComplete="off" onChange={(e) => setName(e.target.value)} />
         </label>
         <div className="phmay">
-          <span className="phmuted">It can</span>
-          <span>read, answer, write to agents</span>
-          <span className="phmuted">It cannot</span>
-          <span>run scripts, change settings</span>
+          <span className="phmuted">{t("It can")}</span>
+          <span>{t("read, answer, write to agents")}</span>
+          <span className="phmuted">{t("It cannot")}</span>
+          <span>{t("run scripts, change settings")}</span>
         </div>
         {problem}
         <Btn variant="primary" type="submit" disabled={!name.trim()} loading={busy}>
-          Connect
+          {t("Connect")}
         </Btn>
       </form>
     </main>

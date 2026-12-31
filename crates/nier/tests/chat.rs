@@ -556,8 +556,9 @@ async fn uc_chat_12b_a_topic_worker_starts_with_the_command_and_settings_it_had_
     );
     assert_eq!((command, session.len()), (expected.as_str(), 36));
     let written: Value = serde_json::from_str(&std::fs::read_to_string(settings).unwrap()).unwrap();
-    let handoffs = format!("{}/handoffs/**", rule_path(&topic.to_string_lossy()));
-    assert_eq!(written["permissions"], json!({"allow": [format!("Write({handoffs})"), format!("Edit({handoffs})"), "mcp__nier__*"], "deny": []}));
+    let handoffs = nier::platform::spellings(&topic).into_iter().map(|at| format!("{}/handoffs/**", rule_path(&at.to_string_lossy())));
+    let allow: Vec<String> = handoffs.flat_map(|at| [format!("Write({at})"), format!("Edit({at})")]).chain(["mcp__nier__*".to_string()]).collect();
+    assert_eq!(written["permissions"], json!({"allow": allow, "deny": []}));
     assert_eq!(written.as_object().unwrap().keys().collect::<Vec<_>>(), ["permissions", "hooks", "statusLine", "idleCompaction"]);
 }
 

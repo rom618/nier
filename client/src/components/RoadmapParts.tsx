@@ -3,6 +3,7 @@ import { layoutRoad, nodeName, nodeSub, nodeTitle, roundPath, stateLabel, unlock
 import { dismissItem, openNode } from "../store/actions";
 import { RoadStateIcon } from "./Icon";
 import { Btn, LinkBtn } from "./Primitives";
+import { type PlainKey, t } from "../lang";
 
 const OPEN = ["ready", "run", "lock"];
 
@@ -47,12 +48,12 @@ export function RoadChapterMap({ chapter, named, width, vertical, sel, topicName
           <h3>{chapter.name}</h3>
           {chapter.total > 0 && (
             <span>
-              {chapter.done} of {chapter.total} done
+              {t("{n} of {total} done", { n: chapter.done, total: chapter.total })}
             </span>
           )}
         </div>
       )}
-      {empty && <p className="roadempty">Nothing is planned in this topic yet.</p>}
+      {empty && <p className="roadempty">{t("Nothing is planned in this topic yet.")}</p>}
       {map.boxes.length > 0 && (
         <div className="roadpan">
           <div className="roadmap" style={{ width: map.width, height: map.height }}>
@@ -69,7 +70,7 @@ export function RoadChapterMap({ chapter, named, width, vertical, sel, topicName
       )}
       {chapter.loose.length > 0 && (
         <details className="agdone roadloose">
-          <summary>No order given ({chapter.loose.length})</summary>
+          <summary>{t("No order given ({n})", { n: chapter.loose.length })}</summary>
           <div className="roadgrid">
             {chapter.loose.map((n) => (
               <NodeButton key={n.id} node={n} topic={foreign(n, chapter.topic_id, topicName)} sel={sel === n.id} onPick={onPick} />
@@ -81,11 +82,11 @@ export function RoadChapterMap({ chapter, named, width, vertical, sel, topicName
   );
 }
 
-function Links({ label, nodes, onPick }: { label: string; nodes: RoadNode[]; onPick: Pick }) {
+function Links({ rel, nodes, onPick }: { rel: PlainKey; nodes: RoadNode[]; onPick: Pick }) {
   if (!nodes.length) return null;
   return (
-    <div className="roadrel" data-rel={label}>
-      <div className="roadlbl">{label}</div>
+    <div className="roadrel" data-rel={rel}>
+      <div className="roadlbl">{t(rel)}</div>
       {nodes.map((n) => (
         <LinkBtn key={n.id} title={nodeTitle(n)} onClick={() => onPick(n)}>
           {nodeTitle(n)}
@@ -102,21 +103,21 @@ export function RoadDetail({ node, all, topicName, onPick }: { node: RoadNode; a
       <div className="roadhead">
         <b>{nodeTitle(node)}</b>
         <div className={`roadlbl ${node.state}`}>
-          <span>{node.state === "gate" ? `Opens at ${nodeSub(node, null)}` : stateLabel(node.state)}</span>
+          <span>{node.state === "gate" ? t("Opens at {time}", { time: nodeSub(node, null) }) : stateLabel(node.state)}</span>
           {node.state !== "gate" && node.sub && `, ${node.sub}`}
           {` \u00b7 ${topicName(node.topic_id)}`}
         </div>
       </div>
-      <Links label="Comes after" nodes={before} onPick={onPick} />
-      <Links label="Unlocks" nodes={unlocks(all, node.id)} onPick={onPick} />
+      <Links rel="Comes after" nodes={before} onPick={onPick} />
+      <Links rel="Unlocks" nodes={unlocks(all, node.id)} onPick={onPick} />
       {node.state !== "gate" && (
         <Btn variant="primary" className="roadgo" data-act="road-open" onClick={() => openNode(node.topic_id, node.thread_id ?? null, node.event_id ?? null)}>
-          Open conversation
+          {t("Open conversation")}
         </Btn>
       )}
       {node.kind === "task" && node.item_id != null && OPEN.includes(node.state) && (
-        <LinkBtn data-act="road-dismiss" title="Drop this task" onClick={() => dismissItem(node.item_id!)}>
-          Dismiss
+        <LinkBtn data-act="road-dismiss" title={t("Drop this task")} onClick={() => dismissItem(node.item_id!)}>
+          {t("Dismiss")}
         </LinkBtn>
       )}
     </>

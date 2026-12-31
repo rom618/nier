@@ -1,4 +1,5 @@
 use crate::platform::{dirs, files};
+use crate::util::said::shown;
 #[cfg(windows)]
 use crate::services::{proc_use, scratch_remove::aside_in};
 use crate::services::scratch_scan::{WALK_CAP, is_target, newest_mtime, repository_in};
@@ -258,7 +259,7 @@ fn status_entries(raw: &[u8]) -> Result<Vec<([u8; 2], PathBuf)>, String> {
 /// Why removing this worktree would take other work with it; `gone` are folders this run already removed.
 pub(crate) async fn holds_other_work(wt: &Path, gone: &[PathBuf]) -> Result<Option<String>, String> {
     if git_dir(wt).await?.join("locked").try_exists().map_err(|e| e.to_string())? {
-        return Ok(Some("is locked (git worktree lock)".into()));
+        return Ok(Some(shown!("is locked (git worktree lock)").into()));
     }
     let real = dirs::canonical(wt).map_err(|e| e.to_string())?;
     let gone: Vec<PathBuf> = gone.iter().filter_map(|g| dirs::canonical(g).ok()).collect();
@@ -268,7 +269,7 @@ pub(crate) async fn holds_other_work(wt: &Path, gone: &[PathBuf]) -> Result<Opti
         let path = git_path(path)?;
         let path = dirs::canonical(&path).unwrap_or(path);
         if path != real && path.starts_with(&real) && !gone.contains(&path) {
-            return Ok(Some("holds another worktree".into()));
+            return Ok(Some(shown!("holds another worktree").into()));
         }
     }
     let store = submodule_store(wt).await?;
@@ -392,8 +393,8 @@ fn hash_of(parts: &[String], files: &[PathBuf]) -> String {
 
 /// What removing this worktree would lose, and a fingerprint that changes whenever that does.
 pub(crate) async fn loss_of(wt: &Path) -> Result<Loss, String> {
-    // Windows spells a folder several ways (short names): the fingerprint names its files by one.
-    let wt = &if cfg!(windows) { dirs::canonical(wt).map_err(|e| e.to_string())? } else { wt.to_path_buf() };
+    // A folder is spelt several ways (a link on the way, Windows short names): the fingerprint names its files by one.
+    let wt = &dirs::canonical(wt).map_err(|e| e.to_string())?;
     let head = git_out(wt, &["rev-parse", "HEAD"]).await?;
     let branch = git_out(wt, &["rev-parse", "--abbrev-ref", "HEAD"]).await?;
     let OnlyHere { changed, ignored, commits, operations, refs, hidden } = only_here(wt).await?;

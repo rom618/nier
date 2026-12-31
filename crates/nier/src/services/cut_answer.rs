@@ -1,3 +1,5 @@
+use crate::util::said::{Said, said};
+use crate::util::said::shown;
 use crate::AppState;
 use crate::config::UsageConfig;
 use crate::db::{events as events_q, now_ms, topics as topics_q, workers as workers_q};
@@ -11,10 +13,10 @@ use serde_json::{Value, json};
 use std::path::PathBuf;
 use std::time::Duration;
 
-pub const CUT_PREFIX: &str = "The connection was lost in the middle of the last answer.";
+pub const CUT_PREFIX: &str = shown!("The connection was lost in the middle of the last answer.");
 /// Not `CUT_PREFIX`: a message sent because the network is back is none of the tries.
-pub const NETWORK_PREFIX: &str = "The network was lost and is back.";
-pub const NO_NETWORK_NOTICE: &str = "No network. The agent carries on by itself when it is back.";
+pub const NETWORK_PREFIX: &str = shown!("The network was lost and is back.");
+pub const NO_NETWORK_NOTICE: &str = shown!("No network. The agent carries on by itself when it is back.");
 pub const WINDOW_MS: i64 = 30 * 60_000;
 pub const NETWORK_WINDOW_MS: i64 = 24 * 3_600_000;
 const WAITS_SECS: [u64; 3] = [15, 60, 300];
@@ -183,14 +185,14 @@ pub async fn tries(state: &AppState, thread_id: i64) -> ServiceResult<i64> {
     Ok(spent(&try_lines(state, thread_id).await?, false))
 }
 
-async fn notice(state: &AppState, thread_id: i64, text: &str) -> ServiceResult<()> {
-    conversation::append(state, Append { thread_id, kind: "notice", role: "system", body: json!({"text": text}), internal: false, source_uuid: None, ts: None }).await?;
+async fn notice(state: &AppState, thread_id: i64, text: &Said) -> ServiceResult<()> {
+    conversation::append(state, Append { thread_id, kind: "notice", role: "system", body: text.body(), internal: false, source_uuid: None, ts: None }).await?;
     Ok(())
 }
 
 async fn give_up(state: &AppState, thread_id: i64, event_id: i64) -> ServiceResult<()> {
-    let text = format!("The connection failed {} times in a row, so the agent stopped. Send any message to continue.", WAITS_SECS.len() + 1);
-    if events_q::notice_after(&state.pool, thread_id, event_id, &text).await? {
+    let text = said!("The connection failed {times} times in a row, so the agent stopped. Send any message to continue.", times = WAITS_SECS.len() + 1);
+    if events_q::notice_after(&state.pool, thread_id, event_id, &text.text).await? {
         return Ok(());
     }
     tracing::warn!(target: "applog", component = "conversation", thread = thread_id, "answers keep being cut, no further try");
@@ -211,7 +213,7 @@ async fn until_back(state: &AppState, thread_id: i64, address: Address) -> Servi
     let held = state.network.held(thread_id).unwrap_or_default();
     // With only a sub-agent cut, the network may be back already: then there is nothing to announce.
     if !events_q::notice_after(&state.pool, thread_id, held, NO_NETWORK_NOTICE).await? && (events_q::is_cut(&state.pool, held).await? || !state.network.reach(&address).await) {
-        notice(state, thread_id, NO_NETWORK_NOTICE).await?;
+        notice(state, thread_id, &Said::fixed(NO_NETWORK_NOTICE)).await?;
     }
     let mut back = state.network.back(address);
     loop {

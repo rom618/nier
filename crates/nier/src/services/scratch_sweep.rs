@@ -1,4 +1,6 @@
+use axum::http::StatusCode;
 use crate::AppState;
+use crate::util::said::{Said, said, shown};
 use crate::db::items::{self as items_q, ItemRow, NewItem, Owner};
 use crate::db::{now_ms, topics as topics_q};
 use crate::error::{ServiceError, ServiceResult};
@@ -20,7 +22,7 @@ const ASK_AFTER: Duration = Duration::from_secs(21 * 24 * 3600);
 pub const ASK_OPEN_MAX: usize = 10;
 const QUESTION: &str = "worktree:";
 const VERB: &str = "scratch-worktree";
-const CHANGED_SINCE: &str = "not removed: the worktree changed since the question";
+const CHANGED_SINCE: &str = shown!("not removed: the worktree changed since the question");
 const NAMED_MAX: usize = 10;
 pub(crate) static SWEEP_LOCK: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
 const IN_USE: &str = "in use:";
@@ -270,10 +272,6 @@ fn asked_before(row: &ItemRow) -> Option<String> {
     }
 }
 
-fn counted(n: usize, what: &str) -> String {
-    format!("{n} {what}{}", if n == 1 { "" } else { "s" })
-}
-
 fn log_removal(topic_id: i64, kind: &str, dir: &Path, bytes: i64) {
     let path = dir.to_string_lossy();
     let what = if kind == KIND_WORKTREE { "worktree removed" } else { "build folder removed" };
@@ -289,34 +287,45 @@ fn named(all: &[String], separator: &str) -> String {
     named.join(separator)
 }
 
-fn what_is_lost(loss: &Loss, unpushed: usize) -> String {
-    let mut lost = vec![counted(loss.uncommitted, "uncommitted file")];
+fn some(n: usize, one: Said, many: Said) -> Said {
+    if n == 1 { one } else { many }
+}
+
+fn what_is_lost(loss: &Loss, unpushed: usize) -> Said {
+    let n = loss.uncommitted;
+    let mut lost = vec![some(n, said!("{n} uncommitted file", n = n), said!("{n} uncommitted files", n = n))];
     if !loss.ignored.is_empty() {
-        lost.push(format!("the ignored {}", named(&loss.ignored, ", ")));
+        lost.push(said!("the ignored {names}", names = named(&loss.ignored, ", ")));
     }
-    lost.extend(loss.operations.iter().map(|operation| format!("an unfinished {operation}")));
+    lost.extend(loss.operations.iter().map(|operation| said!("an unfinished {operation}", operation = operation)));
     if !loss.refs.is_empty() {
-        lost.push(format!("the refs only this worktree has, {}", named(&loss.refs, ", ")));
+        lost.push(said!("the refs only this worktree has, {names}", names = named(&loss.refs, ", ")));
     }
     if !loss.hidden.is_empty() {
-        lost.push(format!("the changes git hides in {}", named(&loss.hidden, ", ")));
+        lost.push(said!("the changes git hides in {names}", names = named(&loss.hidden, ", ")));
     }
     if !loss.commits.is_empty() {
-        lost.push(format!("{} on no branch ({})", counted(loss.commits.len(), "commit"), named(&loss.commits, "; ")));
+        let (n, names) = (loss.commits.len(), named(&loss.commits, "; "));
+        lost.push(some(n, said!("{n} commit on no branch ({names})", n = n, names = names), said!("{n} commits on no branch ({names})", n = n, names = names)));
     }
-    let last = lost.pop().unwrap_or_default();
-    let lost = if lost.is_empty() { last } else { format!("{} and {last}", lost.join(", ")) };
+    let lost = lost.into_iter().rev().reduce(|rest, one| match rest.key.as_str() {
+        "{first}, {rest}" | "{first} and {rest}" => said!("{first}, {rest}", first = one, rest = rest),
+        _ => said!("{first} and {rest}", first = one, rest = rest),
+    });
+    let lost = lost.unwrap_or_else(|| Said::words(String::new()));
     let kept = match (loss.branch == "HEAD", unpushed) {
-        (true, _) => "Its commits stay in the repository.".to_string(),
-        (false, 0) => "The branch stays in the repository.".to_string(),
-        (false, n) => format!("The branch stays in the repository with its {}.", counted(n, "unpushed commit")),
+        (true, _) => said!("Its commits stay in the repository."),
+        (false, 0) => said!("The branch stays in the repository."),
+        (false, 1) => said!("The branch stays in the repository with its {n} unpushed commit.", n = unpushed),
+        (false, n) => said!("The branch stays in the repository with its {n} unpushed commits.", n = n),
     };
-    if loss.commits.is_empty() {
-        return format!("Removing it would lose {lost}. {kept}");
+    match (loss.commits.len(), loss.branch == "HEAD") {
+        (0, _) => said!("Removing it would lose {lost}. {kept}", lost = lost, kept = kept),
+        (1, true) => said!("Removing it would lose {lost}; git would delete it after a while.", lost = lost),
+        (_, true) => said!("Removing it would lose {lost}; git would delete them after a while.", lost = lost),
+        (1, false) => said!("Removing it would lose {lost}; git would delete it after a while. {kept}", lost = lost, kept = kept),
+        (_, false) => said!("Removing it would lose {lost}; git would delete them after a while. {kept}", lost = lost, kept = kept),
     }
-    let them = if loss.commits.len() == 1 { "it" } else { "them" };
-    let after = if loss.branch == "HEAD" { String::new() } else { format!(" {kept}") };
-    format!("Removing it would lose {lost}; git would delete {them} after a while.{after}")
 }
 
 async fn count_commits(wt: &Path, args: &[&str]) -> Result<usize, String> {
@@ -365,13 +374,16 @@ async fn ask(state: &AppState, sweep: &mut Sweep, old: &Old, open: &mut usize, o
     };
     let work = sweep.scratch.join(old.topic_id.to_string()).join(topic_files::WORK);
     let date = time::OffsetDateTime::from(old.state.activity).date();
-    let text = format!(
-        "Old worktree not merged: {} ({}, {} not in main, {unpushed} not pushed, last change {date}). Remove it? {}",
-        wt.strip_prefix(&work).unwrap_or(wt).display(),
-        if loss.branch == "HEAD" { "no branch".to_string() } else { format!("branch {}", loss.branch) },
-        counted(ahead, "commit"),
-        what_is_lost(&loss, unpushed)
+    let said = said!(
+        "Old worktree not merged: {path} ({branch}, {ahead} not in main, {unpushed} not pushed, last change {date}). Remove it? {lost}",
+        path = wt.strip_prefix(&work).unwrap_or(wt).display().to_string(),
+        branch = if loss.branch == "HEAD" { said!("no branch") } else { said!("branch {name}", name = loss.branch) },
+        ahead = some(ahead, said!("{n} commit", n = ahead), said!("{n} commits", n = ahead)),
+        unpushed = unpushed,
+        date = date.to_string(),
+        lost = what_is_lost(&loss, unpushed)
     );
+    let text = said.text.clone();
     let body = json!({"verb": VERB, "path": canonical, "repo": old.state.main, "head": loss.head, "branch": loss.branch, "fingerprint": loss.fingerprint});
     let choices = json!([{"id": "remove", "label": "Remove"}, {"id": "keep", "label": "Keep"}]);
     let n = NewItem {
@@ -383,6 +395,7 @@ async fn ask(state: &AppState, sweep: &mut Sweep, old: &Old, open: &mut usize, o
         body: Some(body.to_string()),
         choices_json: Some(choices.to_string()),
         owner: Owner::Person,
+        said: Some(said),
         ..Default::default()
     };
     items::create(state, n).await?;
@@ -451,19 +464,19 @@ fn is_swept_worktree(scratch: &Path, path: &Path) -> bool {
     topic_dirs(scratch).into_iter().flat_map(|(_, dir)| find(&dir.join(topic_files::WORK))).any(|f| f.kind == Kind::Worktree && crate::platform::dirs::canonical(&f.path).is_ok_and(|p| p == path))
 }
 
-async fn remove_asked(state: &AppState, q: &Question) -> ServiceResult<(&'static str, Option<String>)> {
+async fn remove_asked(state: &AppState, q: &Question) -> ServiceResult<(&'static str, Option<Said>)> {
     let _lock = SWEEP_LOCK.lock().await;
     let internal = ServiceError::Internal;
     let (scratch, path) = (state.config.scratch_dir.clone(), q.path.clone());
     let still_there = blocking(move || is_swept_worktree(&scratch, &path)).await.map_err(internal)?;
     if !still_there {
-        return Ok(("already gone", None));
+        return Ok((shown!("already gone"), None));
     }
     if let Some(inner) = inner_worktree(&q.path) {
-        return Err(ServiceError::Conflict(format!("this worktree holds another one ({}); remove that one first", inner.display())));
+        return Err(ServiceError::Told(StatusCode::CONFLICT, said!("this worktree holds another one ({path}); remove that one first", path = inner.display().to_string())));
     }
     if let Some(why) = holds_other_work(&q.path, &[]).await.map_err(internal)? {
-        return Err(ServiceError::Conflict(format!("this worktree {why}; move or remove it first")));
+        return Err(ServiceError::Told(StatusCode::CONFLICT, said!("this worktree {why}; move or remove it first", why = Said::fixed(&why))));
     }
     let main = main_repo(&q.path).await.map_err(internal)?;
     let (scratch, path) = (state.config.scratch_dir.clone(), q.path.clone());
@@ -474,15 +487,15 @@ async fn remove_asked(state: &AppState, q: &Question) -> ServiceResult<(&'static
         return Ok((CHANGED_SINCE, None));
     }
     if stores_submodules(&q.path).await.map_err(internal)? {
-        return Err(ServiceError::Conflict("this worktree holds a submodule stored in its git folder; move or remove it first".into()));
+        return Err(ServiceError::Conflict(shown!("this worktree holds a submodule stored in its git folder; move or remove it first").into()));
     }
     if let Some(h) = holder_in(state.config.scratch_dir.clone(), q.path.clone()).await.map_err(internal)? {
-        return Err(ServiceError::Conflict(format!("an agent is using this worktree right now ({}); try again later", h.who())));
+        return Err(ServiceError::Told(StatusCode::CONFLICT, said!("an agent is using this worktree right now ({who}); try again later", who = h.who())));
     }
     let work = state.config.scratch_dir.join(topic_id.to_string()).join(topic_files::WORK);
     remove_answered(&main, &q.path, &work).await.map_err(internal)?;
     log_removal(topic_id, KIND_WORKTREE, &q.path, bytes);
-    let summary = if q.branch == "HEAD" { format!("removed; it was at commit {}", q.head) } else { format!("removed; branch {} kept", q.branch) };
+    let summary = if q.branch == "HEAD" { said!("removed; it was at commit {commit}", commit = q.head) } else { said!("removed; branch {branch} kept", branch = q.branch) };
     Ok(("remove", Some(summary)))
 }
 
@@ -504,7 +517,7 @@ pub async fn answer_if_worktree(state: &AppState, id: i64, a: &ItemAnswer) -> Se
     let Some(item) = items_q::get(&state.pool, id).await? else { return Ok(None) };
     let Some(question) = question_of(&item) else { return Ok(None) };
     if item.state != "open" {
-        return Err(ServiceError::Conflict("item is not open; undo it first".into()));
+        return Err(ServiceError::Conflict(shown!("item is not open; undo it first").into()));
     }
     let (state, choice) = (state.clone(), a.choice.clone());
     // Its own task: closing the page must not stop git partway.
@@ -514,19 +527,20 @@ pub async fn answer_if_worktree(state: &AppState, id: i64, a: &ItemAnswer) -> Se
 
 async fn settle(state: &AppState, id: i64, question: &Question, answer: Option<&str>) -> ServiceResult<ItemView> {
     let (choice, line, result) = match answer {
-        Some("keep") => ("keep", "kept".to_string(), "null".to_string()),
+        Some("keep") => ("keep", said!("kept"), "null".to_string()),
         Some("remove") => match remove_asked(state, question).await? {
             ("remove", Some(summary)) => {
-                let result = ItemResult { summary: summary.clone(), name: None, topic_id: None, thread_id: None, created: false, event_id: None };
+                let result = ItemResult { summary: summary.text.clone(), said: Some(summary.clone()), name: None, topic_id: None, thread_id: None, created: false, event_id: None };
                 ("remove", summary, serde_json::to_string(&result).map_err(|e| ServiceError::Internal(e.to_string()))?)
             }
-            (why, _) => ("remove", why.to_string(), "null".to_string()),
+            (why, _) => ("remove", Said::fixed(why), "null".to_string()),
         },
-        _ => return Err(ServiceError::BadRequest("choice must be remove or keep".into())),
+        _ => return Err(ServiceError::BadRequest(shown!("choice must be remove or keep").into())),
     };
-    if !items_q::close_answered(&state.pool, id, choice, &line, &result, now_ms()).await? {
-        return Err(ServiceError::Conflict("item is not open".into()));
+    if !items_q::close_answered(&state.pool, id, choice, &line.text, &result, now_ms()).await? {
+        return Err(ServiceError::Conflict(shown!("item is not open").into()));
     }
+    items_q::say_closed(&state.pool, id, &line).await?;
     let row = items_q::get(&state.pool, id).await?.ok_or(ServiceError::NotFound)?;
     items::publish(state, row).await
 }

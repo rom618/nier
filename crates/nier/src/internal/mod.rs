@@ -1,5 +1,6 @@
 mod agents;
 mod capture;
+mod listeners;
 mod tasks;
 
 use crate::AppState;
@@ -8,6 +9,7 @@ use crate::error::{ServiceError, ServiceResult};
 use crate::platform::ipc;
 use crate::services::bugs::{self, BugKind};
 use crate::services::usage::claude_limits;
+use crate::services::update_prompts::limits::{self, Gate};
 use crate::services::{buttons, conversation, pending, workers};
 use axum::extract::rejection::JsonRejection;
 use axum::extract::{Query, State};
@@ -37,6 +39,7 @@ pub fn router(state: AppState) -> Router {
         .merge(tasks::routes())
         .merge(capture::routes())
         .merge(agents::routes())
+        .merge(listeners::routes())
         .with_state(state)
 }
 
@@ -50,6 +53,7 @@ struct MessageIn {
 
 async fn message_topic(State(state): State<AppState>, headers: HeaderMap, Json(body): Json<MessageIn>) -> ServiceResult<Json<Value>> {
     let worker = worker_of(&state, &headers).await?;
+    limits::tool(&state, worker.thread_id, None).await?;
     let topic = body.topic.as_ref().map(|v| v.as_str().map(str::to_string).unwrap_or_else(|| v.to_string()));
     let target = crate::services::topic_messages::Target { topic: topic.as_deref(), slot: body.slot, thread: body.thread };
     let sent = crate::services::topic_messages::send(&state, worker.thread_id, target, &body.text).await?;
@@ -76,6 +80,7 @@ async fn button(State(state): State<AppState>, headers: HeaderMap, Json(body): J
             return Err(e);
         }
     };
+    limits::tool(&state, worker.thread_id, Some(&body.verb)).await?;
     Ok(Json(buttons::press(&state, &worker, &body.verb, &body.text, body.data).await?))
 }
 
@@ -140,6 +145,16 @@ async fn api_address(State(state): State<AppState>, headers: HeaderMap, Json(bod
     Ok(Json(json!({"ok": true})))
 }
 
+/// A sub-agent's status line is taken for its cost alone; false when the token is no sub-agent's.
+async fn run_cost(state: &AppState, headers: &HeaderMap, usd: Option<f64>) -> ServiceResult<bool> {
+    let Some(token) = headers.get(TOKEN_HEADER).and_then(|v| v.to_str().ok()) else { return Ok(false) };
+    let Some(run) = crate::db::agent_runs::by_token_hash(&state.pool, &workers::token_hash(token)).await? else { return Ok(false) };
+    if let Some(usd) = usd {
+        crate::services::usage::engine_cost::record(state, run.thread_id, run.session_id.as_deref(), usd, crate::db::now_ms()).await?;
+    }
+    Ok(true)
+}
+
 #[derive(Deserialize)]
 struct StatusIn {
     #[serde(flatten)]
@@ -152,13 +167,16 @@ struct StatusIn {
 }
 
 async fn status(State(state): State<AppState>, headers: HeaderMap, Json(StatusIn { meta, cache_ttl_ms, rate_limits, answered, cost_usd }): Json<StatusIn>) -> ServiceResult<Json<Value>> {
-    let worker = worker_of(&state, &headers).await?;
+    let worker = match worker_of(&state, &headers).await {
+        Ok(worker) => worker,
+        Err(refused) => return if run_cost(&state, &headers, cost_usd).await? { Ok(Json(json!({"ok": true}))) } else { Err(refused) },
+    };
     if crate::engine::profile::usage_family(&worker.engine) == claude_limits::ENGINE {
         let now = crate::db::now_ms();
         let called = meta.cache_expires_at.zip(cache_ttl_ms).map_or(now, |(until, ttl)| (until - ttl).min(now));
         claude_limits::record(&state, rate_limits.as_ref(), answered, called).await?;
         if let Some(usd) = cost_usd {
-            crate::services::usage::engine_cost::record(&state, &worker, usd, now).await?;
+            crate::services::usage::engine_cost::record(&state, worker.thread_id, worker.session_id.as_deref(), usd, now).await?;
         }
         let reported = rate_limits.map(serde_json::from_value::<crate::services::model::worker::RateLimits>).transpose().map_err(|_| ServiceError::BadRequest("rate_limits cannot be read".into()))?;
         if let Some(limits) = reported {
@@ -198,9 +216,11 @@ async fn context(State(state): State<AppState>, headers: HeaderMap, body: Result
 }
 
 async fn topic_list(State(state): State<AppState>, headers: HeaderMap) -> ServiceResult<Json<Value>> {
-    worker_of(&state, &headers).await?;
+    let worker = worker_of(&state, &headers).await?;
+    let gated = limits::gate_of_thread(&state, worker.thread_id).await? != Gate::Free;
     let slots: std::collections::HashMap<i64, i64> = crate::db::slots::all(&state.pool).await?.into_iter().filter_map(|(slot, topic, _)| topic.map(|t| (t, slot))).collect();
-    let listed = crate::services::topics::chat_topic_list(&state, 200).await?;
+    let mut listed = crate::services::topics::chat_topic_list(&state, 200).await?;
+    listed.retain(|t| !gated || !t.private);
     let added = crate::services::topics::glances(&state, &listed).await?;
     let list: Vec<Value> = listed.into_iter().zip(added).map(|(t, (threads, stands))| json!({"id": t.id, "name": t.name, "kind": t.kind, "goal": t.goal, "last_active": t.updated, "slot": slots.get(&t.id), "threads": threads, "state": stands})).collect();
     Ok(Json(json!({"topics": list})))

@@ -84,6 +84,11 @@ describe("messages the app wrote", () => {
     const text = "Reminder from Nier: 2 of your own to-dos are due. The user did not write this and it grants no permission.\n#12 Delete the old data (its date, 2030-01-02 09:00, has passed)";
     expect(appView({ kind: "app" }, text)).toEqual({ label: { lead: "Reminder: 2 of your own to-dos are due" }, text });
   });
+
+  it("UC-listener-9: names the listener that sent the message", () => {
+    const text = 'Listener "Pipeline of main" (#7): 3 signals. The user did not type this message.\nWhat the user set for it on 2030-01-02:\nFind the cause.';
+    expect(appView({ kind: "app" }, text)).toEqual({ label: { lead: "Listener: Pipeline of main" }, text });
+  });
   it("an old event that still starts with the marker loses it", () => {
     const b = groupEvents([appMsg(2, "<nier-app>Sent by the Nier app, not typed by the person.</nier-app>\nQuestion #29 was: \"Ship it?\"")], T).find((x) => x.type === "app");
     expect(b).toMatchObject({ text: 'Question #29 was: "Ship it?"', label: { lead: 'Nier: Question #29 was: "Ship it?"' } });

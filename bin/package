@@ -47,4 +47,4 @@ tar -C "$out/pkg" -czf "$out/$archive" .
 sum="$(cut -d' ' -f1 "$out/$archive.sha256")"
 claude_version="$(jq -r .claude_version crates/nier/tests/fixtures/forms/keys.json)"
 jq -n --arg build "$build" --arg commit "$commit" --arg subject "$subject" --arg sha256 "$sum" --arg claude_version "$claude_version" --argjson committed_at "$date" '{build: $build, commit: $commit, subject: $subject, sha256: $sha256, claude_version: $claude_version, committed_at: $committed_at}' > "$out/$manifest"
-printf '%s\n\n%s\n' "$build" "$subject" > "$out/notes.txt"
+bin/release-notes "$build" "$subject" "$commit" > "$out/notes.txt"

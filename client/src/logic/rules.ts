@@ -1,13 +1,15 @@
-import type { ToldRule } from "../api/types";
+import type { RepoView, ToldRule } from "../api/types";
+import { t, type PlainKey, language, locale, tn, known } from "../lang";
+import { num } from "./format";
 
 export const COLUMNS = [
-  { key: "on", label: "On" },
-  { key: "order", label: "Order" },
-  { key: "title", label: "Rule" },
-  { key: "from", label: "From" },
-  { key: "size", label: "Size" },
-  { key: "state", label: "State" },
-] as const;
+  { key: "on", label: "On##column" },
+  { key: "order", label: "Order##column" },
+  { key: "title", label: "Rule##column" },
+  { key: "from", label: "From##column" },
+  { key: "size", label: "Size##column" },
+  { key: "state", label: "State##column" },
+] as const satisfies readonly { key: string; label: PlainKey }[];
 
 export type Column = (typeof COLUMNS)[number]["key"];
 
@@ -19,33 +21,73 @@ export interface Sort {
 /** The values kept, per column; a column that is not here keeps everything. */
 export type Filters = Partial<Record<Column, string[]>>;
 
-export const sizeText = (bytes: number) => (bytes < 52 ? "<0.1 KB" : `${(bytes / 1024).toFixed(1)} KB`);
+export const sizeText = (bytes: number) => t("{n} KB", { n: bytes < 52 ? `<${num(0.1, 1)}` : num(bytes / 1024, 1) });
+
+/** A file an engine reads by itself has no size to show: Nier does not send it. */
+export const ruleSize = (r: ToldRule) => (r.kind === "outside" ? "" : sizeText(r.bytes));
+
+/** A rule without a rank comes after every ranked one. */
+export const orderText = (r: ToldRule) => (r.order ? String(r.order) : "-");
+
+export const changedToday = (at: number | null | undefined, now = new Date()) => !!at && new Date(at).toDateString() === now.toDateString();
+
+export function whenText(at: number, now = new Date()): string {
+  const date = new Date(at);
+  const where = language() === "en" ? "en-GB" : locale();
+  const time = date.toLocaleTimeString(where, { hour: "2-digit", minute: "2-digit" });
+  return date.toDateString() === now.toDateString() ? t("today {time}", { time }) : t("{date} {time}##when", { date: date.toLocaleDateString(where, { day: "numeric", month: "short" }), time });
+}
+
+export function repoLine(repo: RepoView, rules: ToldRule[], now = new Date()): string {
+  const changed = rules.filter((r) => changedToday(r.changed_at, now)).length;
+  // Before a first read, only the configuration says whose repository it is.
+  const parts = [repo.company ? t("From your company") : repo.set_by_config && !repo.read_at ? t("The company's repository") : t("Your repository")];
+  parts.push(repo.read_at ? t("read {when}", { when: whenText(repo.read_at, now) }) : t("not read yet"));
+  if (changed) parts.push(tn(changed, "{n} rule changed", "{n} rules changed"));
+  if (repo.set_by_config) parts.push(t("set by configuration"));
+  return parts.join(", ");
+}
+
+export const replacedEverywhere = (r: ToldRule) => !!r.replaced_by && !r.engines.length;
+
+/** A state shown as a tag rather than as plain words. */
+export const tagged = (r: ToldRule) => !!(r.unavailable || r.new_text || r.replaced_by || r.engines.length || changedToday(r.changed_at) || r.company || r.given);
+
+export const fromText = (r: ToldRule): string => (r.kind === "topic" ? t("Topic {name}", { name: r.from.slice(r.from.indexOf(" ") + 1) }) : known(r.from));
 
 export function stateText(r: ToldRule): string {
-  if (r.unavailable) return r.unavailable.tag;
-  if (r.new_text) return "new wording";
-  return !r.always && !r.on ? "off" : "";
+  if (r.unavailable) return known(r.unavailable.tag);
+  if (r.replaced_by) return r.engines.length ? t("{rule} wins on {engines}", { rule: r.replaced_by, engines: r.engines.join(", ") }) : t("{rule} wins", { rule: r.replaced_by });
+  if (r.new_text) return t("new wording");
+  if (changedToday(r.changed_at)) return t("changed today");
+  if (r.engines.length) return t("{engines} only", { engines: r.engines.join(", ") });
+  if (r.company) return t("from your company");
+  if (r.given) return t("given by your organisation");
+  return !r.always && !r.on ? t("off##rule") : "";
 }
 
 export function cellText(r: ToldRule, column: Column): string {
   switch (column) {
     case "on":
-      return r.always ? "always" : r.on ? "on" : "off";
+      return r.kind === "outside" ? "" : r.always ? t("always##rule") : r.on ? t("on##rule") : t("off##rule");
     case "order":
-      return String(r.order);
+      return orderText(r);
     case "title":
       return r.title;
     case "from":
-      return r.from;
+      return fromText(r);
     case "size":
-      return sizeText(r.bytes);
+      return ruleSize(r);
     case "state":
       return stateText(r);
   }
 }
 
-const compare = (a: ToldRule, b: ToldRule, column: Column) =>
-  column === "size" ? a.bytes - b.bytes : cellText(a, column).localeCompare(cellText(b, column));
+function compare(a: ToldRule, b: ToldRule, column: Column): number {
+  if (column === "size") return a.bytes - b.bytes;
+  if (column === "order") return (a.order || Infinity) - (b.order || Infinity) || 0;
+  return cellText(a, column).localeCompare(cellText(b, column));
+}
 
 /** The choices a column's filter offers. */
 export function choicesOf(rules: ToldRule[], column: Column): string[] {

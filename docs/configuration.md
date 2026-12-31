@@ -27,11 +27,13 @@ The look, text size, notifications and shortcuts are in the app, under Settings.
 
 | Variable | Meaning | Default |
 | --- | --- | --- |
-| `NIER_WORKER_APPEND_PROMPT_FILE` | rules file given as written to the workers of all four engines, read at each start; a resumed Claude Code or Antigravity conversation can keep the text it began with; every engine keeps the person's own instructions and gets these beside them; Codex has one field for both, so Nier sends your `developer_instructions` followed by the rules in `<nier_rules>` tags, and adds that message to a resumed conversation that does not have it | none |
+| `NIER_RULES_REPO` | the [rules repository](use-cases/rules.md#a-rules-repository), a git address or a folder, without password or token; then not changed from the screen | none: plugged in from Settings, Rules |
+| `NIER_WORKER_APPEND_PROMPT_FILE` | rules file given as written to the workers of all four engines, read at each start; a resumed Claude Code or Antigravity conversation can keep the text it began with; every engine keeps the person's own instructions and gets these beside them; Codex has one field for both, so Nier sends your `developer_instructions` followed by the rules in `<nier_rules>` tags, and adds that message to a resumed conversation that does not have it; refused together with a rules repository: move its text there | none |
 | `NIER_WORKER_PLUGIN_DIRS` | list of Claude Code plug-in folders loaded in each agent; replaces the bundled ones, empty loads none | the bundled `mods/` |
 | `NIER_WORKER_DISABLED_PLUGINS` | Claude Code plug-ins turned off in Nier, `<plugin>@<marketplace>` separated by commas | none |
 | `NIER_CHAT_DENIED_TOOLS` | tool names also refused to Chat's Claude Code worker, separated by commas, for plug-in tools that start agents | none |
-| `NIER_AGENT_RULES_FILE` | JSON file of model roles and `subagents.*` settings for agents started by Nier; checked at start, and a bad file stops it; its values are not used yet | none |
+| `NIER_RUNNER` | `built-in` records for each command an agent starts with `nier run -- <command>` its program's name (for `sh -c` and the like, the shell's), how it ended, processor time, memory, disk and times, for 90 days. Never its text: the command and its folder are hashed with a secret of this computer. No queue and no limit. Applies from the next start of Nier | `off` |
+| `NIER_AGENT_RULES_FILE` | JSON file of model roles and `subagents.*` settings for agents started by Nier; checked at start, and a bad file stops it; `subagents.plugin_engines` maps an agent type answered by a plug-in, without its prefix, to the engine that answers it (`{"large": "agy"}`), else no engine is shown for it | none |
 | `NIER_AGY_CONTEXT_COMMAND` | command run in the topic folder at each Antigravity start (20 s at most); its output joins the system prompt | none |
 | `NIER_AGY_GUARD` | command of a hook that checks Antigravity's actions. When set, Antigravity starts only if its hooks file runs exactly this command on every tool | none: nothing checks it |
 | `NIER_AGY_HOOKS` | Antigravity's hooks file | `~/.gemini/config/hooks.json` |
@@ -46,6 +48,16 @@ answers that and nothing is downloaded. At start Nier downloads the image
 (about 1 GB, 2.6 GB on disk) if it is missing and 4 GB are free; back to `off`, it removes it only if it downloaded it. The
 browser runs under Playwright's seccomp profile, `mods/capture/seccomp.json` (Apache 2.0, licence beside it). What it does:
 [captures](use-cases/captures.md).
+
+## Commands run with `nier run`
+
+On Linux, `nier run -- <command>` behaves as `<command>` does: output, exit code or signal, signals, terminal and folder. On macOS and Windows it runs the command and records no figure of its group yet. Known limits:
+
+- The command runs in a control group of its own, beside its caller's. A memory or processor limit set on the caller's group no longer applies to it, and freezing that group does not freeze it.
+- Without a user systemd (a login or ssh session, a system service, a container) there is no such group: only processor time is measured, and killing `nier run` with SIGKILL ends only the direct child.
+- A signal sent to the whole process group by a program, not typed at a terminal, reaches the command twice: once from its sender, once passed on by `nier run`.
+- SIGSTOP sent to `nier run` alone does not stop the command: it cannot be caught.
+- A command that stops itself stops `nier run` too. Continuing the command alone (`kill -CONT` on its pid) leaves `nier run` stopped; continuing the process group, as `fg` and `bg` do, resumes both.
 
 ## Permissions
 
@@ -99,6 +111,7 @@ What the pages show: [stats](use-cases/stats.md), [accounts](use-cases/accounts.
 | --- | --- | --- |
 | `NIER_HTTP` | address of the server, also read by the desktop app | `127.0.0.1:7340` |
 | `NIER_HTTP_EXTRA` | more addresses (`host:port`, several separated by commas), for a proxy or `tailscale serve`: the app without the agent API and sign-in | none |
+| `NIER_HOOK_PORT` | port that serves webhooks from outside and nothing else, on `127.0.0.1`; open only while an outside address is set in the [Listeners](use-cases/listeners.md) window. Lead your tunnel or proxy there, never to the port of `NIER_HTTP` | `7343` |
 | `NIER_PHONE_URL` | the `https://` address a phone reaches Nier at, written in the pairing QR code (`https://desk.example.ts.net`); turns phone access on; a phone is then added in Settings, Phones. Not ready to use: it has not been tried with a real phone yet ([phones](use-cases/phone.md)) | phone access is off: no phone pairs or connects and no phone key is read; the computer can still list and remove phones |
 | `NIER_SOCKET` | socket the agents use | `nier/nier.sock` in the runtime folder |
 | `NIER_DB` | database | `~/.local/share/nier/nier.db` |

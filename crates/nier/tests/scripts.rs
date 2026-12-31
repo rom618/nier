@@ -170,6 +170,8 @@ async fn running_again_a_script_whose_file_is_gone_is_refused_and_leaves_it_clos
     assert_eq!((kept["state"].as_str(), kept["run"]["state"].as_str()), (Some("closed"), Some("failed")));
 }
 
+// The Mac asks through its own window, not `pkexec`: tested in src/platform/macos/shell.rs.
+#[cfg(not(target_os = "macos"))]
 async fn with_fake_pkexec(dir: &std::path::Path) -> common::Env {
     let mut env = common::env_with(|c| c.polkit_agent = Some(true)).await;
     let flag = dir.join("dismiss");
@@ -187,6 +189,7 @@ async fn with_fake_pkexec(dir: &std::path::Path) -> common::Env {
     env
 }
 
+#[cfg(not(target_os = "macos"))]
 async fn wait_until(env: &common::Env, id: i64, ready: impl Fn(&serde_json::Value) -> bool) -> serde_json::Value {
     for _ in 0..300 {
         let found = item(env, id).await;
@@ -198,6 +201,7 @@ async fn wait_until(env: &common::Env, id: i64, ready: impl Fn(&serde_json::Valu
     panic!("item {id} never got there: {}", item(env, id).await);
 }
 
+#[cfg(not(target_os = "macos"))]
 #[tokio::test]
 async fn a_closed_password_window_leaves_a_first_run_as_not_run() {
     let sdir = tempfile::tempdir().unwrap();
@@ -218,6 +222,7 @@ async fn a_closed_password_window_leaves_a_first_run_as_not_run() {
     assert_eq!(done["run"]["lines"], json!(["as root"]));
 }
 
+#[cfg(not(target_os = "macos"))]
 #[tokio::test]
 async fn a_cancelled_first_run_can_still_be_dismissed() {
     let sdir = tempfile::tempdir().unwrap();
@@ -231,6 +236,7 @@ async fn a_cancelled_first_run_can_still_be_dismissed() {
     assert_eq!(s, 200, "{v}");
 }
 
+#[cfg(not(target_os = "macos"))]
 #[tokio::test]
 async fn a_closed_password_window_on_a_run_again_puts_the_failure_back() {
     let sdir = tempfile::tempdir().unwrap();
@@ -254,6 +260,7 @@ async fn a_closed_password_window_on_a_run_again_puts_the_failure_back() {
     assert_eq!(result_texts(&env, thread, 1).await.len(), 1);
 }
 
+#[cfg(not(target_os = "macos"))]
 #[tokio::test]
 async fn a_script_that_exits_126_itself_is_a_normal_failure() {
     let sdir = tempfile::tempdir().unwrap();
@@ -417,7 +424,7 @@ async fn refuses_non_scripts_and_sudo_without_agent() {
     let root = items::create(&env.state, n).await.unwrap().id;
     let (s, v) = env.call("POST", &format!("/api/items/{root}/run"), None).await;
     assert_eq!(s, 409);
-    assert!(v["error"].as_str().unwrap().contains("polkit"));
+    assert_eq!(v["error"], nier::platform::shell::NO_ELEVATION);
     assert!(!sdir.path().join("root.log").exists());
     let n = NewItem { kind: "later".into(), text: "x".into(), short: "x".into(), ..Default::default() };
     let later = items::create(&env.state, n).await.unwrap().id;

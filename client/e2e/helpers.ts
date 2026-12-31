@@ -1,4 +1,5 @@
 import { type Page, expect } from "@playwright/test";
+import { WALK, walk } from "./walk";
 
 export async function start(page: Page, opts: { clearStorage?: boolean; me?: { read_only?: boolean; mirror?: boolean; as_of?: number | null; host_label?: string | null; phone?: boolean } } = {}) {
   await page.request.post("/dev/reset");
@@ -11,6 +12,7 @@ export async function start(page: Page, opts: { clearStorage?: boolean; me?: { r
       }
     });
   }
+  if (WALK) await walk(page);
   await page.goto("/");
   await expect(page.locator(".slot[data-topic]").first()).toBeVisible();
   await expect(page.locator("#crumb")).toContainText("rabbit");

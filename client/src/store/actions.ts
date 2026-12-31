@@ -14,3 +14,4 @@ export * from "./slices/perms";
 export * from "./slices/side";
 export * from "./slices/stats";
 export * from "./slices/settings";
+export * from "./slices/updates";

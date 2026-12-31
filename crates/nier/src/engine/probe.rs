@@ -12,6 +12,7 @@ use tokio::process::{Child, ChildStdin, ChildStdout, Command};
 
 const LIMIT: Duration = Duration::from_secs(30);
 const CODEX_ARGS: &[&str] = &["app-server", "--listen", "stdio://"];
+const PI_ARGS: &[&str] = &["--mode", "rpc", "--no-session"];
 const CLAUDE_ARGS: &[&str] = &["-p", "--input-format", "stream-json", "--output-format", "stream-json", "--verbose", "--strict-mcp-config", "--tools", ""];
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
@@ -105,6 +106,74 @@ pub fn parse_codex_models(answer: &Value) -> Result<Vec<Found>, String> {
             Ok(Found { id: id.into(), label: label.into(), efforts: texts(&m["supportedReasoningEfforts"], |e| e["reasoningEffort"].as_str()) })
         })
         .collect()
+}
+
+/// Reads `agy models`: one `id<TAB>label` line per model, other lines ignored; the effort suffix is dropped and ids deduplicated.
+pub fn parse_agy(out: &str) -> Result<Vec<Found>, String> {
+    let mut list: Vec<Found> = Vec::new();
+    for (id, label) in out.lines().filter_map(|line| line.split_once('\t')) {
+        let id = id.trim();
+        let label = label.trim().strip_suffix(&format!(" ({id})")).unwrap_or(label.trim());
+        let base = super::agy_base_model(id);
+        let label = if base == id { label } else { label.rsplit_once(" (").map_or(label, |(head, _)| head) };
+        if !list.iter().any(|m| m.id == base) {
+            list.push(Found { id: base.to_string(), label: label.to_string(), efforts: Vec::new() });
+        }
+    }
+    if list.is_empty() {
+        return Err("agy listed no models".into());
+    }
+    Ok(list)
+}
+
+pub async fn agy(bin: &str) -> Probe {
+    let run = Command::new(bin).arg("models").stdin(Stdio::null()).kill_on_drop(true).output();
+    let out = match tokio::time::timeout(LIMIT, run).await.map_err(|_| late(bin, LIMIT))? {
+        Ok(out) => out,
+        Err(e) => return not_started(bin, e),
+    };
+    let listed = String::from_utf8_lossy(&out.stdout);
+    if out.status.success() {
+        return Ok((EngineState::Ready, parse_agy(&listed)?, false));
+    }
+    let said = format!("{listed}\n{}", String::from_utf8_lossy(&out.stderr));
+    if said.to_lowercase().contains("sign in") {
+        return Ok((EngineState::SignedOut { how: "agy".into() }, Vec::new(), false));
+    }
+    let last = said.lines().rev().find(|line| !line.trim().is_empty()).map_or_else(|| out.status.to_string(), |line| line.trim().to_string());
+    Err(format!("`{bin}` failed listing its models: {last}"))
+}
+
+/// The answer of pi's `get_available_models`; a model's id is `provider/id`.
+fn pi_list(answer: &Value) -> Result<Vec<Found>, String> {
+    if answer["success"] != true {
+        return Err(format!("pi refused get_available_models: {}", answer["error"].as_str().unwrap_or("")));
+    }
+    let models = answer.pointer("/data/models").and_then(Value::as_array).ok_or("pi answered without a model list")?;
+    models
+        .iter()
+        .map(|m| {
+            let (Some(provider), Some(id)) = (m["provider"].as_str(), m["id"].as_str()) else { return Err("a pi model has no id".to_string()) };
+            Ok(Found { id: format!("{provider}/{id}"), label: m["name"].as_str().unwrap_or(id).into(), efforts: Vec::new() })
+        })
+        .collect()
+}
+
+async fn pi_talk(talk: &mut Talk) -> Result<Vec<Found>, String> {
+    talk.say(json!({"id": "1", "type": "get_available_models"})).await?;
+    pi_list(&talk.hear(|m| m["id"] == "1").await?)
+}
+
+pub async fn pi(bin: &str) -> Probe {
+    let mut talk = match Talk::start(bin, PI_ARGS) {
+        Ok(talk) => talk,
+        Err(e) => return not_started(bin, e),
+    };
+    let answer = tokio::time::timeout(LIMIT, pi_talk(&mut talk)).await;
+    talk.end().await;
+    let found = answer.map_err(|_| late(bin, LIMIT))??;
+    let state = if found.is_empty() { EngineState::SignedOut { how: "pi, then /login".into() } } else { EngineState::Ready };
+    Ok((state, found, false))
 }
 
 async fn codex_hello(talk: &mut Talk) -> Result<(), String> {

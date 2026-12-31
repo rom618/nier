@@ -93,9 +93,10 @@ mod tests {
     fn ensure_accepts_a_trusted_parent_without_writing() {
         let d = tempfile::tempdir().unwrap();
         let p = d.path().join("c.json");
-        let text = r#"{"projects":{"/home":{"hasTrustDialogAccepted":true}}}"#;
+        // Keys are real folders, as Claude Code writes them: not under /home, which is a link on a Mac.
+        let text = r#"{"projects":{"/nowhere":{"hasTrustDialogAccepted":true}}}"#;
         std::fs::write(&p, text).unwrap();
-        assert!(matches!(ensure(&p, "/home/x/repos", false, Duration::ZERO).unwrap(), Outcome::Already));
+        assert!(matches!(ensure(&p, "/nowhere/x/repos", false, Duration::ZERO).unwrap(), Outcome::Already));
         assert_eq!(std::fs::read_to_string(&p).unwrap(), text);
     }
 }

@@ -1,5 +1,5 @@
 use crate::config::{Config, ReaderKind};
-use crate::util::text::clip_chars_trimmed;
+use crate::util::{said::{said, shown}, text::clip_chars_trimmed};
 use crate::error::{ServiceError, ServiceResult};
 use serde::{Deserialize, Serialize};
 use std::path::{Path, PathBuf};
@@ -114,11 +114,11 @@ fn hidden(name: &str) -> bool {
 
 pub fn clean_rel(rel: &str) -> ServiceResult<String> {
     if rel.is_empty() || rel.starts_with('/') || rel.contains('\\') || rel.contains('\0') {
-        return Err(ServiceError::BadRequest("bad path".into()));
+        return Err(ServiceError::BadRequest(shown!("bad path").into()));
     }
     for part in rel.split('/') {
         if part.is_empty() || part == "." || part == ".." || hidden(part) {
-            return Err(ServiceError::BadRequest("path is outside the repository or hidden".into()));
+            return Err(ServiceError::BadRequest(shown!("path is outside the repository or hidden").into()));
         }
     }
     if !rel.ends_with(".md") {
@@ -136,9 +136,9 @@ pub fn resolve_page(cfg: &Config, repo: &str, rel: &str) -> ServiceResult<Resolv
     let root = root_of(cfg, repo)?;
     let rel = clean_rel(rel)?;
     let file = crate::platform::dirs::canonical(&root.join(&rel)).map_err(|_| ServiceError::NotFound)?;
-    let inside = file.strip_prefix(&root).map_err(|_| ServiceError::BadRequest("path leaves the repository".into()))?;
+    let inside = file.strip_prefix(&root).map_err(|_| ServiceError::BadRequest(shown!("path leaves the repository").into()))?;
     if inside.components().any(|c| hidden(&c.as_os_str().to_string_lossy())) {
-        return Err(ServiceError::BadRequest("path is hidden".into()));
+        return Err(ServiceError::BadRequest(shown!("path is hidden").into()));
     }
     if file.extension().is_none_or(|e| e != "md") {
         return Err(ServiceError::NotFound);
@@ -148,7 +148,7 @@ pub fn resolve_page(cfg: &Config, repo: &str, rel: &str) -> ServiceResult<Resolv
         return Err(ServiceError::NotFound);
     }
     if meta.len() > PAGE_MAX_BYTES {
-        return Err(ServiceError::TooLarge(format!("page is over {PAGE_MAX_BYTES} bytes")));
+        return Err(ServiceError::Told(axum::http::StatusCode::PAYLOAD_TOO_LARGE, said!("page is over {page_max_bytes} bytes", page_max_bytes = PAGE_MAX_BYTES)));
     }
     Ok(Resolved { file, rel })
 }

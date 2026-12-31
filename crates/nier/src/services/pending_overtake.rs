@@ -1,3 +1,4 @@
+use crate::util::said::{Said, said};
 use crate::AppState;
 use crate::db::items::{self as items_q, By};
 use crate::db::now_ms;
@@ -19,7 +20,11 @@ pub struct Overtaken {
 }
 
 pub fn notice_text(summary: &str) -> String {
-    format!("You wrote a message instead of answering \"{summary}\"; the agent was told to read it first.")
+    notice_said(summary).text
+}
+
+fn notice_said(summary: &str) -> Said {
+    said!("You wrote a message instead of answering \"{summary}\"; the agent was told to read it first.", summary = summary)
 }
 
 pub async fn agent_waits(state: &AppState, thread_id: i64) -> ServiceResult<bool> {
@@ -57,7 +62,7 @@ pub async fn overtake_thread(state: &AppState, thread_id: i64, unseen: &[i64]) -
         state.bus.send(StreamMsg::Pending { pending_id: row.id, thread_id, kind: row.kind.clone(), open: false });
         pending::close_for_pending(state, row.id, OVERTAKEN_LINE, By::Person).await?;
         let summary = PendingView::from(row.clone()).summary;
-        let notice = Append { thread_id, kind: "notice", role: "system", body: json!({"text": notice_text(&summary)}), internal: false, source_uuid: None, ts: None };
+        let notice = Append { thread_id, kind: "notice", role: "system", body: notice_said(&summary).body(), internal: false, source_uuid: None, ts: None };
         conversation::append(state, notice).await?;
         tracing::info!(pending_id = row.id, thread_id, told_hook = told, "form overtaken by a message");
         out.push(Overtaken { pending_id: row.id, kind: row.kind, context, blocked: false });

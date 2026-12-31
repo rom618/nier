@@ -1,6 +1,8 @@
 use super::{DbError, Pool};
 use sqlx::FromRow;
 
+pub const CACHE_TTL_MS: i64 = 60 * 60 * 1000;
+
 #[derive(Clone, Debug, FromRow, serde::Serialize, utoipa::ToSchema)]
 pub struct WarmupRow {
     pub id: i64,
@@ -136,7 +138,7 @@ used AS (\
   FROM agent_runs r JOIN agent_run_events e ON e.run_id = r.id JOIN threads th ON th.id = r.thread_id JOIN topics tp ON tp.id = th.topic_id \
   WHERE (r.ended IS NULL OR r.ended >= ?1) AND e.ts >= ?1 AND (?2 IS NULL OR th.topic_id = ?2) AND json_type(e.kind_json, '$.Usage') IS NOT NULL \
   UNION ALL \
-  SELECT tp.name, x.engine, f.model, f.slot, f.input + f.cache_write + f.output, f.cache_read \
+  SELECT tp.name, CASE WHEN f.model LIKE 'plugin:%' THEN 'plugin' ELSE x.engine END, f.model, f.slot, f.input + f.cache_write + f.output, f.cache_read \
   FROM file_usage f CROSS JOIN transcripts x ON x.id = f.transcript_id CROSS JOIN topics tp ON tp.id = x.topic_id \
   WHERE f.slot >= ?1 AND x.agent_id <> '' AND x.origin = 'nier' AND (?2 IS NULL OR x.topic_id = ?2)) \
 SELECT topic, engine, model, CAST(strftime('%s', ts / 1000, 'unixepoch', 'localtime', 'start of day', 'utc') AS INTEGER) * 1000 AS day, \

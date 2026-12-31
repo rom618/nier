@@ -14,7 +14,7 @@ pub struct SliceRow {
     pub warm: bool,
 }
 
-/// `?1` since, `?2` the engine as a worker names it, `?3` the conversations alone: no terminal session, and no sub-agent Nier started, whose cost is not in theirs.
+/// `?1` since, `?2` the engine as a worker names it, `?3` what a kept cost figure covers: no terminal session, and a sub-agent Nier started only when its cost is kept.
 pub const SLICES: &str = "\
 WITH ran(session_id, engine) AS (SELECT session_id, MAX(engine) FROM workers WHERE session_id IS NOT NULL GROUP BY session_id), \
 answered(session_id, model, id) AS (SELECT json_extract(body_json, '$.session_id'), json_extract(body_json, '$.model'), MAX(id) FROM events WHERE kind = 'usage' AND ts >= ?1 GROUP BY 1), \
@@ -26,14 +26,14 @@ used AS (\
   LEFT JOIN ran ON ran.session_id = json_extract(e.body_json, '$.session_id') \
   WHERE e.kind = 'usage' AND e.ts >= ?1 \
   UNION ALL \
-  SELECT f.slot, tp.name, x.engine, f.model, f.input, f.cache_write, f.cache_read, f.output, 0 \
+  SELECT f.slot, tp.name, CASE WHEN f.model LIKE 'plugin:%' THEN 'plugin' ELSE x.engine END, f.model, f.input, f.cache_write, f.cache_read, f.output, 0 \
   FROM file_usage f JOIN transcripts x ON x.id = f.transcript_id LEFT JOIN topics tp ON tp.id = x.topic_id AND x.state = 'linked' \
   WHERE f.slot >= ?1 AND (?3 = 0 OR x.origin = 'nier') \
   UNION ALL \
   SELECT e.ts - e.ts % 600000, tp.name, r.engine, COALESCE(json_extract(e.kind_json, '$.Usage.model'), ''), json_extract(e.kind_json, '$.Usage.input'), \
          json_extract(e.kind_json, '$.Usage.cache_write'), json_extract(e.kind_json, '$.Usage.cache_read'), json_extract(e.kind_json, '$.Usage.output'), 0 \
   FROM agent_runs r JOIN agent_run_events e ON e.run_id = r.id JOIN threads th ON th.id = r.thread_id JOIN topics tp ON tp.id = th.topic_id \
-  WHERE ?3 = 0 AND (r.ended IS NULL OR r.ended >= ?1) AND e.ts >= ?1 AND json_type(e.kind_json, '$.Usage') IS NOT NULL \
+  WHERE (?3 = 0 OR r.session_id IN (SELECT session_id FROM engine_costs)) AND (r.ended IS NULL OR r.ended >= ?1) AND e.ts >= ?1 AND json_type(e.kind_json, '$.Usage') IS NOT NULL \
   UNION ALL \
   SELECT w.ts - w.ts % 600000, tp.name, COALESCE(ran.engine, th.engine), COALESCE(answered.model, ''), w.input, 0, w.cache_read, w.output, 1 \
   FROM warmups w JOIN threads th ON th.id = w.thread_id JOIN topics tp ON tp.id = w.topic_id \

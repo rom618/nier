@@ -2,8 +2,14 @@ use std::ffi::OsString;
 use std::os::windows::io::AsRawHandle;
 use std::path::{Path, PathBuf};
 use std::sync::OnceLock;
-use windows_sys::Win32::Foundation::{CloseHandle, HWND};
+
+use crate::link;
+use windows::Data::Xml::Dom::XmlDocument;
+use windows::UI::Notifications::{ToastNotification, ToastNotificationManager};
+use windows::core::{HSTRING, h};
+use windows_sys::Win32::Foundation::{CloseHandle, ERROR_SUCCESS, HWND};
 use windows_sys::Win32::Storage::FileSystem::{BY_HANDLE_FILE_INFORMATION, GetFileInformationByHandle};
+use windows_sys::Win32::System::Registry::{HKEY_CURRENT_USER, RRF_RT_REG_SZ, RegGetValueW};
 use windows_sys::Win32::System::Threading::{OpenProcess, PROCESS_SYNCHRONIZE, WaitForSingleObject};
 use windows_sys::Win32::UI::WindowsAndMessaging::{AllowSetForegroundWindow, GetForegroundWindow, GetWindowPlacement, SW_SHOWMINIMIZED, SW_SHOWMINNOACTIVE, SetWindowPlacement, WINDOWPLACEMENT};
 
@@ -141,7 +147,7 @@ fn relaunch_args(pid: u32, shown: &str, args: impl IntoIterator<Item = OsString>
             args.drain(..args.len().min(2));
         }
     }
-    [AFTER.into(), pid.to_string().into(), AS.into(), shown.into()].into_iter().chain(args).collect()
+    [AFTER.into(), pid.to_string().into(), AS.into(), shown.into()].into_iter().chain(link::before_link(args)).collect()
 }
 
 pub fn relaunch(exe: &Path, window: &tauri::WebviewWindow) -> Result<(), String> {
@@ -158,6 +164,40 @@ pub fn relaunch(exe: &Path, window: &tauri::WebviewWindow) -> Result<(), String>
     std::process::exit(0);
 }
 
+/// What Windows runs for this user's `nier:` links, as setup registered it.
+pub fn link_command() -> Option<String> {
+    let key: Vec<u16> = r"Software\Classes\nier\shell\open\command".encode_utf16().chain([0]).collect();
+    let mut data = [0u16; 1024];
+    let mut size = size_of_val(&data) as u32;
+    // SAFETY: the name is NUL terminated, a null value name reads the default one and `data` holds `size` bytes.
+    let code = unsafe { RegGetValueW(HKEY_CURRENT_USER, key.as_ptr(), std::ptr::null(), RRF_RT_REG_SZ, std::ptr::null_mut(), data.as_mut_ptr().cast(), &mut size) };
+    (code == ERROR_SUCCESS).then(|| String::from_utf16_lossy(&data[..(size as usize / 2).saturating_sub(1)]))
+}
+
+/// The toast is built here because the plugin's cannot carry a link: its click is lost once the banner has gone.
+pub fn toast(app_id: &str, uri: &str, title: &str, body: &str) -> windows::core::Result<()> {
+    let document = XmlDocument::new()?;
+    let toast = document.CreateElement(h!("toast"))?;
+    toast.SetAttribute(h!("launch"), &HSTRING::from(uri))?;
+    toast.SetAttribute(h!("activationType"), h!("protocol"))?;
+    toast.SetAttribute(h!("duration"), h!("short"))?;
+    let visual = document.CreateElement(h!("visual"))?;
+    let binding = document.CreateElement(h!("binding"))?;
+    binding.SetAttribute(h!("template"), h!("ToastGeneric"))?;
+    for text in [title, body] {
+        let line = document.CreateElement(h!("text"))?;
+        line.SetInnerText(&HSTRING::from(text))?;
+        binding.AppendChild(&line)?;
+    }
+    visual.AppendChild(&binding)?;
+    toast.AppendChild(&visual)?;
+    let audio = document.CreateElement(h!("audio"))?;
+    audio.SetAttribute(h!("silent"), h!("true"))?;
+    toast.AppendChild(&audio)?;
+    document.AppendChild(&toast)?;
+    ToastNotificationManager::CreateToastNotifierWithId(&HSTRING::from(app_id))?.Show(&ToastNotification::CreateToastNotification(&document)?)
+}
+
 #[cfg(test)]
 mod tests {
     use super::{Shown, relaunch_args};
@@ -166,6 +206,7 @@ mod tests {
     fn a_relaunch_names_this_process_once() {
         assert_eq!(relaunch_args(7, "a", ["--x".into()]), ["--after", "7", "--as", "a", "--x"]);
         assert_eq!(relaunch_args(8, "b", ["--after".into(), "7".into(), "--as".into(), "a".into(), "--x".into()]), ["--after", "8", "--as", "b", "--x"]);
+        assert_eq!(relaunch_args(9, "c", ["--link".into(), "nier:topic/1".into()]), ["--after", "9", "--as", "c"]);
     }
 
     #[test]

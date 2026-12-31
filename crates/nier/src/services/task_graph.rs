@@ -1,5 +1,6 @@
 //! The tasks of a topic and what each comes after: every write is checked here and refused with the fix.
 
+use crate::util::said::shown;
 use crate::AppState;
 use crate::db::items::ItemRow;
 use crate::db::tasks::{TaskInsert, TaskWrite};
@@ -201,7 +202,7 @@ pub async fn change(state: &AppState, row: &ItemRow, change: Change, strict: boo
     };
     let write = TaskWrite { state: item_state, closed_line, closed_by, text, short, run, progress, note, not_before, after };
     if !tq::write(&state.pool, row.id, &row.state, &write, now).await? {
-        return Err(ServiceError::Conflict("the task changed since you read it".into()));
+        return Err(ServiceError::Conflict(shown!("the task changed since you read it").into()));
     }
     let row = iq::get(&state.pool, row.id).await?.ok_or(ServiceError::NotFound)?;
     items::publish(state, row.clone()).await?;

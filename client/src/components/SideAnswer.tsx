@@ -2,6 +2,7 @@ import { useEffect } from "react";
 import { setModal, toast } from "../store/actions";
 import { set, useStore } from "../store/store";
 import { Modal } from "./Primitives";
+import { t } from "../lang";
 
 export function SideAnswer() {
   const side = useStore((s) => s.side);
@@ -17,8 +18,8 @@ export function SideAnswer() {
         e.preventDefault();
         e.stopPropagation();
         void navigator.clipboard?.writeText(answer).then(
-          () => toast("Copied"),
-          () => toast("Could not copy"),
+          () => toast(t("Copied")),
+          () => toast(t("Could not copy")),
         );
       }
     };
@@ -31,17 +32,17 @@ export function SideAnswer() {
     <Modal id="side" className="sheet" onClose={close}>
       <div className="mbox">
         <div className="btwbox">
-          <div className="btwq">/btw {side.question}</div>
+          <div className="btwq">{"/btw "}{side.question}</div>
           {side.error ? (
             <div className="btwa bad" id="btwError">{side.error}</div>
           ) : answer === undefined ? (
             <div id="btwSpin">
-              <i className="spin" /> Thinking
+              <i className="spin" /> {t("Thinking")}
             </div>
           ) : (
             <div className="btwa" id="btwAnswer">{answer}</div>
           )}
-          <div className="btwq">Esc, Space or Enter to close{answer ? ", c to copy" : ""}</div>
+          <div className="btwq">{t("Esc, Space or Enter to close")}{answer ? t(", c to copy") : ""}</div>
         </div>
       </div>
     </Modal>

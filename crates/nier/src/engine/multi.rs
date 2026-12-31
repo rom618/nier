@@ -21,11 +21,18 @@ pub struct MultiEngine {
     pi: Arc<dyn Engine>,
     codex: Arc<dyn Engine>,
     agy: Arc<dyn Engine>,
+    env: Vec<(String, String)>,
 }
 
 impl MultiEngine {
     pub fn new(claude: Arc<dyn Engine>, pi: Arc<dyn Engine>, codex: Arc<dyn Engine>, agy: Arc<dyn Engine>) -> Self {
-        Self { claude, pi, codex, agy }
+        Self { claude, pi, codex, agy, env: Vec::new() }
+    }
+
+    /// Variables every conversation is started with, whatever its engine.
+    pub fn with_env(mut self, env: Vec<(String, String)>) -> Self {
+        self.env = env;
+        self
     }
 
     fn of_kind(&self, kind: EngineKind) -> &Arc<dyn Engine> {
@@ -58,7 +65,8 @@ impl Engine for MultiEngine {
         self.of_engine(engine).capabilities(engine)
     }
 
-    async fn start(&self, spec: WorkerSpec) -> EngineResult<WorkerHandle> {
+    async fn start(&self, mut spec: WorkerSpec) -> EngineResult<WorkerHandle> {
+        spec.env.extend(self.env.iter().cloned());
         self.route(&spec.name).clone().start(spec).await
     }
 
@@ -76,6 +84,10 @@ impl Engine for MultiEngine {
 
     async fn send(&self, handle: &WorkerHandle, text: &str) -> EngineResult<()> {
         self.route(&handle.name).send(handle, text).await
+    }
+
+    async fn working(&self, handle: &WorkerHandle) -> bool {
+        self.route(&handle.name).working(handle).await
     }
 
     async fn dialog_closed(&self, handle: &WorkerHandle) -> EngineResult<()> {
@@ -175,6 +187,22 @@ mod tests {
         multi.kill("nier-pi-2").await.unwrap();
         assert!(!multi.alive(&WorkerHandle { name: "nier-pi-2".into() }).await);
         assert!(multi.alive(&WorkerHandle { name: "nier-1".into() }).await);
+    }
+
+    #[tokio::test]
+    async fn each_engine_gets_the_same_variables_and_none_when_there_are_none() {
+        let token = ("NIER_WORKER_TOKEN".to_string(), "t".to_string());
+        let folder = ("NIER_RUN_DIR".to_string(), "/r".to_string());
+        for extra in [vec![], vec![folder]] {
+            let engines: Vec<Arc<FakeEngine>> = (0..4).map(|_| Arc::new(FakeEngine::new())).collect();
+            let multi = MultiEngine::new(engines[0].clone(), engines[1].clone(), engines[2].clone(), engines[3].clone()).with_env(extra.clone());
+            for (engine, name) in engines.iter().zip(["nier-1", "nier-pi-2", "nier-codex-3", "nier-agy-4"]) {
+                let spec = WorkerSpec { name: name.into(), env: vec![token.clone()], ..Default::default() };
+                multi.start(spec).await.unwrap();
+                let wanted: Vec<_> = std::iter::once(token.clone()).chain(extra.clone()).collect();
+                assert_eq!(engine.spec(name).unwrap().env, wanted, "{name}");
+            }
+        }
     }
 
     #[test]

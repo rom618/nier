@@ -105,6 +105,8 @@ jobs:
       CARGO_TERM_COLOR: never
     steps:
       - uses: actions/checkout@v7.0.1
+        with:
+          fetch-depth: 0
       - name: Build id
         run: |
           echo "NIER_BUILD_ID=${GITHUB_SHA::12}" >> "$GITHUB_ENV"

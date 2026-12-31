@@ -1,6 +1,8 @@
 import { describe, expect, it } from "vitest";
 import type { SubAgent } from "../api/types";
-import { activeOf, agentTimeTitle, buildTree, elapsedOf, findNode, runs } from "./agentTree";
+import { activeOf, agentReason, agentTimeTitle, buildTree, elapsedOf, findNode, runs } from "./agentTree";
+import { use } from "../lang";
+import fr from "../lang/fr";
 
 const agent = (over: Partial<SubAgent>): SubAgent => ({
   id: "1-a", thread_id: 1, type: "Explore", desc: "a", prompt: "", model: "haiku", effort: "", depth: 1, state: "running", started: 0, ended: null, active_ms: 60_000, active_until: null, last_active: 0, turns: 1,
@@ -43,5 +45,21 @@ describe("the tree of agents", () => {
   it("adds the effort and the brief's first line to the tooltip", () => {
     const title = agentTimeTitle(agent({ effort: "medium", prompt: "Model choice: sonnet\nthen the rest" }), 1000);
     expect(title.split("\n").slice(-2)).toEqual(["Effort medium", "Model choice: sonnet"]);
+  });
+});
+
+describe("why a sub-agent waits or failed", () => {
+  it("is said in French with its figures, and stays the engine's words otherwise", () => {
+    use("fr", fr);
+    const said = ["waiting for memory: needs 0.5 GB, 0.3 GB free", "waiting for memory: needs 0.5 GB, this computer has 16 GB", "waiting: limit of 3 set by subagents.max", "its answer was cut", "resets 3pm"].map(agentReason);
+    use("en");
+    expect(said).toEqual([
+      "attend de la mémoire\u00a0: il en faut 0,5\u00a0Go, 0,3\u00a0Go libres",
+      "attend de la mémoire\u00a0: il en faut 0,5\u00a0Go, cet ordinateur en a 16\u00a0Go",
+      "en attente\u00a0: limite de 3 fixée par subagents.max",
+      "sa réponse a été coupée",
+      "resets 3pm",
+    ]);
+    expect(agentReason("waiting for memory: needs 0.5 GB, 0.3 GB free")).toBe("waiting for memory: needs 0.5 GB, 0.3 GB free");
   });
 });

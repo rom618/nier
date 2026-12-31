@@ -104,6 +104,8 @@ pub struct TopicBlock {
     pub notes: Option<String>,
     pub open_items: Vec<(i64, String)>,
     pub open_total: i64,
+    /// One line for each listener of the conversation that is on hold.
+    pub held_listeners: Vec<String>,
     pub folder: String,
     pub scratch: String,
     pub repos: String,
@@ -159,6 +161,8 @@ const TOPIC_TALK: &str = "to talk to another topic (\"tell the <name> topic\", \
 
 const CHAT_TALK: &str = "to hand something to another topic (\"tell the <name> topic\", \"send it to slot N\"), press propose-route: from Chat nothing reaches a topic before the user clicks the card, so never call mcp__nier__message_topic, and give no agent to-do to another topic; ";
 
+const DEFERRED_TOOLS: &str = "They are deferred: load them with ToolSearch before first use.";
+
 pub fn tool_notes(tool_search: bool) -> String {
     tool_notes_on(cfg!(windows), tool_search, false, &Chosen::default())
 }
@@ -196,7 +200,7 @@ fn tool_list(windows: bool, chat: bool) -> String {
 
 fn tool_notes_on(windows: bool, tool_search: bool, chat: bool, rules: &Chosen) -> String {
     let notes = format!("{} {} {}", tool_list(windows, chat), items_rule(rules), questions_rule(rules));
-    if tool_search { format!("{notes} They are deferred: load them with ToolSearch before first use.") } else { notes }
+    if tool_search { format!("{notes} {DEFERRED_TOOLS}") } else { notes }
 }
 
 /// Chat's folders, without the way to work on a repository: that is a topic's.
@@ -213,11 +217,11 @@ pub fn sent_notes(notes: &str) -> String {
 }
 
 /// What Nier needs to work, as sent: id, name, text.
-pub fn needed_texts() -> [(&'static str, &'static str, String); 4] {
-    let tools = format!("{}\n\n{}", intro(), tool_list(cfg!(windows), false));
+pub fn needed_texts(rules: &Chosen) -> [(&'static str, &'static str, String); 5] {
+    let tools = format!("{}\n\n{} {DEFERRED_TOOLS}", intro(), tool_list(cfg!(windows), false));
     let folders = layout_paragraph_on(cfg!(windows), "<topic folder>", "<scratch folder>", "<shared clones>", &Chosen { off: vec![rule_texts::SHARED_BUILDS.into()], ..Default::default() });
     let list = format!("{ITEMS_HEAD}{ITEMS_TAIL} {DISMISSED_RULE}");
-    [("nier", "What Nier is, and its tools", tools), ("folders", "Topic folders", folders), ("tasks", "Task list", TASKS_GRAPH_RULE.into()), ("list", "The person's list", list)]
+    [("order", "Which rule wins", rules.order_line()), ("nier", "What Nier is, and its tools", tools), ("folders", "Topic folders", folders), ("tasks", "Task list", TASKS_GRAPH_RULE.into()), ("list", "The person's list", list)]
 }
 
 fn topic_section(t: &TopicBlock) -> String {
@@ -233,6 +237,10 @@ fn topic_section(t: &TopicBlock) -> String {
         for (id, short) in &t.open_items {
             out.push_str(&format!("- #{id} {short}\n"));
         }
+    }
+    for line in &t.held_listeners {
+        out.push_str(line);
+        out.push('\n');
     }
     if let Some(topics) = &t.chat_topics {
         out.push_str("This is the user's free conversation, not a topic. Reply in the language of the user's message. Answer quick questions yourself, briefly. When a request uses an app through one of your skills (any skill you have: add or update something in an app, close an item), do it here with that skill and send no route card; when unsure whether a skill covers it, try the skill first. Work that changes or builds something, writes a document, needs a long investigation or continues a topic's ongoing work is for a topic, even when it is one line and even when the user tells you to do it yourself or to skip the card: do not do it here, never write that document yourself, call signal with verb propose-route, text one short line for the card (for example: This goes to <topic>) and data {topic_id or new_topic, text}, where text is the message to send to that topic. Never send it yourself and never act before the user clicks. Use topic_list to look for the right topic: an existing one when the work continues it or shares its repository, new_topic only when nothing fits, and when two fit equally, ask one short question naming both instead. A request for several topics gets one card each, all in the same reply, each message complete on its own and naming the others; when one needs another's result, say so and propose only the first. Do not hold a card back for a detail the topic can ask for. A fact or a decision to keep about a topic, with no work asked, gets a note card: propose-route with data {topic_id, text, note: true}, its line: For <topic>; the topic is not woken and reads it with its next message. A question about where things stand is answered here, never with a card: list_sent first for what you sent, then topic_list, then search_all and history_event (the # search_all printed, or a topic alone for its last answers; never of a private topic) to read what a topic answered. This conversation is cleared after an hour of quiet; earlier messages are still stored, so when the user refers to something said before and you do not have it, search it with history_search.\n");
@@ -313,7 +321,7 @@ pub fn build(topic: &TopicBlock, handoff: &HandoffState, tail: &[TailItem], tool
 }
 
 pub fn build_with_moves(topic: &TopicBlock, handoff: &HandoffState, moves: &[MoveNote], tail: &[TailItem], tool_search: bool) -> String {
-    let mut out = format!("{}\n\n", intro());
+    let mut out = format!("{}\n\n{}\n\n", intro(), topic.rules.order_line());
     out.push_str(&tool_notes_on(cfg!(windows), tool_search, topic.chat_topics.is_some(), &topic.rules));
     match topic.tasks {
         TaskTool::None => {}
@@ -327,9 +335,9 @@ pub fn build_with_moves(topic: &TopicBlock, handoff: &HandoffState, moves: &[Mov
         }
     }
     out.push_str("\n\n");
-    let coding = topic.rules.coding_section();
-    if topic.chat_topics.is_none() && !coding.is_empty() {
-        out.push_str(&coding);
+    let sections = topic.rules.sections();
+    if !sections.is_empty() {
+        out.push_str(&sections);
         out.push('\n');
     }
     out.push_str(&topic_section(topic));
@@ -435,6 +443,7 @@ mod tests {
             notes: Some("the notes".into()),
             open_items: vec![(5, "check the build".into()), (7, "send the report".into())],
             open_total: 14,
+            held_listeners: Vec::new(),
             folder: "/t/topics/12".into(),
             scratch: "/c/scratch/12".into(),
             repos: "/c/repos".into(),

@@ -1,7 +1,7 @@
 //! `nier setup` and `install.ps1`, each test in a profile folder, a registry key and a port of its own.
 #![cfg(windows)]
 
-use nier::cli::win::setup::registry::{ADDED_PATH_VALUE, APP_ID_KEY, ENVIRONMENT_KEY, PATH_VALUE, REG_EXPAND_SZ, REG_SZ, RUN_KEY, Registry, UNINSTALL_KEY};
+use nier::cli::win::setup::registry::{ADDED_PATH_VALUE, APP_ID_KEY, ENVIRONMENT_KEY, PATH_VALUE, PROTOCOL_COMMAND_KEY, PROTOCOL_KEY, PROTOCOL_VALUE, REG_EXPAND_SZ, REG_SZ, RUN_KEY, Registry, UNINSTALL_KEY};
 use nier::cli::win::setup::{Command as Setup, FEED_URL, parse, processes_under};
 use nier::platform::{files, shell};
 use sha2::{Digest, Sha256};
@@ -273,6 +273,7 @@ impl Profile {
         assert_eq!(self.value(RUN_KEY, "Nier"), None);
         assert_eq!(self.value(UNINSTALL_KEY, "DisplayName"), None);
         assert_eq!(self.value(APP_ID_KEY, "DisplayName"), None);
+        assert_eq!((self.value(PROTOCOL_KEY, PROTOCOL_VALUE), self.value(PROTOCOL_COMMAND_KEY, "")), (None, None));
         assert_eq!(processes_under(&self.home), []);
         assert!(health(self.port).is_none(), "a server still answers");
     }
@@ -311,7 +312,7 @@ fn a_dry_run_says_what_it_would_do_and_writes_nothing() {
     let profile = Profile::new();
     let package = package(profile.dir.path(), nier::BUILD_ID, Path::new(NIER));
     let out = profile.installed(&package, &["--dry-run", "--no-mcp"]);
-    for line in ["would: install release", "would: point", "nierw.exe", "nier.cmd", "to your PATH", "would: add NIER_UPDATE_URL", "would: trust", "Start menu shortcut", "at login", "Settings > Apps", "for desktop notifications", "would: start Nier", "dry run, nothing changed"] {
+    for line in ["would: install release", "would: point", "nierw.exe", "nier.cmd", "to your PATH", "would: add NIER_UPDATE_URL", "would: trust", "Start menu shortcut", "at login", "Settings > Apps", "for desktop notifications", "nier: links", "would: start Nier", "dry run, nothing changed"] {
         assert!(out.contains(line), "{line}: {out}");
     }
     assert_eq!(std::fs::read_dir(&profile.home).unwrap().count(), 0, "{out}");
@@ -355,6 +356,8 @@ fn install_twice_status_then_uninstall_keeps_only_the_data_and_purge_removes_it(
     assert_eq!(read(&profile.at("mcp.txt")), lib.join(r"current\nier.exe").display().to_string());
     assert_eq!(profile.value(APP_ID_KEY, "DisplayName").as_deref(), Some("Nier"));
     assert_eq!(profile.value(APP_ID_KEY, "IconUri"), Some(lib.join(r"current\icon.png").display().to_string()));
+    assert_eq!(profile.value(PROTOCOL_KEY, PROTOCOL_VALUE).as_deref(), Some(""));
+    assert_eq!(profile.value(PROTOCOL_COMMAND_KEY, ""), Some(format!("\"{}\" --link \"%1\"", lib.join("nier-client.exe").display())));
 
     let second = profile.installed(&package, &[]);
     assert_eq!(actions(&second), ["nothing to change"], "{second}");
@@ -454,6 +457,30 @@ fn what_is_not_niers_is_left_alone() {
     assert!(out.contains("holds other files"), "{out}");
     assert!(!profile.lib().join("releases").exists() && !profile.lib().join("nierw.exe").exists());
     assert_eq!(processes_under(&profile.home), []);
+}
+
+#[test]
+fn another_programs_nier_links_are_left_alone_the_users_or_the_machines() {
+    let _serial = serial();
+    let theirs = r#""C:\Windows\notepad.exe" "%1""#;
+    for machine_wide in [false, true] {
+        let profile = Profile::new();
+        let package = package(profile.dir.path(), nier::BUILD_ID, Path::new(NIER));
+        profile.settings("");
+        // Under a test root, the keys of the whole machine are those below `machine`.
+        let held = if machine_wide { format!(r"machine\{PROTOCOL_COMMAND_KEY}") } else { PROTOCOL_COMMAND_KEY.to_string() };
+        profile.registry().set_text(&held, "", REG_SZ, theirs).unwrap();
+        let unchanged = |step: &str| {
+            assert_eq!(profile.value(&held, "").as_deref(), Some(theirs), "{machine_wide} {step}");
+            assert_eq!(profile.value(PROTOCOL_KEY, PROTOCOL_VALUE), None, "{machine_wide} {step}");
+            assert_eq!(profile.registry().has(PROTOCOL_KEY).unwrap(), !machine_wide, "{machine_wide} {step}");
+        };
+        let out = profile.installed(&package, &["--no-mcp", "--no-desktop"]);
+        assert!(out.contains("nier: links belong to another program"), "{machine_wide}: {out}");
+        unchanged("install");
+        profile.ok(&["setup", "uninstall", "--purge"]);
+        unchanged("uninstall");
+    }
 }
 
 #[test]
@@ -611,10 +638,12 @@ fn an_update_that_fails_rolls_back_and_the_next_one_replaces_the_running_program
 
     // An installation made before the key existed gets it from the server that starts.
     profile.registry().delete_key(APP_ID_KEY).unwrap();
+    profile.registry().delete_key(PROTOCOL_KEY).unwrap();
     // The supervisor gives the server the user's environment, not this test's: nier.env carries the test registry.
     std::fs::write(profile.at(r".config\nier\nier.env"), format!("{}\nNIER_SETUP_REGISTRY={}\n", profile.env_file(), profile.root)).unwrap();
     profile.ok(&["service", "restart", "nier"]);
     until("the server to register the app id", 60, || profile.value(APP_ID_KEY, "DisplayName"));
+    until("the server to register the nier: links", 60, || profile.value(PROTOCOL_KEY, PROTOCOL_VALUE));
 
     let next = publish(&feed, &dir, "newer0000001", &compile(&dir, "next", NEXT_SERVER));
     let client_file = profile.lib().join("nier-client.exe");

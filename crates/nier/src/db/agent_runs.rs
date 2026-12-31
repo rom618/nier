@@ -132,6 +132,15 @@ pub async fn set_session(pool: &Pool, id: i64, session: &str) -> Result<(), DbEr
     Ok(())
 }
 
+pub async fn set_token(pool: &Pool, id: i64, hash: &str) -> Result<(), DbError> {
+    sqlx::query("INSERT INTO agent_run_tokens (run_id, token_hash) VALUES (?, ?) ON CONFLICT (run_id) DO UPDATE SET token_hash = excluded.token_hash").bind(id).bind(hash).execute(pool).await?;
+    Ok(())
+}
+
+pub async fn by_token_hash(pool: &Pool, hash: &str) -> Result<Option<RunRow>, DbError> {
+    sqlx::query_as("SELECT r.* FROM agent_runs r JOIN agent_run_tokens t ON t.run_id = r.id WHERE t.token_hash = ?").bind(hash).fetch_optional(pool).await
+}
+
 pub async fn set_wait(pool: &Pool, id: i64, why: &str) -> Result<(), DbError> {
     sqlx::query("UPDATE agent_runs SET wait_text = ? WHERE id = ? AND state = 'queued'").bind(why).bind(id).execute(pool).await?;
     Ok(())

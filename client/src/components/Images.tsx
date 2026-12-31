@@ -1,8 +1,10 @@
 import { useEffect, useRef, useState } from "react";
 import { fetchRaw } from "../api/client";
 import { imageType } from "../logic/files";
+import { percent } from "../logic/format";
 import { type View, fitView, zoomAt } from "../logic/images";
 import { set, useStore } from "../store/store";
+import { t } from "../lang";
 
 const cache = new Map<string, Promise<string>>();
 
@@ -34,12 +36,12 @@ function useImage(topic: number, path: string): string | null | "error" {
 function Thumb({ topic, path, onOpen }: { topic: number; path: string; onOpen: () => void }) {
   const url = useImage(topic, path);
   const name = path.split("/").pop() ?? path;
-  if (url === "error") return <span className="imgmiss">{name} could not be loaded</span>;
+  if (url === "error") return <span className="imgmiss">{t("{name} could not be loaded", { name })}</span>;
   return (
     <button
       className="thumb"
       data-path={path}
-      title={`${name}: click to open`}
+      title={t("{name}: click to open", { name })}
       onClick={(e) => {
         e.stopPropagation();
         onOpen();
@@ -137,35 +139,35 @@ function LightboxView({ topic, paths, index }: { topic: number; paths: string[];
       <div className="lbbar">
         <span className="lbname">
           {name}
-          {paths.length > 1 && <small>{` ${index + 1} of ${paths.length}`}</small>}
+          {paths.length > 1 && <small>{` ${t("{n} of {total}", { n: index + 1, total: paths.length })}`}</small>}
         </span>
         <span className="lbtools">
           {paths.length > 1 && (
             <>
-              <button aria-label="Previous image" disabled={index === 0} onClick={() => go(-1)}>
+              <button aria-label={t("Previous image")} disabled={index === 0} onClick={() => go(-1)}>
                 {"<"}
               </button>
-              <button aria-label="Next image" disabled={index === paths.length - 1} onClick={() => go(1)}>
+              <button aria-label={t("Next image")} disabled={index === paths.length - 1} onClick={() => go(1)}>
                 {">"}
               </button>
             </>
           )}
-          <button aria-label="Zoom out" onClick={() => zoom(0.8)}>
+          <button aria-label={t("Zoom out")} onClick={() => zoom(0.8)}>
             {"−"}
           </button>
           <span className="lbpct" id="lbPct">
-            {view ? `${Math.round(view.scale * 100)}%` : ""}
+            {view ? percent(Math.round(view.scale * 100)) : ""}
           </span>
-          <button aria-label="Zoom in" onClick={() => zoom(1.25)}>
+          <button aria-label={t("Zoom in")} onClick={() => zoom(1.25)}>
             +
           </button>
           <button id="lbFit" onClick={doFit}>
-            Fit
+            {t("Fit##image")}
           </button>
           <button id="lbActual" onClick={actual}>
             1:1
           </button>
-          <button className="lbclose" aria-label="Close" onClick={close}>
+          <button className="lbclose" aria-label={t("Close")} onClick={close}>
             {"✕"}
           </button>
         </span>
@@ -218,7 +220,7 @@ function LightboxView({ topic, paths, index }: { topic: number; paths: string[];
           if (e.target === e.currentTarget && view && fit.current && view.scale <= fit.current.scale * 1.05) close();
         }}
       >
-        {url === "error" && <p className="note">This image could not be loaded.</p>}
+        {url === "error" && <p className="note">{t("This image could not be loaded.")}</p>}
         {url && url !== "error" && (
           <img
             ref={img}

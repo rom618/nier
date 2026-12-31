@@ -5,7 +5,7 @@ mod common;
 use common::{fake_program, sh_path};
 use nier::engine::EngineKind;
 use nier::engine::profile::probe::{self, EngineState, Found};
-use nier::services::models;
+use nier::services::models::{self, Take};
 use serde_json::json;
 use std::path::Path;
 
@@ -77,6 +77,44 @@ fn ids(list: &[models::ModelChoice]) -> Vec<(&str, &str)> {
     list.iter().map(|m| (m.id.as_str(), m.group.as_str())).collect()
 }
 
+const PI_ONE: &str = r#"{"id":"1","type":"response","command":"get_available_models","success":true,"data":{"models":[{"id":"model-a","name":"Model A","provider":"example"}]}}"#;
+const PI_NONE: &str = r#"{"id":"1","type":"response","command":"get_available_models","success":true,"data":{"models":[]}}"#;
+
+fn fake_pi(dir: &Path, answer: &str) -> String {
+    let body = format!(
+        r#"[ "$1 $2 $3" = "--mode rpc --no-session" ] || exit 2
+read -r line
+case "$line" in *'"type":"get_available_models"'*) ;; *) exit 2 ;; esac
+echo '{{"type":"extension_ui_request","id":"9"}}'
+echo '{answer}'
+cat >/dev/null"#
+    );
+    fake_program(dir, "pi", &body).display().to_string()
+}
+
+#[tokio::test]
+async fn agy_lists_its_models_or_says_to_sign_in() {
+    let dir = tempfile::tempdir().unwrap();
+    let listing = fake_program(dir.path(), "listing", r#"[ "$1" = models ] || exit 2
+printf 'gemini-example-high\tGemini Example (High)\n'"#).display().to_string();
+    assert_eq!(probe::agy(&listing).await.unwrap(), (EngineState::Ready, vec![found("gemini-example", "Gemini Example", &[])], false));
+    let out = fake_program(dir.path(), "out", "echo 'Error: Please Sign in to continue' >&2\nexit 1").display().to_string();
+    assert_eq!(probe::agy(&out).await.unwrap(), (EngineState::SignedOut { how: "agy".into() }, vec![], false));
+    let broken = fake_program(dir.path(), "broken", "echo first\necho 'no network' >&2\nexit 1").display().to_string();
+    assert!(probe::agy(&broken).await.unwrap_err().ends_with("no network"));
+    let missing = dir.path().join("none").display().to_string();
+    assert_eq!(probe::agy(&missing).await.unwrap(), (EngineState::NotInstalled, vec![], false));
+}
+
+#[tokio::test]
+async fn pi_lists_its_models_and_none_means_signed_out() {
+    let dir = tempfile::tempdir().unwrap();
+    assert_eq!(probe::pi(&fake_pi(dir.path(), PI_ONE)).await.unwrap(), (EngineState::Ready, vec![found("example/model-a", "Model A", &[])], false));
+    assert_eq!(probe::pi(&fake_pi(dir.path(), PI_NONE)).await.unwrap(), (EngineState::SignedOut { how: "pi, then /login".into() }, vec![], false));
+    let missing = dir.path().join("none").display().to_string();
+    assert_eq!(probe::pi(&missing).await.unwrap(), (EngineState::NotInstalled, vec![], false));
+}
+
 #[tokio::test]
 async fn codex_lists_every_page_without_the_hidden_models() {
     let dir = tempfile::tempdir().unwrap();
@@ -143,7 +181,9 @@ async fn claude_keeps_its_own_family_and_drops_default() {
 async fn without_the_command_the_menu_lists_what_the_engines_say() {
     let dir = tempfile::tempdir().unwrap();
     let (codex, claude) = (fake_codex(dir.path(), SIGNED_IN), fake_claude(dir.path(), true));
+    let pi = fake_pi(dir.path(), PI_ONE);
     let env = common::env_with(|c| {
+        c.pi_bin = pi;
         c.models_command = None;
         c.codex_bin = codex;
         c.claude_bin = claude;
@@ -153,13 +193,13 @@ async fn without_the_command_the_menu_lists_what_the_engines_say() {
     let listed = |i: usize| v[i]["models"].as_array().unwrap().iter().map(|m| m["id"].as_str().unwrap().to_string()).collect::<Vec<_>>();
     assert_eq!(listed(0), ["opus", "claude-haiku-example"]);
     assert_eq!(listed(2), ["gpt-example", "gpt-other"]);
-    assert_eq!((&v[1]["models"], &v[1]["models_error"]), (&json!([]), &json!(null)), "pi has no list without the command");
-    assert_eq!(ids(&models::list(&env.state, "codex", false).await.unwrap()), [("gpt-example", "main"), ("gpt-other", "older")]);
-    assert_eq!(models::state(&env.state, EngineKind::Codex, false).await, EngineState::Ready);
+    assert_eq!(listed(1), ["example/model-a"], "without the command pi is asked itself");
+    assert_eq!(ids(&models::list(&env.state, "codex", Take::Cached).await.unwrap()), [("gpt-example", "main"), ("gpt-other", "older")]);
+    assert_eq!(models::state(&env.state, EngineKind::Codex, Take::Cached).await, EngineState::Ready);
     assert_eq!(runs(dir.path()), 1, "a good answer is kept");
-    models::list(&env.state, "codex", true).await.unwrap();
+    models::list(&env.state, "codex", Take::Refresh).await.unwrap();
     assert_eq!(runs(dir.path()), 2);
-    assert!(matches!(models::state(&env.state, EngineKind::Pi, false).await, EngineState::Unknown { .. }));
+    assert_eq!(models::state(&env.state, EngineKind::Pi, Take::Cached).await, EngineState::Ready);
 }
 
 #[tokio::test]
@@ -173,16 +213,16 @@ async fn a_signed_out_or_missing_engine_is_an_error_and_claude_keeps_its_fixed_l
         c.claude_bin = missing;
     })
     .await;
-    let error = models::list(&env.state, "codex", false).await.unwrap_err();
+    let error = models::list(&env.state, "codex", Take::Cached).await.unwrap_err();
     assert_eq!(error, "Codex is signed out. The person must sign in: `codex login`.");
-    models::list(&env.state, "codex", false).await.unwrap_err();
+    models::list(&env.state, "codex", Take::Cached).await.unwrap_err();
     assert_eq!(runs(dir.path()), 1, "an error is kept for a while");
     let slot = env.state.models.lock().await.get("codex probe").unwrap().clone();
     slot.lock().await.as_mut().unwrap().0 -= std::time::Duration::from_secs(301);
-    models::list(&env.state, "codex", false).await.unwrap_err();
+    models::list(&env.state, "codex", Take::Cached).await.unwrap_err();
     assert_eq!(runs(dir.path()), 2);
-    assert_eq!(models::list(&env.state, "claude-code", false).await.unwrap(), models::claude_models());
-    assert_eq!(models::state(&env.state, EngineKind::ClaudeCode, false).await, EngineState::NotInstalled);
+    assert_eq!(models::list(&env.state, "claude-code", Take::Cached).await.unwrap(), models::claude_models());
+    assert_eq!(models::state(&env.state, EngineKind::ClaudeCode, Take::Cached).await, EngineState::NotInstalled);
 }
 
 #[tokio::test]
@@ -197,7 +237,7 @@ async fn the_command_still_wins_when_set() {
         c.claude_bin = "false".into();
     })
     .await;
-    assert_eq!(ids(&models::list(&env.state, "codex", false).await.unwrap()), [("gpt-listed", "older")]);
-    assert_eq!(models::list(&env.state, "claude-code", false).await.unwrap(), models::claude_models());
+    assert_eq!(ids(&models::list(&env.state, "codex", Take::Cached).await.unwrap()), [("gpt-listed", "older")]);
+    assert_eq!(models::list(&env.state, "claude-code", Take::Cached).await.unwrap(), models::claude_models());
     assert_eq!(runs(dir.path()), 0);
 }

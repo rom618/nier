@@ -1,8 +1,11 @@
+use axum::http::StatusCode;
+use crate::util::said::{Said, said};
+use crate::util::said::shown;
 use crate::AppState;
 use crate::db::{now_ms, topics as q};
 use crate::engine::{EngineKind, profile_of};
 use crate::error::{ServiceError, ServiceResult};
-use crate::services::models;
+use crate::services::models::{self, Take};
 use std::path::Path;
 use crate::services::ports::WorkerControl;
 use crate::services::ports::{Restart, SwapError, Summary};
@@ -15,7 +18,7 @@ const SCAN_LIMIT: usize = 20_000;
 
 pub async fn set_mode(state: &AppState, thread_id: i64, mode: &str) -> ServiceResult<(String, String)> {
     if !MODES.contains(&mode) {
-        return Err(ServiceError::BadRequest(format!("mode must be one of {}", MODES.join(", "))));
+        return Err(ServiceError::Told(StatusCode::BAD_REQUEST, said!("mode must be one of {modes}", modes = MODES.join(", "))));
     }
     let thread = q::get_thread(&state.pool, thread_id).await?.ok_or(ServiceError::NotFound)?;
     let topic = q::get_topic(&state.pool, thread.topic_id).await?.ok_or(ServiceError::NotFound)?;
@@ -24,7 +27,7 @@ pub async fn set_mode(state: &AppState, thread_id: i64, mode: &str) -> ServiceRe
         return Ok((mode.to_string(), effective.to_string()));
     }
     if state.busy(thread_id).await {
-        return Err(ServiceError::Conflict("the worker is busy; change the mode when it is idle".into()));
+        return Err(ServiceError::Conflict(shown!("the worker is busy; change the mode when it is idle").into()));
     }
     q::set_perm_mode(&state.pool, topic.id, mode, now_ms()).await?;
     for t in q::threads_of_topic(&state.pool, topic.id).await? {
@@ -62,14 +65,14 @@ pub fn is_engine(id: &str) -> bool {
 }
 
 pub fn check_offered(config: &crate::config::Config, engine: &str) -> ServiceResult<()> {
-    crate::engine::profile::refusal(config, engine).map_or(Ok(()), |why| Err(ServiceError::BadRequest(why)))
+    crate::engine::profile::refusal_said(config, engine).map_or(Ok(()), |why| Err(ServiceError::Told(StatusCode::BAD_REQUEST, why)))
 }
 
 /// For a new conversation the engine must also be ticked in the options; running ones go on whatever is ticked.
 pub fn check_new(state: &AppState, engine: &str) -> ServiceResult<()> {
     check_offered(&state.config, engine)?;
     match crate::services::options::engine_off(state, engine) {
-        Some(name) => Err(ServiceError::BadRequest(format!("{name} is switched off in Settings, Options"))),
+        Some(name) => Err(ServiceError::Told(StatusCode::BAD_REQUEST, said!("{name} is switched off in Settings, Options", name = name))),
         None => Ok(()),
     }
 }
@@ -87,22 +90,22 @@ pub async fn check_model_effort(state: &AppState, engine: &str, model: &Option<O
     if let Some(Some(m)) = &model {
         if profile_of(engine).is_some_and(|p| p.free_model_ids) {
             if !valid_model(m) {
-                return Err(ServiceError::BadRequest(format!("model must be one of {} (optionally with [1m]) or a full id like claude-opus-4-7", MODEL_ALIASES.join(", "))));
+                return Err(ServiceError::Told(StatusCode::BAD_REQUEST, said!("model must be one of {models} (optionally with [1m]) or a full id like claude-opus-4-7", models = MODEL_ALIASES.join(", "))));
             }
-        } else if !models::list(state, engine, false).await.map_err(ServiceError::Internal)?.iter().any(|c| &c.id == m) {
-            return Err(ServiceError::BadRequest(format!("model {m} is not in the {} model list", engine_label(engine))));
+        } else if !models::list(state, engine, Take::Cached).await.map_err(ServiceError::Internal)?.iter().any(|c| &c.id == m) {
+            return Err(ServiceError::Told(StatusCode::BAD_REQUEST, said!("model {m} is not in the {engine} model list", m = m, engine = engine_label(engine))));
         }
     }
     if let Some(Some(e)) = &effort
         && !efforts_of(engine).contains(&e.as_str())
     {
-        return Err(ServiceError::BadRequest(format!("effort must be one of {}", efforts_of(engine).join(", "))));
+        return Err(ServiceError::Told(StatusCode::BAD_REQUEST, said!("effort must be one of {efforts}", efforts = efforts_of(engine).join(", "))));
     }
     if matches!(model, Some(Some(_))) && !state.engine.has(engine, "models") {
-        return Err(ServiceError::Conflict(format!("{} takes no model from Nier", engine_label(engine))));
+        return Err(ServiceError::Told(StatusCode::CONFLICT, said!("{engine} takes no model from Nier", engine = engine_label(engine))));
     }
     if matches!(effort, Some(Some(_))) && !state.engine.has(engine, "effort") {
-        return Err(ServiceError::Conflict(format!("{} takes no effort from Nier", engine_label(engine))));
+        return Err(ServiceError::Told(StatusCode::CONFLICT, said!("{engine} takes no effort from Nier", engine = engine_label(engine))));
     }
     Ok(())
 }
@@ -139,12 +142,12 @@ pub struct DefaultEngineOut {
 
 pub async fn set_default_engine(state: &AppState, topic_id: i64, engine: &str) -> ServiceResult<DefaultEngineOut> {
     if !is_engine(engine) {
-        return Err(ServiceError::BadRequest(format!("unknown engine {engine}")));
+        return Err(ServiceError::Told(StatusCode::BAD_REQUEST, said!("unknown engine {engine}", engine = engine)));
     }
     check_offered(&state.config, engine)?;
     let topic = q::get_topic(&state.pool, topic_id).await?.ok_or(ServiceError::NotFound)?;
     if topic.kind == "chat" {
-        return Err(ServiceError::Conflict("the Chat topic keeps its engine".into()));
+        return Err(ServiceError::Conflict(shown!("the Chat topic keeps its engine").into()));
     }
     if topic.default_engine != engine {
         check_new(state, engine)?;
@@ -156,12 +159,12 @@ pub async fn set_default_engine(state: &AppState, topic_id: i64, engine: &str) -
 
 pub async fn set_engine(state: &AppState, thread_id: i64, engine: &str) -> ServiceResult<EngineOut> {
     if !is_engine(engine) {
-        return Err(ServiceError::BadRequest(format!("engine must be one of {}", engine_ids().join(", "))));
+        return Err(ServiceError::Told(StatusCode::BAD_REQUEST, said!("engine must be one of {engines}", engines = engine_ids().join(", "))));
     }
     check_offered(&state.config, engine)?;
     let thread = q::get_thread(&state.pool, thread_id).await?.ok_or(ServiceError::NotFound)?;
     if thread.state == "done" {
-        return Err(ServiceError::Conflict("thread is done".into()));
+        return Err(ServiceError::Conflict(shown!("thread is done").into()));
     }
     let auto = !state.engine.has(engine, "permission_modes");
     if thread.engine == engine {
@@ -173,12 +176,12 @@ pub async fn set_engine(state: &AppState, thread_id: i64, engine: &str) -> Servi
         Some(running) => {
             let working = state.lanes.busy(thread_id) || state.busy(thread_id).await || crate::db::pending::count_open_for_thread(&state.pool, thread_id).await? > 0;
             if working {
-                return Err(ServiceError::Conflict("the agent is working; change the engine when it is idle".into()));
+                return Err(ServiceError::Conflict(shown!("the agent is working; change the engine when it is idle").into()));
             }
             session = running.read(|s| s.session_id.clone());
             let summary = state.swap_engine(thread_id, Some(engine)).await.map_err(|e| match e {
                 SwapError::Failed(e) => e,
-                refused => ServiceError::Conflict(format!("{refused}; the engine is not changed")),
+                SwapError::Busy(why) => ServiceError::Told(StatusCode::CONFLICT, said!("{refused}; the engine is not changed", refused = Said::fixed(why))),
             })?;
             match summary {
                 Some(_) => ("now", summary),
@@ -194,12 +197,12 @@ pub async fn set_engine(state: &AppState, thread_id: i64, engine: &str) -> Servi
         }
     };
     let how = match summary {
-        Some(Summary::Written) => "resumed from a summary",
-        Some(Summary::Missing) => "resumed from the record (the previous agent wrote no summary)",
-        None => "resumes from the record at the next message",
+        Some(Summary::Written) => shown!("resumed from a summary"),
+        Some(Summary::Missing) => shown!("resumed from the record (the previous agent wrote no summary)"),
+        None => shown!("resumes from the record at the next message"),
     };
-    let text = format!("Engine changed: {} \u{2192} {}, {how}", engine_label(&thread.engine), engine_label(engine));
-    let body = serde_json::json!({"kind": "engine", "text": text, "from": thread.engine, "to": engine, "session_id": session});
+    let marker = said!("Engine changed: {from} → {to}, {how}", from = engine_label(&thread.engine), to = engine_label(engine), how = Said::fixed(how));
+    let body = serde_json::json!({"kind": "engine", "text": marker.text, "said": marker, "from": thread.engine, "to": engine, "session_id": session});
     crate::services::conversation::append(state, crate::services::conversation::Append { thread_id, kind: "marker", role: "system", body, internal: false, source_uuid: None, ts: None }).await?;
     state.bus.send(crate::services::stream::StreamMsg::Topics);
     Ok(EngineOut { engine: engine.to_string(), applies: applies.into(), auto })
@@ -226,7 +229,7 @@ pub async fn engines(state: &AppState, refresh: bool) -> Vec<EngineView> {
         let name = profile.id;
         let (models, models_error) = match crate::engine::profile::refusal(&state.config, name) {
             Some(why) => (Vec::new(), Some(why)),
-            None if state.engine.has(name, "models") => match models::list(state, name, refresh).await {
+            None if state.engine.has(name, "models") => match models::list(state, name, if refresh { Take::Refresh } else { Take::Cached }).await {
                 Ok(list) => (list, None),
                 Err(e) => (Vec::new(), Some(e)),
             },

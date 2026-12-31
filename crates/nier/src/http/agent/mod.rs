@@ -5,6 +5,7 @@ pub mod spec;
 pub mod todo;
 pub mod topics;
 pub mod transcripts;
+pub mod update;
 pub mod usage;
 pub mod writes;
 
@@ -13,10 +14,12 @@ use crate::error::{AgentError, ServiceError, ServiceResult};
 use crate::services::agent_keys::{self, AgentKey};
 use crate::services::agent_log;
 use crate::services::bugs::{self, BugKind};
+use crate::services::peer::Peer;
+use crate::services::update_prompts::limits::{self, Gate};
 use axum::Json;
 use axum::Router;
 use axum::body::Bytes;
-use axum::extract::{FromRequest, FromRequestParts, MatchedPath, Request, State};
+use axum::extract::{ConnectInfo, FromRequest, FromRequestParts, MatchedPath, Request, State};
 use axum::http::request::Parts;
 use axum::middleware::Next;
 use axum::response::{IntoResponse, Response};
@@ -64,7 +67,10 @@ pub fn done<T: Serialize>(body: &T, summary: String, applied_id: Option<i64>) ->
 }
 
 pub fn actor(key: &AgentKey) -> String {
-    format!("agent:{}", key.name)
+    match key.run {
+        Some(run) => crate::services::change_log::actor_of(run),
+        None => format!("agent:{}", key.name),
+    }
 }
 
 pub async fn write(state: &AppState, key: &AgentKey, route: &str, dry_run: bool, work: impl Future<Output = ServiceResult<Done>>) -> Result<Json<Value>, AgentError> {
@@ -84,7 +90,29 @@ pub async fn write(state: &AppState, key: &AgentKey, route: &str, dry_run: bool,
     }
 }
 
-pub async fn require_agent(State(state): State<AppState>, mut req: Request, next: Next) -> Response {
+/// Puts the key and its limit on the request; a gated call is checked here, before its handler.
+async fn admit(state: &AppState, mut key: AgentKey, route: &str, req: Request) -> ServiceResult<Request> {
+    let peer = req.extensions().get::<ConnectInfo<Peer>>().map(|c| c.0.clone());
+    let gate = match limits::gate_of_call(state, &key, peer.as_ref()).await {
+        Ok(gate) => gate,
+        Err(e) => {
+            agent_log::record(state, &key.name, &format!("{} {route}", req.method()), e.status().as_u16(), &format!("failed: {e}"), None).await;
+            return Err(e);
+        }
+    };
+    let mut req = match gate {
+        Gate::Free => req,
+        _ => update::gated(state, &key, &gate, route, req).await?,
+    };
+    if let Gate::Run(run) = gate {
+        key.run = Some(run);
+    }
+    req.extensions_mut().insert(gate);
+    req.extensions_mut().insert(key);
+    Ok(req)
+}
+
+pub async fn require_agent(State(state): State<AppState>, req: Request, next: Next) -> Response {
     let route = req.extensions().get::<MatchedPath>().map(|m| m.as_str().to_string()).unwrap_or_else(|| req.uri().path().to_string());
     let method = req.method().clone();
     let token = req
@@ -95,13 +123,15 @@ pub async fn require_agent(State(state): State<AppState>, mut req: Request, next
         .filter(|(scheme, _)| scheme.eq_ignore_ascii_case("bearer"))
         .map(|(_, t)| t.trim().to_string());
     let Some(token) = token else { return AgentError(ServiceError::Unauthorized).into_response() };
-    match agent_keys::verify(&state.pool, &token).await {
-        Ok(Some(key)) => {
-            req.extensions_mut().insert(key);
-        }
+    let key = match agent_keys::verify(&state.pool, &token).await {
+        Ok(Some(key)) => key,
         Ok(None) => return AgentError(ServiceError::Unauthorized).into_response(),
         Err(e) => return AgentError(e).into_response(),
-    }
+    };
+    let req = match admit(&state, key, &route, req).await {
+        Ok(req) => req,
+        Err(e) => return AgentError(e).into_response(),
+    };
     let res = next.run(req).await;
     if res.status().is_server_error() {
         bugs::report(&state, BugKind::AgentRouteFailed, Some(&route), &format!("{method} {route} answered {}", res.status())).await;
@@ -155,5 +185,7 @@ pub fn router(state: AppState) -> Router<AppState> {
         .route("/api/agent/sort/applied", get(sort::applied))
         .route("/api/agent/undo/{id}", post(sort::undo))
         .route("/api/agent/writes", get(writes::list))
+        .route("/api/agent/update/left", get(update::left))
+        .route("/api/agent/update/reviewed", post(update::reviewed))
         .route_layer(axum::middleware::from_fn_with_state(state, require_agent))
 }

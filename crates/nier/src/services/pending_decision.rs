@@ -1,3 +1,4 @@
+use crate::util::said::{Said, said, shown};
 use crate::services::form_view;
 use crate::services::message::with_also;
 use crate::util::text::clip_chars;
@@ -132,12 +133,16 @@ pub fn always_rule_strings(payload: &Value) -> Vec<String> {
 }
 
 pub fn always_label(payload: &Value) -> String {
+    always_said(payload).text
+}
+
+pub fn always_said(payload: &Value) -> Said {
     let rules = always_rule_strings(payload);
     if let Some(domain) = rules.iter().find_map(|r| r.strip_prefix("WebFetch(domain:").and_then(|d| d.strip_suffix(')'))) {
-        return format!("Allow always for the domain {domain}");
+        return said!("Allow always for the domain {domain}", domain = domain);
     }
     if !rules.is_empty() {
-        return clip_chars(&format!("Allow always: {}", rules.join(", ")), 70);
+        return clipped(said!("Allow always: {rules}", rules = rules.join(", ")));
     }
     let suggested = payload.get("permission_suggestions").and_then(Value::as_array).cloned().unwrap_or_default();
     let dirs: Vec<&str> = suggested
@@ -147,11 +152,16 @@ pub fn always_label(payload: &Value) -> String {
         .filter_map(Value::as_str)
         .collect();
     match suggested.iter().find(|s| s.get("type").and_then(Value::as_str) == Some("setMode")).and_then(|s| s.get("mode").and_then(Value::as_str)) {
-        Some("acceptEdits") if !dirs.is_empty() => clip_chars(&format!("Allow always: edits in {} for this session", dirs.join(", ")), 70),
-        Some("acceptEdits") => "Allow always: edits for this session".into(),
-        Some(mode) => clip_chars(&format!("Allow always: mode {mode} for this session"), 70),
-        None => "Allow always: no rule to remember, same as Allow".into(),
+        Some("acceptEdits") if !dirs.is_empty() => clipped(said!("Allow always: edits in {dirs} for this session", dirs = dirs.join(", "))),
+        Some("acceptEdits") => Said::fixed(shown!("Allow always: edits for this session")),
+        Some(mode) => clipped(said!("Allow always: mode {mode} for this session", mode = mode)),
+        None => Said::fixed(shown!("Allow always: no rule to remember, same as Allow")),
     }
+}
+
+fn clipped(mut said: Said) -> Said {
+    said.text = clip_chars(&said.text, 70);
+    said
 }
 
 pub fn decision_json(d: &Decision) -> Value {

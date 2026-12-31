@@ -285,7 +285,7 @@ async fn a_name_clash_in_the_target_aborts_the_merge_before_anything_moves() {
     write(&a.folder.join("out").join(format!("from-{}", b.id)).join("y.txt"), "taken");
     say(&env, b.thread, "keep me", 1000).await;
     let err = topic_change::apply(&env.state, b.id, Change::MergeInto(a.id), "user", None, false).await.unwrap_err();
-    assert!(matches!(err, nier::error::ServiceError::Conflict(_)));
+    assert_eq!(err.status(), axum::http::StatusCode::CONFLICT);
     assert!(b.folder.join("in/x.txt").exists() && b.folder.join("out/y.txt").exists());
     assert_eq!(env.events(b.thread).await.len(), 1);
     assert_eq!(topic_row(&env, b.id).await["state"], "active");
@@ -385,7 +385,7 @@ async fn thread_of_with_a_thread_name_retitles_the_moved_thread_and_undo_puts_th
     assert_eq!(titles(&topic_row(&env, b.id).await), ["billing-fix-login"]);
     let c = topic(&env, "billing-other", "task").await;
     let err = topic_change::apply(&env.state, c.id, Change::ThreadOf { area: area.id, thread_name: Some("billing".into()) }, "user", None, true).await.unwrap_err();
-    assert!(matches!(err, nier::error::ServiceError::Conflict(_)));
+    assert_eq!(err.status(), axum::http::StatusCode::CONFLICT);
     let err = topic_change::apply(&env.state, c.id, Change::ThreadOf { area: area.id, thread_name: Some("a/b".into()) }, "user", None, true).await.unwrap_err();
     assert!(matches!(err, nier::error::ServiceError::BadRequest(_)));
 }
@@ -419,7 +419,7 @@ async fn a_thread_rename_refuses_a_title_taken_in_the_topic_and_its_undo_refuses
     let area = topic(&env, "notes", "area").await;
     nier::services::topics::create(&env.state, "kitty", nier::services::topics::TopicKind::Area, Some(area.id)).await.unwrap();
     let err = topic_change::apply(&env.state, area.id, Change::RenameThread { thread_id: area.thread, title: "kitty".into() }, "user", None, true).await.unwrap_err();
-    assert!(matches!(err, nier::error::ServiceError::Conflict(_)));
+    assert_eq!(err.status(), axum::http::StatusCode::CONFLICT);
     let first = apply(&env, area.id, Change::RenameThread { thread_id: area.thread, title: "shell".into() }).await;
     let second = apply(&env, area.id, Change::RenameThread { thread_id: area.thread, title: "zsh".into() }).await;
     let (s, v) = undo(&env, first.id.unwrap()).await;
@@ -565,7 +565,23 @@ async fn a_worktree_of_the_shared_clone_survives_thread_of_and_its_undo() {
 
 #[tokio::test]
 async fn a_clone_kept_in_work_moves_with_its_worktree_and_both_survive_a_merge_and_its_undo() {
+    clone_and_worktree_move(common::env().await).await;
+}
+
+#[tokio::test]
+async fn a_clone_kept_in_work_reached_through_a_link_moves_with_its_worktree() {
     let env = common::env().await;
+    let (scratch, behind) = (env.state.config.scratch_dir.clone(), env.dir.path().join("scratch-behind"));
+    if scratch.exists() {
+        std::fs::rename(&scratch, &behind).unwrap();
+    } else {
+        std::fs::create_dir_all(&behind).unwrap();
+    }
+    common::symlink_dir(&behind, &scratch);
+    clone_and_worktree_move(env).await;
+}
+
+async fn clone_and_worktree_move(env: common::Env) {
     let a = topic(&env, "alpha", "task").await;
     let b = topic(&env, "beta", "task").await;
     let clone = scratch(&env, &b).join("work/own");

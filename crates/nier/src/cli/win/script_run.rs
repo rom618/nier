@@ -1,15 +1,14 @@
 //! `nier script-run`: what the bash wrapper does on Linux, for the Run button of a script.
 use crate::platform::files::rename_retrying;
-use crate::platform::shell::{DISMISSED_CODE, DISMISSED_LINE, Execute, open_log, shell_execute, system_root};
+use crate::platform::shell::{DISMISSED_CODE, DISMISSED_LINE, Execute, invocation, mark_utf8, open_log, shell_execute};
 use crate::platform::term::process::user_environment;
 use anyhow::{Context, bail};
 use std::ffi::{OsStr, OsString};
 use std::fs::File;
 use std::io;
 use std::os::windows::io::{AsRawHandle, OwnedHandle};
-use std::os::windows::process::CommandExt;
 use std::path::{Path, PathBuf};
-use std::process::{Command, Stdio};
+use std::process::Stdio;
 use windows_sys::Win32::Foundation::HANDLE;
 use windows_sys::Win32::System::Console::{SetConsoleCP, SetConsoleOutputCP};
 use windows_sys::Win32::System::Threading::{GetExitCodeProcess, INFINITE, WaitForSingleObject};
@@ -17,7 +16,6 @@ use windows_sys::Win32::System::Threading::{GetExitCodeProcess, INFINITE, WaitFo
 /// The code of a run whose script did not start.
 pub const CANNOT_START: i32 = 127;
 const UTF8_PAGE: u32 = 65001;
-const BOM: &[u8] = b"\xef\xbb\xbf";
 
 #[derive(Default)]
 struct Args {
@@ -47,69 +45,6 @@ fn parse(mut given: impl Iterator<Item = OsString>) -> anyhow::Result<Args> {
         }
     }
     bail!("usage: nier script-run --end F --log L [--elevate] -- SCRIPT")
-}
-
-/// Git's bash, never the one of WSL in System32.
-fn git_bash() -> io::Result<PathBuf> {
-    let installed = ["ProgramW6432", "ProgramFiles", "ProgramFiles(x86)"].iter().filter_map(|k| std::env::var_os(k)).map(|d| PathBuf::from(d).join("Git"));
-    let own = std::env::var_os("LOCALAPPDATA").map(|d| PathBuf::from(d).join("Programs").join("Git"));
-    let path = std::env::var_os("PATH").unwrap_or_default();
-    let on_path = std::env::split_paths(&path).filter(|d| d.join("git.exe").is_file()).filter_map(|d| d.parent().map(Path::to_path_buf));
-    let found = installed.chain(own).chain(on_path).map(|git| git.join("bin").join("bash.exe")).find(|bash| bash.is_file());
-    found.ok_or_else(|| io::Error::new(io::ErrorKind::NotFound, "Git for Windows is not installed, and a .sh script needs its bash; write the script as .ps1"))
-}
-
-/// The program that runs `script`, followed by `more`.
-fn invocation(script: &Path, more: Option<&Path>) -> io::Result<Command> {
-    let extension = script.extension().map(|e| e.to_string_lossy().to_ascii_lowercase()).unwrap_or_default();
-    let mut command = match extension.as_str() {
-        "ps1" => {
-            let mut command = Command::new(system_root().join(r"System32\WindowsPowerShell\v1.0\powershell.exe"));
-            // A PowerShell 7 parent leaves a module path that Windows PowerShell cannot load from.
-            command.env_remove("PSModulePath").args(["-NoProfile", "-ExecutionPolicy", "Bypass", "-File"]).arg(script);
-            command.args(more);
-            command
-        }
-        // cmd reads its command line its own way; a path taken from a variable is expanded once and stays quoted.
-        "cmd" | "bat" => {
-            let mut command = Command::new(system_root().join(r"System32\cmd.exe"));
-            command.env("NIER_SCRIPT", script);
-            let mut line = String::from(r#"/d /v:off /c ""%NIER_SCRIPT%""#);
-            if let Some(more) = more {
-                command.env("NIER_SCRIPT_ARGUMENT", more);
-                line.push_str(r#" "%NIER_SCRIPT_ARGUMENT%""#);
-            }
-            line.push('"');
-            command.raw_arg(line);
-            command
-        }
-        "sh" => {
-            let mut command = Command::new(git_bash()?);
-            let forward = |p: &Path| p.to_string_lossy().replace('\\', "/");
-            command.arg(forward(script)).args(more.map(forward));
-            command
-        }
-        "exe" => {
-            let mut command = Command::new(script);
-            command.args(more);
-            command
-        }
-        _ => return Err(io::Error::new(io::ErrorKind::Unsupported, "Nier on Windows runs .ps1, .cmd, .bat, .sh and .exe scripts")),
-    };
-    command.stdin(Stdio::null());
-    Ok(command)
-}
-
-/// Windows PowerShell reads a script without a byte order mark in the ANSI code page.
-fn mark_utf8(script: &Path) -> io::Result<()> {
-    if !script.extension().is_some_and(|e| e.eq_ignore_ascii_case("ps1")) {
-        return Ok(());
-    }
-    let text = std::fs::read(script)?;
-    if text.starts_with(BOM) || text.is_ascii() || std::str::from_utf8(&text).is_err() {
-        return Ok(());
-    }
-    std::fs::write(script, [BOM, &text].concat())
 }
 
 /// What cmd, PowerShell and most programs write in is the code page of their console.

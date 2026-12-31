@@ -113,6 +113,26 @@ pub async fn set_info(pool: &Pool, id: i64, goal: Option<&str>, notes: Option<&s
     Ok(())
 }
 
+/// Sets the info of `back` on a topic that still has that of `seen`.
+pub async fn restore_info(pool: &Pool, seen: &TopicRow, back: &TopicRow, now: i64) -> Result<bool, DbError> {
+    restore_info_in(&mut *pool.acquire().await?, seen, back, now).await
+}
+
+pub async fn restore_info_in(conn: &mut sqlx::SqliteConnection, seen: &TopicRow, back: &TopicRow, now: i64) -> Result<bool, DbError> {
+    let r = sqlx::query("UPDATE topics SET goal = ?, notes = ?, doc_page = ?, updated = ? WHERE id = ? AND goal IS ? AND notes IS ? AND doc_page IS ?")
+        .bind(&back.goal)
+        .bind(&back.notes)
+        .bind(&back.doc_page)
+        .bind(now)
+        .bind(seen.id)
+        .bind(&seen.goal)
+        .bind(&seen.notes)
+        .bind(&seen.doc_page)
+        .execute(conn)
+        .await?;
+    Ok(r.rows_affected() == 1)
+}
+
 pub async fn set_folder(pool: &Pool, id: i64, path: &str, now: i64) -> Result<(), DbError> {
     let mut tx = super::begin_write(pool).await?;
     set_folder_in(&mut tx, id, path, now).await?;
@@ -154,18 +174,6 @@ pub async fn insert_folder(pool: &Pool, topic_id: i64, path: &str, kind: &str, m
     Ok(())
 }
 
-pub async fn topic_by_folder_prefix(pool: &Pool, path: &str) -> Result<Option<TopicRow>, DbError> {
-    let id: Option<i64> = sqlx::query_scalar(
-        "SELECT topic_id FROM topic_folders WHERE ?1 = path OR substr(?1, 1, length(path) + 1) = path || '/' ORDER BY length(path) DESC LIMIT 1",
-    )
-    .bind(path)
-    .fetch_optional(pool)
-    .await?;
-    match id {
-        Some(id) => get_topic(pool, id).await,
-        None => Ok(None),
-    }
-}
 
 pub const LAST_LINE_SQL: &str = "SELECT json_extract(body_json, '$.text') FROM events WHERE id = (SELECT MAX((SELECT MAX(e.id) FROM events e WHERE e.thread_id = t.id AND e.transcript_id IS NULL AND e.internal = 0 AND e.rewound_at IS NULL AND e.kind IN ('user_text', 'assistant_text', 'button'))) FROM threads t WHERE t.topic_id = ?)";
 pub const THREAD_ACTIVITY_SQL: &str = "SELECT id, ts FROM (SELECT t.id AS id, (SELECT MAX(e.ts) FROM events e WHERE e.thread_id = t.id AND e.internal = 0 AND e.kind IN ('user_text', 'assistant_text', 'button')) AS ts FROM threads t WHERE t.topic_id = ?) WHERE ts IS NOT NULL ORDER BY id";
@@ -314,20 +322,33 @@ pub async fn set_topic_default_engine(pool: &Pool, topic_id: i64, engine: &str, 
 
 pub async fn move_thread(pool: &Pool, thread_id: i64, to_topic: i64) -> Result<(), DbError> {
     let mut tx = super::begin_write(pool).await?;
+    move_thread_in(&mut tx, thread_id, to_topic).await?;
+    tx.commit().await
+}
+
+pub async fn move_thread_in(tx: &mut sqlx::SqliteConnection, thread_id: i64, to_topic: i64) -> Result<(), DbError> {
     sqlx::query("UPDATE threads SET topic_id = ?, parent_thread_id = NULL, depth = 0 WHERE id = ?").bind(to_topic).bind(thread_id).execute(&mut *tx).await?;
     sqlx::query("UPDATE events_fts SET topic_id = ? WHERE thread_id = ?").bind(to_topic).bind(thread_id).execute(&mut *tx).await?;
     sqlx::query("UPDATE items SET topic_id = ? WHERE thread_id = ?").bind(to_topic).bind(thread_id).execute(&mut *tx).await?;
     sqlx::query("UPDATE transcripts SET topic_id = ? WHERE thread_id = ?").bind(to_topic).bind(thread_id).execute(&mut *tx).await?;
-    tx.commit().await
+    Ok(())
 }
 
 pub async fn set_thread_archived(pool: &Pool, thread_id: i64, archived: bool) -> Result<(), DbError> {
-    sqlx::query("UPDATE threads SET archived = ? WHERE id = ?").bind(archived).bind(thread_id).execute(pool).await?;
+    set_thread_archived_in(&mut *pool.acquire().await?, thread_id, archived).await
+}
+
+pub async fn set_thread_archived_in(conn: &mut sqlx::SqliteConnection, thread_id: i64, archived: bool) -> Result<(), DbError> {
+    sqlx::query("UPDATE threads SET archived = ? WHERE id = ?").bind(archived).bind(thread_id).execute(conn).await?;
     Ok(())
 }
 
 pub async fn set_thread_title(pool: &Pool, thread_id: i64, title: &str) -> Result<(), DbError> {
-    sqlx::query("UPDATE threads SET title = ? WHERE id = ?").bind(title).bind(thread_id).execute(pool).await?;
+    set_thread_title_in(&mut *pool.acquire().await?, thread_id, title).await
+}
+
+pub async fn set_thread_title_in(conn: &mut sqlx::SqliteConnection, thread_id: i64, title: &str) -> Result<(), DbError> {
+    sqlx::query("UPDATE threads SET title = ? WHERE id = ?").bind(title).bind(thread_id).execute(conn).await?;
     Ok(())
 }
 
@@ -347,6 +368,10 @@ pub async fn set_kind(pool: &Pool, id: i64, kind: &str, now: i64) -> Result<(), 
 }
 
 pub async fn rename(pool: &Pool, id: i64, name: &str, now: i64) -> Result<(), DbError> {
-    sqlx::query("UPDATE topics SET name = ?, updated = ? WHERE id = ?").bind(name).bind(now).bind(id).execute(pool).await?;
+    rename_in(&mut *pool.acquire().await?, id, name, now).await
+}
+
+pub async fn rename_in(conn: &mut sqlx::SqliteConnection, id: i64, name: &str, now: i64) -> Result<(), DbError> {
+    sqlx::query("UPDATE topics SET name = ?, updated = ? WHERE id = ?").bind(name).bind(now).bind(id).execute(conn).await?;
     Ok(())
 }

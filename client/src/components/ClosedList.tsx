@@ -2,11 +2,13 @@ import { useEffect, useRef, useState } from "react";
 import * as api from "../api/client";
 import type { ClosedItem } from "../api/types";
 import { CLOSED_DAYS, closedMatches, closerLabel } from "../logic/closed";
-import { ageStr, minutesSince } from "../logic/format";
+import { ageStr, dateTimeText, minutesSince } from "../logic/format";
 import { setModal } from "../store/actions";
 import { useStore } from "../store/store";
 import { Empty, LinkBtn, Modal, useNow } from "./Primitives";
 import { RunAgain } from "./RunAgain";
+import { t, known } from "../lang";
+import { toldClosed } from "../logic/said";
 
 export function ClosedList({ topic, onBack, focus }: { topic?: number; onBack: () => void; focus?: number }) {
   const [rows, setRows] = useState<ClosedItem[] | null>(null);
@@ -23,7 +25,7 @@ export function ClosedList({ topic, onBack, focus }: { topic?: number; onBack: (
     setRows(null);
     setError(null);
     api.closedItems(topic).then(
-      (r) => live && setRows(r),
+      (r) => live && setRows(r.map(toldClosed)),
       (e: Error) => live && setError(e.message),
     );
     return () => {
@@ -35,7 +37,7 @@ export function ClosedList({ topic, onBack, focus }: { topic?: number; onBack: (
     wasRunning.current = running;
     let live = true;
     api.closedItems(topic).then(
-      (r) => live && setRows(r),
+      (r) => live && setRows(r.map(toldClosed)),
       () => undefined,
     );
     return () => {
@@ -51,18 +53,18 @@ export function ClosedList({ topic, onBack, focus }: { topic?: number; onBack: (
   return (
     <div className="cls" id={global ? "closedAll" : "closedTopic"}>
       <div className="clh">
-        <span>Closed, last {CLOSED_DAYS} days</span>
+        <span>{t("Closed, last {n} days", { n: CLOSED_DAYS })}</span>
         <LinkBtn data-act="closed-back" onClick={onBack}>
-          Back
+          {t("Back")}
         </LinkBtn>
       </div>
-      <input className="clq" type="search" placeholder="Search closed items" aria-label="Search closed items" value={q} onChange={(e) => setQ(e.target.value)} />
+      <input className="clq" type="search" placeholder={t("Search closed items")} aria-label={t("Search closed items")} value={q} onChange={(e) => setQ(e.target.value)} />
       {error ? (
         <Empty>{error}</Empty>
       ) : rows === null ? (
-        <Empty>Loading…</Empty>
+        <Empty>{t("Loading…")}</Empty>
       ) : !shown.length ? (
-        <Empty>{rows.length ? "Nothing matches" : `Nothing closed in the last ${CLOSED_DAYS} days`}</Empty>
+        <Empty>{rows.length ? t("Nothing matches") : t("Nothing closed in the last {n} days", { n: CLOSED_DAYS })}</Empty>
       ) : (
         <ul className="rl" ref={list}>
           {shown.map((r) => (
@@ -70,12 +72,12 @@ export function ClosedList({ topic, onBack, focus }: { topic?: number; onBack: (
               <div className="rr">
                 <span className="ki">{r.fail ? <span className="bad">{"✕"}</span> : r.state === "dismissed" ? "–" : <span className="okc">{"✓"}</span>}</span>
                 <span className="rtx">{r.short}</span>
-                <span className="age" title={new Date(r.at).toLocaleString()}>
+                <span className="age" title={dateTimeText(r.at)}>
                   {ageStr(minutesSince(r.at, now))}
                 </span>
               </div>
               <div className="cll">
-                {r.line} &middot; {closerLabel(r.by)}
+                {known(r.line)} {"\u00b7"} {closerLabel(r.by)}
                 {global && nameOf(r.topic_id) ? ` · ${nameOf(r.topic_id)}` : ""}
               </div>
               {r.can_run_again && (
@@ -93,8 +95,8 @@ export function ClosedList({ topic, onBack, focus }: { topic?: number; onBack: (
 
 export function ClosedLink({ onClick, id }: { onClick: () => void; id: string }) {
   return (
-    <LinkBtn className="cllink" id={id} data-act="closed-open" title={`Items closed or dismissed in the last ${CLOSED_DAYS} days, with what closing them did`} onClick={onClick}>
-      Closed
+    <LinkBtn className="cllink" id={id} data-act="closed-open" title={t("Items closed or dismissed in the last {n} days, with what closing them did", { n: CLOSED_DAYS })} onClick={onClick}>
+      {t("Closed")}
     </LinkBtn>
   );
 }

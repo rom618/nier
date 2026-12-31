@@ -1,5 +1,7 @@
 //! The plan price the person typed, and what 1% of a week costs from it.
 
+use axum::http::StatusCode;
+use crate::util::said::said;
 use crate::db::plan_prices as q;
 pub use crate::db::plan_prices::PlanPrice;
 use crate::db::{Pool, now_ms};
@@ -32,7 +34,7 @@ pub async fn save(pool: &Pool, engine: &str, price: Option<f64>, currency: &str)
         return Err(ServiceError::NotFound);
     }
     if !CURRENCIES.contains(&currency) || price.is_some_and(|p| !(p > 0.0 && p <= MAX_PRICE)) {
-        return Err(ServiceError::BadRequest(format!("a price is above 0 and at most {MAX_PRICE}, in {}", CURRENCIES.join(", "))));
+        return Err(ServiceError::Told(StatusCode::BAD_REQUEST, said!("a price is above 0 and at most {max_price}, in {currency}", max_price = MAX_PRICE, currency = CURRENCIES.join(", "))));
     }
     match price {
         Some(price) => q::set(pool, &PlanPrice { engine: engine.into(), price, currency: currency.into() }, now_ms()).await?,

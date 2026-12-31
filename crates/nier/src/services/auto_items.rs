@@ -1,3 +1,5 @@
+use axum::http::StatusCode;
+use crate::util::said::said;
 use crate::util::{lang, lang::Lang, text::render};
 use crate::AppState;
 use crate::db::items::{self as items_q, ItemRow, NewItem};
@@ -315,7 +317,7 @@ pub fn already_open(f: &Found, open: &[ItemRow]) -> bool {
 }
 
 fn choices_json(choices: &[String]) -> Option<String> {
-    let choices: Vec<Choice> = choices.iter().map(|c| Choice { id: c.clone(), label: c.clone() }).collect();
+    let choices: Vec<Choice> = choices.iter().map(|c| Choice { id: c.clone(), label: c.clone(), said: None }).collect();
     (!choices.is_empty()).then(|| serde_json::to_string(&choices).unwrap_or_default())
 }
 
@@ -473,7 +475,7 @@ pub async fn set(state: &AppState, thread_id: i64, arg: &str) -> ServiceResult<S
         "on" => items_q::set_auto_items(&state.pool, thread.topic_id, true).await?,
         "off" => items_q::set_auto_items(&state.pool, thread.topic_id, false).await?,
         "" => {}
-        other => return Err(crate::error::ServiceError::BadRequest(format!("/auto-items takes on or off, not {other}"))),
+        other => return Err(crate::error::ServiceError::Told(StatusCode::BAD_REQUEST, said!("/auto-items takes on or off, not {other}", other = other))),
     }
     Ok(if !crate::services::options::auto_items_on(state) {
         "Automatic items are switched off in Settings, Options: replies stay as they are in every topic".into()
@@ -756,6 +758,7 @@ mod tests {
             exit_code: None,
             log_path: None,
             closed_line: None,
+            said_json: None,
             closed_fail: false,
             result_json: None,
             target_topic_id: None,

@@ -1,3 +1,4 @@
+use crate::util::said::{Said, said, shown};
 use crate::AppState;
 use crate::config::Config;
 use crate::db::topics as q;
@@ -11,7 +12,7 @@ pub fn claude_mode(mode: &str) -> &str {
     }
 }
 
-pub const AUTO_OFF_NOTICE: &str = "Auto mode is off with the external permission judge: this agent runs in Default mode and the judge answers its tool permissions.";
+pub const AUTO_OFF_NOTICE: &str = shown!("Auto mode is off with the external permission judge: this agent runs in Default mode and the judge answers its tool permissions.");
 
 #[derive(Debug, PartialEq, Eq)]
 pub enum Notice {
@@ -21,16 +22,24 @@ pub enum Notice {
 }
 
 pub fn unchecked_notice(label: &str) -> String {
-    format!("{label} runs in Auto: nothing checks its commands, neither Nier nor the permission judge.")
+    unchecked_said(label).text
+}
+
+fn unchecked_said(label: &str) -> Said {
+    said!("{label} runs in Auto: nothing checks its commands, neither Nier nor the permission judge.", label = label)
 }
 
 pub fn guarded_notice(label: &str) -> String {
-    format!("{label} runs in Auto: it approves every action itself, and only the guard hook checks them.")
+    guarded_said(label).text
 }
 
-pub fn unchecked_text(state: &AppState, engine: &str) -> String {
+fn guarded_said(label: &str) -> Said {
+    said!("{label} runs in Auto: it approves every action itself, and only the guard hook checks them.", label = label)
+}
+
+pub fn unchecked_text(state: &AppState, engine: &str) -> Said {
     let label = engine_label(engine);
-    if profile_of(engine).is_some_and(|p| (p.guarded)(&state.config)) { guarded_notice(label) } else { unchecked_notice(label) }
+    if profile_of(engine).is_some_and(|p| (p.guarded)(&state.config)) { guarded_said(label) } else { unchecked_said(label) }
 }
 
 pub fn worker_mode<'a>(state: &AppState, topic: &'a q::TopicRow, engine: &str) -> (&'a str, Notice) {

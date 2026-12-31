@@ -1,5 +1,8 @@
 //! Facts and decisions Chat files to a topic: kept without waking it, and read with the next message the topic gets.
 
+use axum::http::StatusCode;
+use crate::util::said::shown;
+use crate::util::said::{Said, said};
 use crate::AppState;
 use crate::db::items::{self as items_q, By, ItemRow};
 use crate::db::notes as q;
@@ -18,33 +21,35 @@ pub fn asked(data: Option<&Value>) -> bool {
 }
 
 /// The label of a route card's first button.
-pub fn send_label(data: Option<&Value>, existing: bool, name: &str) -> ServiceResult<String> {
+pub fn send_label(data: Option<&Value>, existing: bool, name: &str) -> ServiceResult<Said> {
     match (asked(data), existing) {
-        (true, true) => Ok(format!("Note it in {name}")),
+        (true, true) => Ok(said!("Note it in {name}", name = name)),
         (true, false) => Err(ServiceError::BadRequest("a note goes to a topic that exists: give data.topic_id".into())),
-        (false, true) => Ok(format!("Send to {name}")),
-        (false, false) => Ok(format!("Create {name} and send")),
+        (false, true) => Ok(said!("Send to {name}", name = name)),
+        (false, false) => Ok(said!("Create {name} and send", name = name)),
     }
 }
 
 /// The click on a note card: the note waits for the topic's next message, and Chat says so.
 pub async fn keep(state: &AppState, item: &ItemRow, to: Option<i64>, edited: Option<&str>) -> ServiceResult<()> {
-    let text = edited.or(item.body.as_deref()).map(str::trim).filter(|t| !t.is_empty()).ok_or_else(|| ServiceError::BadRequest("the note is empty".into()))?;
-    let id = to.or(item.target_topic_id).ok_or_else(|| ServiceError::BadRequest("the note has no topic".into()))?;
-    let topic = tq::get_topic(&state.pool, id).await?.ok_or_else(|| ServiceError::Conflict("that topic is gone".into()))?;
+    let text = edited.or(item.body.as_deref()).map(str::trim).filter(|t| !t.is_empty()).ok_or_else(|| ServiceError::BadRequest(shown!("the note is empty").into()))?;
+    let id = to.or(item.target_topic_id).ok_or_else(|| ServiceError::BadRequest(shown!("the note has no topic").into()))?;
+    let topic = tq::get_topic(&state.pool, id).await?.ok_or_else(|| ServiceError::Conflict(shown!("that topic is gone").into()))?;
     if topic.state == "archived" || topic.kind == "chat" {
-        return Err(ServiceError::Conflict(format!("{} takes no note", topic.name)));
+        return Err(ServiceError::Told(StatusCode::CONFLICT, said!("{name} takes no note", name = topic.name)));
     }
     crate::services::topic_roles::ensure_not_update(state, topic.id).await?;
     q::set_body(&state.pool, item.id, text).await?;
-    let result = ItemResult { summary: format!("noted for {}", topic.name), name: Some(topic.name.clone()), topic_id: Some(topic.id), thread_id: None, created: false, event_id: None };
+    let result = ItemResult { summary: format!("noted for {}", topic.name), said: None, name: Some(topic.name.clone()), topic_id: Some(topic.id), thread_id: None, created: false, event_id: None };
     let result = serde_json::to_string(&result).map_err(|e| ServiceError::Internal(e.to_string()))?;
-    if !items_q::close_with_result(&state.pool, item.id, &format!("noted for {}", topic.name), &result, By::Person, now_ms()).await? {
-        return Err(ServiceError::Conflict("item is not open".into()));
+    let line = said!("noted for {name}", name = topic.name);
+    if !items_q::close_with_result(&state.pool, item.id, &line.text, &result, By::Person, now_ms()).await? {
+        return Err(ServiceError::Conflict(shown!("item is not open").into()));
     }
+    items_q::say_closed(&state.pool, item.id, &line).await?;
     if let Some(thread_id) = item.thread_id {
-        let said = format!("Note kept for {}: it reads it with its next message.", topic.name);
-        conversation::append(state, Append { thread_id, kind: "notice", role: "system", body: json!({"text": said}), internal: false, source_uuid: None, ts: None }).await?;
+        let kept = said!("Note kept for {name}: it reads it with its next message.", name = topic.name);
+        conversation::append(state, Append { thread_id, kind: "notice", role: "system", body: kept.body(), internal: false, source_uuid: None, ts: None }).await?;
     }
     Ok(())
 }

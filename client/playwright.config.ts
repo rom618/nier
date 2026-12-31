@@ -7,7 +7,7 @@ export default defineConfig({
   timeout: 30000,
   fullyParallel: false,
   workers: 1,
-  reporter: [["list"]],
+  reporter: process.env.NIER_WALK ? [["list"], ["./e2e/walk-reporter.ts"]] : [["list"]],
   expect: { toHaveScreenshot: { maxDiffPixelRatio: 0.01, animations: "disabled" } },
   use: { baseURL: `http://127.0.0.1:${port}`, trace: "off" },
   webServer: {

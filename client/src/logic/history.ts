@@ -1,23 +1,23 @@
 import type { ConversationEvent, HistoryEntry } from "../api/types";
-import { ageStr, minutesSince } from "./format";
+import { ageStr, minutesSince, monthDay } from "./format";
+import { t, tn } from "../lang";
 
 export const HISTORY_PAGE = 200;
 
 export function rangeLabel(e: Pick<HistoryEntry, "started" | "ended">): string {
-  const day = (ms: number) => new Date(ms).toLocaleDateString(undefined, { month: "short", day: "numeric" });
-  const a = day(e.started);
+  const a = monthDay(e.started);
   if (!e.ended) return a;
-  const b = day(e.ended);
-  return a === b ? a : `${a} to ${b}`;
+  const b = monthDay(e.ended);
+  return a === b ? a : t("{a} to {b}", { a, b });
 }
 
 export function entryTitle(e: Pick<HistoryEntry, "title" | "session_id">): string {
-  const t = (e.title ?? "").trim();
-  return t || `Session ${e.session_id.slice(0, 8)}`;
+  const title = (e.title ?? "").trim();
+  return title || t("Session {id}", { id: e.session_id.slice(0, 8) });
 }
 
 export function msgCount(n: number): string {
-  return `${n} message${n === 1 ? "" : "s"}`;
+  return tn(n, "{n} message", "{n} messages");
 }
 
 export function lastId(events: { id: number }[]): number | undefined {
@@ -36,9 +36,9 @@ export function pagePath(transcript: number, after: number | undefined, limit = 
 }
 
 export function importNotice(e: Pick<HistoryEntry, "import_state" | "last_change">, now: number): string | null {
-  if (e.import_state === "merged") return "Its messages are shown under the session that continued it.";
+  if (e.import_state === "merged") return t("Its messages are shown under the session that continued it.");
   if (e.import_state !== "settling" && e.import_state !== "queued") return null;
-  const when = e.last_change ? ` Last changed ${ageStr(minutesSince(e.last_change, now))} ago.` : "";
-  if (e.import_state === "settling") return `Running in a terminal, shown here once it has been quiet for 10 minutes.${when}`;
-  return `Not imported yet: it is read on the next scan, every 10 minutes.${when}`;
+  const when = e.last_change ? ` ${t("Last changed {time} ago.", { time: ageStr(minutesSince(e.last_change, now)) })}` : "";
+  if (e.import_state === "settling") return t("Running in a terminal, shown here once it has been quiet for 10 minutes.") + when;
+  return t("Not imported yet: it is read on the next scan, every 10 minutes.") + when;
 }

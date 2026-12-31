@@ -6,6 +6,7 @@ import { loadLocal, saveLocal, useStore } from "../store/store";
 import { IconBook, IconLeft, IconRefresh, IconSearch } from "./Icon";
 import { Md, type PageLink } from "./Md";
 import { Btn, IconBtn, useMobile } from "./Primitives";
+import { t } from "../lang";
 
 function Status({ status }: { status?: string | null }) {
   if (!status) return null;
@@ -17,13 +18,13 @@ function Tags({ entry }: { entry: ReaderEntry }) {
   return (
     <span className="rtags">
       {entry.audience && (
-        <span className="rstat aud" title={`Who it is for: ${entry.audience}`}>
+        <span className="rstat aud" title={t("Who it is for: {audience}", { audience: entry.audience })}>
           {shortTag(entry.audience)}
         </span>
       )}
-      {entry.tools?.map((t) => (
-        <span key={t} className="rstat tool">
-          {t}
+      {entry.tools?.map((tool) => (
+        <span key={tool} className="rstat tool">
+          {tool}
         </span>
       ))}
     </span>
@@ -94,7 +95,7 @@ function Nav({ repo, info, index, current, hits, q, onOpen }: { repo: string; in
   if (hits !== null && q.trim().length >= 2) {
     return (
       <ul className="rlist" id="readerHits">
-        {!hits.length && <li className="rempty">No match</li>}
+        {!hits.length && <li className="rempty">{t("No match")}</li>}
         {hits.map((h) => (
           <li key={h.path}>
             <button className="rrow" data-path={h.path} aria-current={current === h.path ? "page" : undefined} onClick={() => onOpen(h.path)}>
@@ -109,8 +110,8 @@ function Nav({ repo, info, index, current, hits, q, onOpen }: { repo: string; in
       </ul>
     );
   }
-  if (info && !info.available) return <p className="note bad">The folder of {repo} is missing on this machine</p>;
-  if (!index) return <p className="note">Loading</p>;
+  if (info && !info.available) return <p className="note bad">{t("The folder of {repo} is missing on this machine", { repo })}</p>;
+  if (!index) return <p className="note">{t("Loading")}</p>;
   const packages = info?.kind === "packages";
   return (
     <>
@@ -123,7 +124,7 @@ function Nav({ repo, info, index, current, hits, q, onOpen }: { repo: string; in
           open={opened.has(`${repo}:${sec.id}`) || (!shut.has(`${repo}:${sec.id}`) && !!current && sec.entries.some((e) => e.path === current || e.children.some((c) => c.path === current)))}
           onToggle={(on) => toggle(`${repo}:${sec.id}`, on)}
         >
-          {!sec.entries.length && <p className="rempty">Nothing here</p>}
+          {!sec.entries.length && <p className="rempty">{t("Nothing here")}</p>}
           <ul className="rlist">
             {sec.entries.map((e) => (
               <EntryRow key={`${sec.id}:${e.title}:${e.path}`} entry={e} current={current} oneLine={packages} onOpen={onOpen} />
@@ -169,7 +170,7 @@ function Changes({ log }: { log: ReaderCommit[] | undefined }) {
   if (!log?.length) return null;
   return (
     <details className="rlog" id="readerLog" open={!mobile}>
-      <summary>Recent changes</summary>
+      <summary>{t("Recent changes")}</summary>
       <ul>
         {log.map((c) => (
           <li key={c.hash}>
@@ -204,8 +205,8 @@ export function Reader() {
   const link: PageLink = useMemo(
     () => (href) => {
       if (!r.path) return null;
-      const t = resolveLink(r.path, href);
-      return t?.kind === "page" ? () => void followLink(href) : null;
+      const target = resolveLink(r.path, href);
+      return target?.kind === "page" ? () => void followLink(href) : null;
     },
     [r.path],
   );
@@ -222,12 +223,12 @@ export function Reader() {
     <section className="view reader" id="v-reader" data-pane={r.pane}>
       <div className="rpanel">
         <div className="rhead">
-          <IconBtn id="readerBack" aria-label="Back to conversation" onClick={closeReader}>
+          <IconBtn id="readerBack" aria-label={t("Back to conversation")} onClick={closeReader}>
             <IconLeft />
           </IconBtn>
-          <h2>Nier reader</h2>
+          <h2>{t("Nier reader")}</h2>
           {repos.length > 1 && (
-            <div className="seg" role="group" aria-label="Repository">
+            <div className="seg" role="group" aria-label={t("Repository")}>
               {repos.map(({ name }) => (
                 <button key={name} data-repo={name} aria-pressed={r.repo === name} onClick={() => void openReader(name)}>
                   {name}
@@ -237,7 +238,7 @@ export function Reader() {
           )}
           <Btn small id="readerRefresh" loading={r.refreshing} onClick={() => void refreshRepo()}>
             <IconRefresh />
-            Refresh
+            {t("Refresh")}
           </Btn>
         </div>
         {r.refreshNote && (
@@ -248,16 +249,16 @@ export function Reader() {
         <Changes log={log} />
         {r.indexError && <p className="note bad">{r.indexError}</p>}
         <div className="rbody">
-          <nav className="rnav" aria-label="Pages">
+          <nav className="rnav" aria-label={t("Pages")}>
             <label className="rsearch">
               <IconSearch />
-              <input id="readerSearch" type="search" placeholder="Search" aria-label="Search pages" value={draft} onChange={(e) => onSearch(e.target.value)} />
+              <input id="readerSearch" type="search" placeholder={t("Search##field")} aria-label={t("Search pages")} value={draft} onChange={(e) => onSearch(e.target.value)} />
             </label>
-            {unconfigured ? <p className="rempty">No repository configured (NIER_READER_REPOS)</p> : <Nav repo={r.repo} info={info} index={index} current={r.path} hits={r.hits} q={r.q} onOpen={open} />}
+            {unconfigured ? <p className="rempty">{t("No repository configured (NIER_READER_REPOS)")}</p> : <Nav repo={r.repo} info={info} index={index} current={r.path} hits={r.hits} q={r.q} onOpen={open} />}
           </nav>
-          <article className="rpage" aria-label="Page">
+          <article className="rpage" aria-label={t("Page")}>
             <div className="rph">
-              <IconBtn id="readerList" className="rlistbtn" aria-label="Pages" onClick={showPageList}>
+              <IconBtn id="readerList" className="rlistbtn" aria-label={t("Pages")} onClick={showPageList}>
                 <IconLeft />
               </IconBtn>
               {r.path ? (
@@ -266,7 +267,7 @@ export function Reader() {
                     {r.repo}/{r.path}
                   </span>
                   <Btn small id="askChange" onClick={() => void askToChange()}>
-                    Ask to change this
+                    {t("Ask to change this")}
                   </Btn>
                 </>
               ) : (
@@ -275,7 +276,7 @@ export function Reader() {
                 </span>
               )}
             </div>
-            {r.loadingPage && !r.page && <p className="note">Loading</p>}
+            {r.loadingPage && !r.page && <p className="note">{t("Loading")}</p>}
             {r.pageError && (
               <p className="note bad" id="readerError">
                 {r.pageError}
@@ -287,7 +288,7 @@ export function Reader() {
                 <Md source={r.page.text} link={link} />
               </div>
             )}
-            {!unconfigured && !r.path && !r.pageError && <p className="note">{packages ? "Pick a package to read what it does" : "Pick a page"}</p>}
+            {!unconfigured && !r.path && !r.pageError && <p className="note">{packages ? t("Pick a package to read what it does") : t("Pick a page")}</p>}
           </article>
         </div>
       </div>

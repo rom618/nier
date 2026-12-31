@@ -1,3 +1,5 @@
+use crate::util::said::shown;
+use axum::http::StatusCode;
 use crate::util::sync::lock;
 use crate::AppState;
 use crate::db::events as events_q;
@@ -180,7 +182,7 @@ async fn deliver_message(state: &AppState, thread_id: i64, event_id: i64, text: 
             }
         }
         Err(e) => {
-            if !matches!(e, ServiceError::Conflict(_) | ServiceError::DiskFull(_)) {
+            if !matches!(e.status(), StatusCode::CONFLICT | StatusCode::INSUFFICIENT_STORAGE) {
                 bugs::report_with(state, BugKind::DeliveryFailed, None, &format!("a message of thread {thread_id} was not delivered: {e}"), BugContext::default().with("thread_id", thread_id)).await;
             }
             publish(state, thread_id, event_id, "failed", Some(&e.to_string())).await;
@@ -306,7 +308,7 @@ async fn failed_message(state: &AppState, thread_id: i64, event_id: i64) -> Serv
     let row = events_q::live_user_text(&state.pool, thread_id, event_id).await?.ok_or(ServiceError::NotFound)?;
     let body: Value = serde_json::from_str(&row.body_json).unwrap_or(Value::Null);
     if body.get("delivery").and_then(Value::as_str) != Some("failed") {
-        return Err(ServiceError::Conflict("only a message that failed can be retried".into()));
+        return Err(ServiceError::Conflict(shown!("only a message that failed can be retried").into()));
     }
     Ok(row)
 }
@@ -343,7 +345,7 @@ pub async fn withdraw(state: &AppState, thread_id: i64, event_id: i64) -> Servic
     let row = events_q::live_user_text(&state.pool, thread_id, event_id).await?.ok_or(ServiceError::NotFound)?;
     let body: Value = serde_json::from_str(&row.body_json).unwrap_or(Value::Null);
     if body.get("delivery").and_then(Value::as_str) != Some("failed") {
-        return Err(ServiceError::Conflict("only a message that failed can be withdrawn".into()));
+        return Err(ServiceError::Conflict(shown!("only a message that failed can be withdrawn").into()));
     }
     events_q::withdraw(&state.pool, thread_id, event_id).await?;
     Ok(())

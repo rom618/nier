@@ -4,6 +4,7 @@ import * as api from "../../api/client";
 import { currentThread } from "../selectors";
 import { getState, set } from "../store";
 import { fail, toast } from "./nav";
+import { t } from "../../lang";
 
 export const PERM_MODES: PermMode[] = ["default", "accept edits", "plan", "auto"];
 
@@ -39,7 +40,7 @@ export async function removeRule(topic: number, rule: number): Promise<string | 
     const out = await api.removePermRule(topic, rule);
     return out.applies ?? null;
   } catch (e) {
-    toast(`Rule not removed: ${fail(e)}`);
+    toast(t("Rule not removed: {error}", { error: fail(e) }));
     return null;
   }
 }

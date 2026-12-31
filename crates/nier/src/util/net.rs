@@ -1,5 +1,7 @@
 use std::path::Path;
 
+use crate::util::said::shown;
+
 /// True when the machine has network hardware and none of it has a link. Virtual interfaces (VPN, bridges) stay up without one, so only those backed by a device count; without any (a container) the answer is false.
 pub fn offline(dir: &Path) -> bool {
     let Ok(entries) = std::fs::read_dir(dir) else { return false };
@@ -9,6 +11,24 @@ pub fn offline(dir: &Path) -> bool {
 
 pub fn encode_query(s: &str) -> String {
     s.bytes().map(|b| if b.is_ascii_alphanumeric() || b"-_.~".contains(&b) { (b as char).to_string() } else { format!("%{b:02X}") }).collect()
+}
+
+pub const SECRET_IN_ADDRESS: &str = shown!("Leave any password, token or ?query out of the address: git's own sign-in is used instead");
+
+/// Whether an address carries a password or a token, or a query that may be one; the user of an ssh address alone is neither.
+pub fn holds_secret(address: &str) -> bool {
+    let Some((scheme, rest)) = address.split_once("://") else { return false };
+    if rest.contains('?') {
+        return true;
+    }
+    // git reads the host after any number of slashes; a file address has none to find.
+    let rest = if scheme.eq_ignore_ascii_case("file") { rest } else { rest.trim_start_matches('/') };
+    let end = rest.find(['/', '?', '#']).unwrap_or(rest.len());
+    match rest[..end].rsplit_once('@') {
+        Some((user, _)) => !scheme.eq_ignore_ascii_case("ssh") || user.contains(':'),
+        // A password holding a `/` cuts the address early: what stands for the port is then no number.
+        None => rest[end..].contains('@') && rest[..end].rsplit_once(':').is_some_and(|(_, port)| !port.ends_with(']') && port.parse::<u16>().is_err()),
+    }
 }
 
 #[cfg(test)]
@@ -38,5 +58,26 @@ mod tests {
         std::fs::remove_dir_all(dir.path().join("usb0")).unwrap();
         interface(dir.path(), "wlo1", true, "up");
         assert!(!offline(dir.path()));
+    }
+
+    #[test]
+    fn only_an_ssh_user_alone_may_be_written_in_an_address() {
+        for (address, refused) in [
+            ("https://me:s3cret@host/r.git", true),
+            ("HTTPS://s3cret@host:8080/r.git", true),
+            ("http://me:pa/ss@host/r.git", true),
+            ("x::https://s3cret@host/r.git", true),
+            ("ssh://me:s3cret@host/r.git", true),
+            ("http:///me:s3cret@host/r.git", true),
+            ("https://host/r.git?private_token=s3cret", true),
+            ("file:///srv/rules.git", false),
+            ("https://host:8080/group/@scope/r.git", false),
+            ("https://[::1]/group/@scope", false),
+            ("ssh://git@host/r.git", false),
+            ("git@host:group/r.git", false),
+            ("/home/sam/rules", false),
+        ] {
+            assert_eq!(holds_secret(address), refused, "{address}");
+        }
     }
 }

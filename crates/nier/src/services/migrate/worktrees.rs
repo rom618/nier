@@ -1,3 +1,4 @@
+pub use crate::platform::real_path as real;
 use std::path::{Component, Path, PathBuf};
 use std::io::Read;
 use std::process::{Command, Output, Stdio};

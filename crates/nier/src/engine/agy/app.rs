@@ -8,6 +8,7 @@ use crate::engine::claude_code::transcript::Tailer;
 use crate::engine::profile::agy_base_model;
 use crate::engine::{Engine, EngineError, EngineEvent, EngineEventKind, EngineResult, Key, WorkerHandle, WorkerSpec, handoff_prompt};
 use async_trait::async_trait;
+use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicI64, Ordering};
@@ -20,6 +21,34 @@ pub const CAPABILITIES: &[&str] = &["session_id", "resume", "compact", "models",
 pub const NAME_PREFIX: &str = "nier-agy-";
 
 const WORKER_ENV: [&str; 2] = ["NIER_WORKER_TOKEN", "NIER_AGENT_KEY"];
+
+const KEPT_FILE: &str = "worker.json";
+
+/// The pipe agy reads; `cat` alone writes it, from the FIFO Nier writes.
+const FEED_FILE: &str = "feed";
+
+/// What `attach` needs and agy does not say again.
+#[derive(Serialize, Deserialize)]
+struct Kept {
+    model: String,
+}
+
+fn keep(dir: &Path, model: &str) -> EngineResult<()> {
+    let file = dir.join(KEPT_FILE);
+    let body = serde_json::to_string(&Kept { model: model.into() }).map_err(|e| EngineError::Failed(e.to_string()))?;
+    std::fs::write(&file, body).map_err(|e| EngineError::Failed(format!("{}: {e}", file.display())))
+}
+
+fn kept_model(dir: &Path) -> EngineResult<String> {
+    let file = dir.join(KEPT_FILE);
+    let unreadable = |e: String| EngineError::Failed(format!("{}: {e}", file.display()));
+    match std::fs::read_to_string(&file) {
+        Ok(body) => serde_json::from_str::<Kept>(&body).map(|k| k.model).map_err(|e| unreadable(e.to_string())),
+        // A worker started by a Nier that did not keep its model.
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(String::new()),
+        Err(e) => Err(unreadable(e.to_string())),
+    }
+}
 
 #[derive(Clone, Debug)]
 pub struct AgyConfig {
@@ -67,11 +96,11 @@ struct Core {
 }
 
 impl Core {
-    async fn call(&self, method: &'static str, label: String, params: Value) -> EngineResult<()> {
+    async fn call(&self, method: &'static str, label: String, params: Value) -> EngineResult<i64> {
         self.call_echo(method, label, params, None).await
     }
 
-    async fn call_echo(&self, method: &'static str, label: String, params: Value, echo: Option<&str>) -> EngineResult<()> {
+    async fn call_echo(&self, method: &'static str, label: String, params: Value, echo: Option<&str>) -> EngineResult<i64> {
         let id = self.next_id.fetch_add(1, Ordering::SeqCst);
         lock(&self.link.methods).insert(id, label);
         if let Some(text) = echo {
@@ -82,7 +111,7 @@ impl Core {
             lock(&self.link.methods).remove(&id);
             lock(&self.link.prompts).retain(|(i, _)| *i != id);
         }
-        sent
+        sent.map(|()| id)
     }
 
     async fn prompt(&self, text: &str) -> EngineResult<()> {
@@ -93,7 +122,7 @@ impl Core {
         if sent.is_err() {
             *lock(&self.link.running) = false;
         }
-        sent
+        sent.map(drop)
     }
 
     async fn send(&self, text: &str) -> EngineResult<()> {
@@ -109,16 +138,24 @@ impl Core {
     }
 
     async fn drain(&self) -> EngineResult<()> {
-        let text = {
+        let (text, taken) = {
             let mut running = lock(&self.link.running);
-            let mut queued = lock(&self.queued);
+            let queued = lock(&self.queued);
             if *running || queued.is_empty() {
                 return Ok(());
             }
             *running = true;
-            std::mem::take(&mut *queued).join("\n\n")
+            (queued.join("\n\n"), queued.len())
         };
-        self.prompt(&text).await
+        let sent = self.prompt(&text).await;
+        // Kept until its answer is awaited, so that `working` never finds it in neither place.
+        lock(&self.queued).drain(..taken);
+        sent
+    }
+
+    fn working(&self) -> bool {
+        let waiting = !lock(&self.queued).is_empty();
+        waiting || lock(&self.link.methods).values().any(|m| m == wire::PROMPT || m == wire::COMPACT)
     }
 }
 
@@ -140,8 +177,11 @@ pub fn server_script(cfg: &AgyConfig, dir: &Path) -> String {
     let fifo = shell_quote(&dir.join("in").to_string_lossy());
     let out = shell_quote(&dir.join("out.jsonl").to_string_lossy());
     let err = shell_quote(&dir.join("err.log").to_string_lossy());
+    let feed = shell_quote(&dir.join(FEED_FILE).to_string_lossy());
+    // agy outlives a killed tmux session and ends only with its input. The hang-up reaches the pane's first process
+    // alone, so that one is `sh`, not agy: it dies, the kernel then hangs up `cat`, and agy's input ends.
     format!(
-        "mkfifo {fifo} && exec 3<>{fifo} && exec 4>&2 && exec {} acp --dangerously-skip-permissions --disable-telemetry <&3 >>{out} 2>>{err}",
+        "mkfifo {fifo} {feed} && exec 3<>{fifo} && exec 4>&2 && {{ cat <&3 >{feed} & }} && {} acp --dangerously-skip-permissions --disable-telemetry <{feed} 3<&- >>{out} 2>>{err}; exit $?",
         shell_quote(&cfg.agy_bin)
     )
 }
@@ -345,7 +385,25 @@ impl AgyEngine {
     async fn refuse(&self, name: &str, method: &str, response: &Value) -> Option<EngineError> {
         let error = response.get("error")?;
         let _ = self.kill(name).await;
-        Some(EngineError::Failed(format!("agy refused {method}: {}", error.get("message").and_then(Value::as_str).unwrap_or(""))))
+        let message = error.get("message").and_then(Value::as_str).unwrap_or("");
+        let said = format!("agy refused {method}: {message}");
+        Some(if message.contains(wire::SIGNED_OUT) { EngineError::SignedOut("agy".into()) } else { EngineError::Failed(said) })
+    }
+
+    /// The model and the thinking level; a sub-agent waits for agy's answers, so that a refusal fails its start.
+    async fn set_options(&self, name: &str, dir: &Path, rt: &Rt, wait_until: Option<Instant>) -> EngineResult<()> {
+        let options = [("model", "the model", Some(agy_base_model(&rt.model))), ("thought_level", "the thinking level", rt.effort.as_deref())];
+        for (config, what, value) in options.into_iter().filter_map(|(c, w, v)| v.map(|v| (c, w, v))) {
+            let params = json!({"sessionId": rt.core.session_id, "configId": config, "value": value});
+            let id = rt.core.call("session/set_config_option", format!("{what} {value}"), params).await?;
+            let Some(deadline) = wait_until else { continue };
+            let response = self.wait_for_response(name, dir, id, deadline).await?;
+            if let Some(error) = response.get("error") {
+                let message = error.get("message").and_then(Value::as_str).unwrap_or("");
+                return Err(EngineError::Failed(format!("Antigravity refused {what} {value}: {message}")));
+            }
+        }
+        Ok(())
     }
 
     async fn alive_name(&self, name: &str) -> bool {
@@ -377,13 +435,14 @@ impl Engine for AgyEngine {
         }
         let dir = spec.settings_dir.clone();
         std::fs::create_dir_all(&dir).map_err(|e| EngineError::Failed(format!("{}: {e}", dir.display())))?;
-        for file in ["in", "out.jsonl", "err.log", FOLLOWED] {
+        for file in ["in", FEED_FILE, "out.jsonl", "err.log", FOLLOWED] {
             match std::fs::remove_file(dir.join(file)) {
                 Ok(()) => {}
                 Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
                 Err(e) => return Err(EngineError::Failed(format!("{}: {e}", dir.join(file).display()))),
             }
         }
+        keep(&dir, &spec.model)?;
         let command = ["sh".to_string(), "-c".to_string(), server_script(&self.cfg, &dir)];
         if !self.run(tmux::new_session(&spec.name, &spec.cwd.to_string_lossy(), &env, &command)).await?.success {
             return Err(EngineError::Failed("tmux new-session failed".into()));
@@ -396,7 +455,8 @@ impl Engine for AgyEngine {
         if let Some(e) = self.refuse(&spec.name, "initialize", &response).await {
             return Err(e);
         }
-        let servers = mcp_servers(&self.cfg, &env);
+        // A sub-agent gets none of Nier's tools.
+        let servers = if spec.limits.is_some() { json!([]) } else { mcp_servers(&self.cfg, &env) };
         let cwd = spec.cwd.to_string_lossy();
         let (method, params) = match &spec.resume {
             Some(r) => ("session/resume", json!({"sessionId": r.session, "cwd": cwd, "mcpServers": servers})),
@@ -420,13 +480,9 @@ impl Engine for AgyEngine {
         let rt = self.new_rt(session.to_string(), spec.model.clone(), spec.effort.clone(), &dir);
         self.workers.insert(&spec.name, rt.clone());
         self.spawn_tail(&rt, &spec.name, &dir, 0);
-        let options = [("model", "the model", Some(agy_base_model(&rt.model))), ("thought_level", "the thinking level", rt.effort.as_deref())];
-        for (config, what, value) in options.into_iter().filter_map(|(c, w, v)| v.map(|v| (c, w, v))) {
-            let params = json!({"sessionId": session, "configId": config, "value": value});
-            if let Err(e) = rt.core.call("session/set_config_option", format!("{what} {value}"), params).await {
-                let _ = self.stop_now(&spec.name).await;
-                return Err(e);
-            }
+        if let Err(e) = self.set_options(&spec.name, &dir, &rt, spec.limits.is_some().then_some(deadline)).await {
+            let _ = self.stop_now(&spec.name).await;
+            return Err(e);
         }
         let handle = WorkerHandle { name: spec.name.clone() };
         if let Some(text) = &spec.bootstrap
@@ -442,7 +498,7 @@ impl Engine for AgyEngine {
         let id = session_id.ok_or_else(|| EngineError::Failed("no session id to attach to".into()))?;
         let worker = name.strip_prefix(NAME_PREFIX).ok_or_else(|| EngineError::Failed(format!("{name} is not an agy worker name")))?;
         let dir = self.cfg.workers_dir.join(worker);
-        let rt = self.new_rt(id.to_string(), String::new(), None, &dir);
+        let rt = self.new_rt(id.to_string(), kept_model(&dir)?, None, &dir);
         self.workers.insert(name, rt.clone());
         let skip = std::fs::read_to_string(dir.join(FOLLOWED)).ok().and_then(|s| s.trim().parse().ok()).unwrap_or(0);
         self.spawn_tail(&rt, name, &dir, skip);
@@ -462,6 +518,10 @@ impl Engine for AgyEngine {
             return Ok(());
         }
         rt.core.send(text).await
+    }
+
+    async fn working(&self, h: &WorkerHandle) -> bool {
+        self.rt(h).is_ok_and(|rt| rt.core.working())
     }
 
     async fn events(&self, h: &WorkerHandle) -> EngineResult<mpsc::Receiver<EngineEvent>> {
@@ -547,7 +607,7 @@ mod tests {
         let script = server_script(&cfg, Path::new("/w/7"));
         assert_eq!(
             script,
-            "mkfifo /w/7/in && exec 3<>/w/7/in && exec 4>&2 && exec /home/user/.local/bin/agy acp --dangerously-skip-permissions --disable-telemetry <&3 >>/w/7/out.jsonl 2>>/w/7/err.log"
+            "mkfifo /w/7/in /w/7/feed && exec 3<>/w/7/in && exec 4>&2 && { cat <&3 >/w/7/feed & } && /home/user/.local/bin/agy acp --dangerously-skip-permissions --disable-telemetry </w/7/feed 3<&- >>/w/7/out.jsonl 2>>/w/7/err.log; exit $?"
         );
     }
 

@@ -1,7 +1,8 @@
 //! `nier setup install`: a list of actions, each planned only when its result is not there yet.
 
 use super::registry::{self, REG_EXPAND_SZ, REG_SZ};
-use super::{FEED_URL, Places, USAGE, add_entry, probe, shortcut};
+use super::{FEED_URL, Options, Places, add_entry, probe, shortcut};
+use crate::cli::setup_common::{ANSWER_WAIT, SETTING, TRUST_VERIFY_WAIT, build_of, copy_release, own_updates};
 use crate::cli::win::service::{self as supervisor, Verb};
 use crate::cli::win::supervisor::env;
 use crate::platform::{files, service};
@@ -12,37 +13,7 @@ use std::io;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
-const SETTING: &str = "NIER_UPDATE_URL";
-const TRUST_VERIFY_WAIT: Duration = Duration::from_millis(500);
 const SUPERVISOR_WAIT: Duration = Duration::from_secs(15);
-const HEALTH_WAIT: Duration = Duration::from_secs(60);
-
-#[derive(Debug, PartialEq)]
-pub struct Options {
-    pub from: Option<PathBuf>,
-    pub update_url: Option<String>,
-    pub desktop: bool,
-    pub mcp: Option<bool>,
-    pub dry_run: bool,
-}
-
-impl Options {
-    pub fn parse<'a>(mut words: impl Iterator<Item = &'a String>) -> Result<Self, String> {
-        let mut options = Self { from: None, update_url: None, desktop: true, mcp: None, dry_run: false };
-        while let Some(word) = words.next() {
-            match word.as_str() {
-                "--from" => options.from = Some(words.next().ok_or(USAGE)?.into()),
-                "--update-url" => options.update_url = Some(words.next().ok_or(USAGE)?.trim_end_matches('/').to_string()),
-                "--no-desktop" => options.desktop = false,
-                "--mcp" => options.mcp = Some(true),
-                "--no-mcp" => options.mcp = Some(false),
-                "--dry-run" => options.dry_run = true,
-                _ => return Err(USAGE.into()),
-            }
-        }
-        Ok(options)
-    }
-}
 
 /// The release the files come from: the installed one, else the unpacked archive.
 struct Release {
@@ -52,21 +23,10 @@ struct Release {
 }
 
 impl Release {
-    fn build_of(dir: &Path) -> anyhow::Result<String> {
-        let file = dir.join("BUILD");
-        let build = std::fs::read_to_string(&file).map_err(|e| anyhow::anyhow!("cannot read {}: {e}", file.display()))?;
-        let build = build.trim();
-        let plain = !build.starts_with('.') && build.chars().all(|c| c.is_ascii_alphanumeric() || "._-".contains(c));
-        if build.is_empty() || !plain {
-            anyhow::bail!("{} does not hold a valid build", file.display());
-        }
-        Ok(build.to_string())
-    }
-
     fn find(places: &Places, options: &Options) -> anyhow::Result<Self> {
         if places.nier().is_file() {
             let dir = places.current();
-            return Ok(Self { build: Self::build_of(&dir)?, dir, installed: true });
+            return Ok(Self { build: build_of(&dir)?, dir, installed: true });
         }
         let dir = match &options.from {
             Some(dir) => std::path::absolute(dir)?,
@@ -77,7 +37,7 @@ impl Release {
                 anyhow::bail!("{} holds no {}", dir.display(), files::exe_name(stem));
             }
         }
-        Ok(Self { build: Self::build_of(&dir)?, dir, installed: false })
+        Ok(Self { build: build_of(&dir)?, dir, installed: false })
     }
 
     /// Where the release is once installed.
@@ -93,6 +53,7 @@ enum Action {
     CommandFile,
     Entry,
     AppId,
+    Protocol,
     Path { list: String, kind: u32 },
     Settings(String),
     Private,
@@ -114,6 +75,7 @@ impl Action {
             Self::CommandFile => format!("write {}", short(places.command_file())),
             Self::Entry => "add Nier to Settings > Apps".into(),
             Self::AppId => "register Nier for desktop notifications".into(),
+            Self::Protocol => "register the nier: links of notifications".into(),
             Self::Path { .. } => format!("add {} to your PATH", short(places.bin())),
             Self::Settings(_) => format!("add {SETTING} to {}", short(places.settings_file())),
             Self::Private => format!("make {} private", short(places.settings_file())),
@@ -128,7 +90,7 @@ impl Action {
 
     async fn apply(&self, places: &mut Places, release: &Release) -> anyhow::Result<()> {
         match self {
-            Self::Release => copy_release(&release.dir, &release.target(places))?,
+            Self::Release => copy_release(&release.dir, &release.target(places), files::rename_retrying)?,
             Self::Current => files::replace_dir_link(&release.target(places), &places.current())?,
             Self::Program(stem) => update::install_program(&places.lib(), &places.current(), stem)?,
             Self::CommandFile => {
@@ -137,6 +99,7 @@ impl Action {
             }
             Self::Entry => write_entry(places)?,
             Self::AppId => places.register_app_id()?,
+            Self::Protocol => places.register_protocol()?,
             Self::Path { list, kind } => add_path(places, list, *kind)?,
             Self::Settings(url) => add_setting(places, url)?,
             Self::Private => files::restrict(&places.settings_file())?,
@@ -156,39 +119,6 @@ impl Action {
 
 async fn run_claude(claude: &Path, args: &[&str]) -> anyhow::Result<()> {
     probe::output(claude, args, None).await.map(drop).ok_or_else(|| anyhow::anyhow!("{} {} failed", claude.display(), args.join(" ")))
-}
-
-fn copy_tree(from: &Path, to: &Path) -> io::Result<()> {
-    std::fs::create_dir_all(to)?;
-    for entry in std::fs::read_dir(from)? {
-        let entry = entry?;
-        let target = to.join(entry.file_name());
-        if entry.file_type()?.is_dir() {
-            copy_tree(&entry.path(), &target)?;
-        } else {
-            std::fs::copy(entry.path(), target)?;
-        }
-    }
-    Ok(())
-}
-
-/// The release appears under its name only when complete.
-fn copy_release(from: &Path, to: &Path) -> anyhow::Result<()> {
-    if to.join(files::exe_name("nier")).is_file() {
-        return Ok(());
-    }
-    if to.exists() {
-        anyhow::bail!("{} exists without a {}: remove it and install again", to.display(), files::exe_name("nier"));
-    }
-    let mut name = to.as_os_str().to_owned();
-    name.push(".tmp");
-    let fresh = PathBuf::from(name);
-    if fresh.exists() {
-        std::fs::remove_dir_all(&fresh)?;
-    }
-    copy_tree(from, &fresh)?;
-    files::rename_retrying(&fresh, to)?;
-    Ok(())
 }
 
 fn entry_values(places: &Places) -> [(&'static str, String); 6] {
@@ -294,6 +224,11 @@ fn plan_registry(places: &Places, actions: &mut Vec<Action>, notes: &mut Vec<Str
         if !places.app_id_registered()? {
             actions.push(Action::AppId);
         }
+        if !places.protocol_is_ours()? {
+            notes.push("the nier: links belong to another program: left as is".into());
+        } else if !places.protocol_registered()? {
+            actions.push(Action::Protocol);
+        }
     }
     let (kind, list) = registry.get(registry::ENVIRONMENT_KEY, registry::PATH_VALUE)?.unwrap_or((REG_EXPAND_SZ, String::new()));
     if !list.split(';').any(|e| places.names(e, &places.bin())) {
@@ -303,17 +238,6 @@ fn plan_registry(places: &Places, actions: &mut Vec<Action>, notes: &mut Vec<Str
         actions.push(Action::Path { list, kind });
     }
     Ok(())
-}
-
-/// The release's `UPDATE_URL` file: an address, or `off`.
-fn own_updates(release: &Path) -> anyhow::Result<Option<String>> {
-    let file = release.join("UPDATE_URL");
-    match std::fs::read_to_string(&file) {
-        Ok(text) if text.trim() == "off" => Ok(Some(String::new())),
-        Ok(text) => Ok(Some(text.trim().trim_end_matches('/').to_string())),
-        Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(None),
-        Err(e) => Err(anyhow::anyhow!("cannot read {}: {e}", file.display())),
-    }
 }
 
 fn plan_settings(places: &Places, options: &Options, release: &Release, actions: &mut Vec<Action>, notes: &mut Vec<String>) -> anyhow::Result<()> {
@@ -444,14 +368,14 @@ async fn start(places: &Places, changed: bool) -> anyhow::Result<bool> {
 /// The build of the server that answers.
 async fn answer(places: &Places) -> anyhow::Result<String> {
     let address = places.address();
-    let deadline = tokio::time::Instant::now() + HEALTH_WAIT;
+    let deadline = tokio::time::Instant::now() + ANSWER_WAIT;
     loop {
         if let Some(body) = probe::health(&address).await {
             return Ok(body["build"].as_str().unwrap_or_default().to_string());
         }
         if tokio::time::Instant::now() >= deadline {
             let log = places.data()[3].join("logs").join("serve.log");
-            anyhow::bail!("Nier did not answer http://{address}/api/health within {} s: see {}", HEALTH_WAIT.as_secs(), log.display());
+            anyhow::bail!("Nier did not answer http://{address}/api/health within {} s: see {}", ANSWER_WAIT.as_secs(), log.display());
         }
         tokio::time::sleep(Duration::from_secs(1)).await;
     }

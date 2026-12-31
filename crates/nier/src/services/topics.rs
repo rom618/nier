@@ -1,3 +1,6 @@
+use axum::http::StatusCode;
+use crate::util::said::said;
+use crate::util::said::shown;
 use crate::AppState;
 use crate::db::{now_ms, topics as q};
 pub use crate::db::topics::ThreadRow;
@@ -89,7 +92,7 @@ pub async fn thread_views(state: &AppState, rows: Vec<q::ThreadRow>, activity: &
 pub fn valid_name(name: &str) -> ServiceResult<String> {
     let name = name.trim();
     if name.is_empty() || name.chars().count() > 100 || name.contains('/') || name.chars().any(char::is_control) {
-        return Err(ServiceError::BadRequest("name must be 1 to 100 characters without slash, newline or control character".into()));
+        return Err(ServiceError::BadRequest(shown!("name must be 1 to 100 characters without slash, newline or control character").into()));
     }
     Ok(name.to_string())
 }
@@ -156,19 +159,32 @@ pub fn checked_info(state: &AppState, topic: &q::TopicRow, patch: InfoPatch) -> 
     let notes = pick(patch.notes, topic.notes.clone());
     let doc_page = pick(patch.doc_page, topic.doc_page.clone());
     if goal.as_ref().is_some_and(|g| g.chars().count() > GOAL_MAX_CHARS || g.contains('\n')) {
-        return Err(ServiceError::BadRequest(format!("goal must be one line of at most {GOAL_MAX_CHARS} characters")));
+        return Err(ServiceError::Told(StatusCode::BAD_REQUEST, said!("goal must be one line of at most {goal_max_chars} characters", goal_max_chars = GOAL_MAX_CHARS)));
     }
     if notes.as_ref().is_some_and(|n| n.len() > NOTES_MAX_BYTES) {
-        return Err(ServiceError::BadRequest("notes are over 20 KB".into()));
+        return Err(ServiceError::BadRequest(shown!("notes are over 20 KB").into()));
     }
     if doc_page.as_ref().is_some_and(|d| doc_page_changed(d, topic) && !valid_doc_page(d, &state.config.docs_repos)) {
-        return Err(ServiceError::BadRequest("doc_page must be <repo>/topics/...md of a docs repo".into()));
+        return Err(ServiceError::BadRequest(shown!("doc_page must be <repo>/topics/...md of a docs repo").into()));
     }
     Ok((goal, notes, doc_page))
 }
 
 fn doc_page_changed(page: &str, topic: &q::TopicRow) -> bool {
     topic.doc_page.as_deref() != Some(page)
+}
+
+/// The line of each listener of this conversation that is on hold, for the start of its next session.
+async fn held_listener_lines(state: &AppState, thread_id: i64) -> ServiceResult<Vec<String>> {
+    let mut lines = Vec::new();
+    for row in crate::db::listeners::of_thread(&state.pool, thread_id).await?.into_iter().filter(|r| r.off_by.is_none()) {
+        let Some(by) = row.held_by.as_deref() else { continue };
+        let waiting = crate::db::listeners::counts(&state.pool, row.id, now_ms()).await?.waiting;
+        let many = if waiting == 1 { "signal" } else { "signals" };
+        let said = if by == "agent" { "listener_read reads them, listener_set resumes it." } else { "listener_read reads them; the user held it, only they resume it." };
+        lines.push(format!("On hold: listener #{} \"{}\", {waiting} {many} waiting. {said}", row.id, crate::util::text::clean_outside(&row.name)));
+    }
+    Ok(lines)
 }
 
 pub async fn topic_block(state: &AppState, topic: &q::TopicRow, thread_id: i64, engine: &str) -> ServiceResult<crate::services::bootstrap::TopicBlock> {
@@ -187,6 +203,7 @@ pub async fn topic_block(state: &AppState, topic: &q::TopicRow, thread_id: i64, 
         notes: topic.notes.clone(),
         open_items: items,
         open_total,
+        held_listeners: held_listener_lines(state, thread_id).await?,
         folder: topic.folder.clone(),
         scratch: crate::services::topic_files::scratch_dir(&state.config, topic.id).to_string_lossy().into_owned(),
         repos: state.config.repos_dir.to_string_lossy().into_owned(),
@@ -194,7 +211,7 @@ pub async fn topic_block(state: &AppState, topic: &q::TopicRow, thread_id: i64, 
         open_tasks: listed.open_tasks,
         task_lines: listed.lines,
         chat_topics,
-        rules: crate::services::rules::chosen(state).await?,
+        rules: crate::services::rules::chosen(state, engine, chat).await?,
         sent,
     })
 }
@@ -267,7 +284,7 @@ pub async fn create(state: &AppState, name: &str, kind: TopicKind, parent_topic:
 
 pub async fn create_with_engine(state: &AppState, name: &str, kind: TopicKind, parent_topic: Option<i64>, engine: Option<&str>) -> ServiceResult<TopicView> {
     if kind == TopicKind::Chat {
-        return Err(ServiceError::BadRequest("the Chat topic is made by the server at startup only".into()));
+        return Err(ServiceError::BadRequest(shown!("the Chat topic is made by the server at startup only").into()));
     }
     create_any(state, name, kind, parent_topic, engine).await
 }
@@ -313,18 +330,18 @@ pub async fn ensure_update(state: &AppState) -> ServiceResult<i64> {
 async fn create_any(state: &AppState, name: &str, kind: TopicKind, parent_topic: Option<i64>, engine: Option<&str>) -> ServiceResult<TopicView> {
     let name = valid_name(name)?;
     if let Some(e) = engine.filter(|e| !crate::services::topic_ops::is_engine(e)) {
-        return Err(ServiceError::BadRequest(format!("unknown engine {e}")));
+        return Err(ServiceError::Told(StatusCode::BAD_REQUEST, said!("unknown engine {e}", e = e)));
     }
     crate::services::topic_ops::check_new(state, engine.unwrap_or_default())?;
     let now = now_ms();
     if let Some(parent_id) = parent_topic {
         let parent = q::get_topic(&state.pool, parent_id).await?.ok_or(ServiceError::NotFound)?;
         if parent.kind != TopicKind::Area.as_str() {
-            return Err(ServiceError::BadRequest("threads are added to area topics only".into()));
+            return Err(ServiceError::BadRequest(shown!("threads are added to area topics only").into()));
         }
         let existing = q::threads_of_topic(&state.pool, parent.id).await?;
         if existing.iter().any(|t| t.title == name) {
-            return Err(ServiceError::Conflict("thread exists".into()));
+            return Err(ServiceError::Conflict(shown!("thread exists").into()));
         }
         q::insert_thread(&state.pool, parent.id, None, &name, 0, engine.unwrap_or_else(|| crate::services::topic_ops::for_new_thread(state, &parent.default_engine)), now).await?;
         q::touch_topic(&state.pool, parent.id, now).await?;
@@ -333,7 +350,7 @@ async fn create_any(state: &AppState, name: &str, kind: TopicKind, parent_topic:
         return view(state, parent).await;
     }
     if q::get_topic_by_name(&state.pool, &name).await?.is_some() {
-        return Err(ServiceError::Conflict("topic exists".into()));
+        return Err(ServiceError::Conflict(shown!("topic exists").into()));
     }
     let topic = q::create_in(&state.pool, &name, kind.as_str(), &state.config.topics_dir, state.config.permission_judge.new_topic_mode(), engine.unwrap_or(crate::engine::EngineKind::DEFAULT.id()), now).await?;
     crate::services::topic_files::ensure_layout(&crate::services::topic_files::Areas::of(&state.config, topic.id, &topic.folder)).map_err(|e| ServiceError::Internal(format!("create folder: {e}")))?;
@@ -393,7 +410,7 @@ pub async fn open(state: &AppState, name: &str, create_missing: bool) -> Service
             return Err(ServiceError::Ambiguous(format!("{} topics match {name}", many.len()), names));
         }
     };
-    if std::path::Path::new(&topic.folder).starts_with(&state.config.topics_dir) {
+    if crate::platform::within(std::path::Path::new(&topic.folder), &state.config.topics_dir) {
         crate::services::topic_files::ensure_layout(&crate::services::topic_files::Areas::of(&state.config, topic.id, &topic.folder)).map_err(|e| ServiceError::Internal(format!("create folder: {e}")))?;
     }
     let mut live_worker = false;
@@ -406,7 +423,7 @@ pub async fn open(state: &AppState, name: &str, create_missing: bool) -> Service
 pub async fn set_thread_state(state: &AppState, thread_id: i64, new_state: &str) -> ServiceResult<q::ThreadRow> {
     let thread = q::get_thread(&state.pool, thread_id).await?.ok_or(ServiceError::NotFound)?;
     if new_state != "active" && state.has_open_tool_call(thread_id).await {
-        return Err(ServiceError::Conflict("a tool is running".into()));
+        return Err(ServiceError::Conflict(shown!("a tool is running").into()));
     }
     if thread.state != new_state {
         q::set_thread_state(&state.pool, thread_id, new_state).await?;

@@ -16,8 +16,7 @@ async fn body_of(env: &common::Env, thread: i64, id: i64) -> Value {
 async fn warm_thread(env: &common::Env) -> (i64, String) {
     let thread = env.new_thread("job").await;
     send(env, thread, "hi").await;
-    env.wait_events(thread, 2).await;
-    env.settle(thread).await;
+    env.idle(thread).await;
     let name = env.engine.names()[0].clone();
     env.engine.set_no_echo(true);
     (thread, name)

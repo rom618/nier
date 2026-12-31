@@ -17,6 +17,7 @@ import { currentTopicId } from "../selectors";
 import { rt } from "../runtime";
 import { getState, set } from "../store";
 import { openTopic, toast } from "./nav";
+import { t as tr } from "../../lang";
 
 export interface SlotsSlice {
   slots: Slots;
@@ -91,7 +92,7 @@ export function reopenClosedSlot(): boolean {
     if (!t || t.state === "archived") continue;
     const at = reopenIndex(s.slots, c.topic, c.index);
     if (at < 0) {
-      toast("No free slot to reopen it in");
+      toast(tr("No free slot to reopen it in"));
       rt.closedSlots.push(c);
       return true;
     }

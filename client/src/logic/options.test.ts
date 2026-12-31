@@ -1,10 +1,21 @@
-import { describe, expect, it } from "vitest";
+import { afterAll, describe, expect, it } from "vitest";
 import type { OptionView } from "../api/types";
+import { use } from "../lang";
+import fr from "../lang/fr";
 import { applyLabel, changeLine, formTitle, hasUnseen, optionRows, savesOf, sections, seenOf, setEvery } from "./options";
 
 const option = (id: string, over: Partial<OptionView> = {}): OptionView => ({ id, group: "Engines", name: id, description: id, default: true, ticked: true, shown: true, unavailable: null, set_by: null, ...over });
 const web = { desktop: false, notify: true };
 const rows = (options: OptionView[], app = web) => optionRows(options, app);
+
+describe("in French", () => {
+  afterAll(() => use("en"));
+  it("translates what an option does and when a change applies", () => {
+    use("fr", fr);
+    const [row] = rows([option("auto", { group: "Knowledge", description: "What a reply asks of you is added to your list; applies at once" })]);
+    expect([row.group, row.description]).toEqual(["Connaissances", "Ce qu\u2019une réponse te demande est ajouté à ta liste\u00a0; s\u2019applique tout de suite"]);
+  });
+});
 
 describe("when the form opens", () => {
   it("opens only while an option was never seen", () => {

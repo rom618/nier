@@ -1,3 +1,4 @@
+use crate::util::said::shown;
 use crate::AppState;
 use crate::db::events as events_q;
 use crate::db::items::{self as items_q, NewItem, Owner};
@@ -167,7 +168,7 @@ async fn announce(state: &AppState, thread_id: i64, verb: &str, text: &str, body
 
 async fn rewait(state: &AppState, topic_id: i64, id: i64, input: &WaitIn) -> ServiceResult<Option<String>> {
     let row = items_q::get(&state.pool, id).await?.filter(|r| r.topic_id == Some(topic_id));
-    let row = row.ok_or_else(|| ServiceError::BadRequest("no such item in this topic".into()))?;
+    let row = row.ok_or_else(|| ServiceError::BadRequest(shown!("no such item in this topic").into()))?;
     let row = item_wait::set(state, &row, input).await?;
     items::publish(state, row.clone()).await?;
     item_wait::describe(state, &row, now_ms()).await
@@ -273,11 +274,11 @@ pub async fn press(state: &AppState, worker: &WorkerRow, verb: &str, text: &str,
         let thread = topics_q::get_thread(&state.pool, worker.thread_id).await?.ok_or(ServiceError::NotFound)?;
         let offered: Vec<pending::Choice> = if let Some((id, _, name)) = &route_target {
             let send = crate::services::notes::send_label(data.as_ref(), id.is_some(), name)?;
-            vec![pending::Choice { id: "send".into(), label: send }, pending::Choice { id: "dismiss".into(), label: "Not now".into() }]
+            vec![pending::Choice { id: "send".into(), label: send.text.clone(), said: Some(send) }, pending::Choice { id: "dismiss".into(), label: shown!("Not now").into(), said: None }]
         } else if !choices.is_empty() {
             choices
         } else {
-            known.choices.iter().map(|(id, label)| pending::Choice { id: (*id).into(), label: (*label).into() }).collect()
+            known.choices.iter().map(|(id, label)| pending::Choice { id: (*id).into(), label: (*label).into(), said: None }).collect()
         };
         let d = data.as_ref();
         let str_of = |k: &str| d.and_then(|d| d.get(k)).and_then(Value::as_str).map(str::to_string);

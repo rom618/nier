@@ -15,6 +15,7 @@ export interface AcceptAllLine {
   action: string;
   proposal_id: number;
   result: string;
+  said?: Said | null;
   target?: string | null;
 }
 
@@ -159,6 +160,7 @@ export interface AppliedView {
   applied: number;
   id: number;
   proposal_id?: number | null;
+  said?: Said | null;
   summary: string;
   target?: string | null;
   topic?: string | null;
@@ -213,6 +215,8 @@ export interface ChangeOut {
   hint?: string | null;
   id?: number | null;
   plan: string[];
+  plan_said?: Said[];
+  said?: Said | null;
   summary: string;
   topic_id?: number | null;
   transcript_ids?: number[];
@@ -232,6 +236,7 @@ export interface ChildPage {
 export interface Choice {
   id: string;
   label: string;
+  said?: Said | null;
 }
 
 export interface CloseIn {
@@ -248,6 +253,7 @@ export interface ClosedItem {
   kind: string;
   line: string;
   owner: string;
+  said?: ItemSaid | null;
   short: string;
   state: string;
   sudo: boolean;
@@ -398,6 +404,7 @@ export interface EngineUsage {
   pool?: PoolFamily | null;
   status: LeftStatus;
   why?: string | null;
+  why_said?: Said | null;
 }
 
 export interface EngineView {
@@ -490,6 +497,24 @@ export interface HistoryEntry {
   user_msgs: number;
 }
 
+export interface HookAddressIn {
+  url: string;
+}
+
+export interface HookAddressOut {
+  app_port: number;
+  error?: string | null;
+  port: number;
+  status: string;
+  url?: string | null;
+}
+
+export interface HookCheck {
+  header: string;
+  kind: string;
+  text?: string | null;
+}
+
 export interface ImportIn {
   dry_run?: boolean;
   map?: { [key: string]: string };
@@ -555,9 +580,15 @@ export interface ItemResult {
   created: boolean;
   event_id?: number | null;
   name?: string | null;
+  said?: Said | null;
   summary: string;
   thread_id?: number | null;
   topic_id?: number | null;
+}
+
+export interface ItemSaid {
+  closed_line?: Said | null;
+  text?: Said | null;
 }
 
 export interface ItemView {
@@ -584,6 +615,7 @@ export interface ItemView {
   result?: ItemResult | null;
   run?: RunView | null;
   run_note?: string | null;
+  said?: ItemSaid | null;
   selected?: Selected | null;
   short: string;
   similar?: SimilarTopic | null;
@@ -600,6 +632,8 @@ export interface ItemView {
   wait?: WaitView | null;
   what?: string | null;
 }
+
+export type Kind = "tasks" | "goals" | "topics" | "threads";
 
 export interface KindIn {
   kind: TopicKind;
@@ -620,12 +654,67 @@ export interface LargeReport {
   moves: LargeMove[];
 }
 
+export interface LastSignal {
+  summary: string;
+  ts: number;
+}
+
 export type LeftStatus = "green" | "amber" | "red" | "unknown";
 
 export interface LimitWindow {
   key: string;
   resets_at?: number | null;
   used_pct: number;
+}
+
+export interface ListenerIn {
+  check?: HookCheck | null;
+  effect: string;
+  effect_text: string;
+  every_min?: number | null;
+  field?: string | null;
+  field_values?: (string[]) | null;
+  name: string;
+  proof?: string | null;
+  source: string;
+  target?: string | null;
+  with_text: boolean;
+}
+
+export interface ListenerRow {
+  agreed_at: number;
+  created: number;
+  effect: string;
+  effect_text: string;
+  every_min?: number | null;
+  fails: number;
+  field?: string | null;
+  held_at?: number | null;
+  held_by?: string | null;
+  hook_id?: string | null;
+  id: number;
+  last_call?: number | null;
+  last_call_note?: string | null;
+  last_check?: number | null;
+  last_error?: string | null;
+  last_good?: number | null;
+  lost: number;
+  made_by: string;
+  name: string;
+  next_check?: number | null;
+  off_by?: string | null;
+  proof?: string | null;
+  proof_seen?: string | null;
+  source: string;
+  target?: string | null;
+  thread_id: number;
+  with_text: boolean;
+}
+
+export type ListenerView = ListenerRow & ({ check?: HookCheck | null; field_values?: (string[]) | null; last_signal?: LastSignal | null; local_url?: string | null; outside_url?: string | null; port_error?: string | null; reason?: string | null; secret_set: boolean; status: Status; today: Today; waiting: number });
+
+export interface ListenersOut {
+  listeners: ListenerView[];
 }
 
 export interface LowDiskReport {
@@ -746,6 +835,7 @@ export interface OptionView {
   shown: boolean;
   ticked?: boolean | null;
   unavailable?: string | null;
+  unavailable_said?: Said | null;
 }
 
 export interface OptionsView {
@@ -950,6 +1040,10 @@ export interface ReopenIn {
   dry_run?: boolean;
 }
 
+export interface RepoIn {
+  address: string;
+}
+
 export interface RepoIndex {
   repo: string;
   sections: IndexSection[];
@@ -961,6 +1055,16 @@ export interface RepoInfo {
   name: string;
 }
 
+export interface RepoView {
+  address: string;
+  company: boolean;
+  error?: string | null;
+  name: string;
+  read_at?: number | null;
+  set_by_config: boolean;
+  title: string;
+}
+
 export interface RetentionIn {
   dry_run?: boolean | null;
 }
@@ -968,6 +1072,17 @@ export interface RetentionIn {
 export interface RetentionReport {
   deletions: Deletion[];
   dry_run: boolean;
+}
+
+export interface ReviewedIn {
+  dry_run?: boolean;
+  id: number;
+  reason: string;
+  subject: UpdateSubject;
+}
+
+export interface ReviewedOut {
+  left: number;
 }
 
 export interface RewindIn {
@@ -1038,6 +1153,12 @@ export interface RunView {
   state: string;
 }
 
+export interface Said {
+  args?: { [key: string]: unknown };
+  key: string;
+  text: string;
+}
+
 export interface Saved {
   path: string;
   size: number;
@@ -1071,9 +1192,34 @@ export interface SearchHit {
   ts: number;
 }
 
+export interface SecretIn {
+  secret: string;
+}
+
+export interface SecretOut {
+  address: string;
+  secret?: string | null;
+}
+
 export interface Selected {
   choice?: string | null;
   note?: string | null;
+}
+
+export interface SignalRow {
+  acted_at?: number | null;
+  body?: string | null;
+  event_id?: number | null;
+  exit_code?: number | null;
+  id: number;
+  result?: string | null;
+  state: string;
+  summary: string;
+  ts: number;
+}
+
+export interface SignalsOut {
+  signals: SignalRow[];
 }
 
 export interface SimilarTopic {
@@ -1100,6 +1246,8 @@ export interface SplitOut {
   dry_run: boolean;
   id?: number | null;
   plan: string[];
+  plan_said?: Said[];
+  said?: Said | null;
   summary: string;
   topics: SplitTopic[];
 }
@@ -1189,6 +1337,7 @@ export interface StatsModel {
 export interface StatsOutside {
   eur?: number | null;
   hint: string;
+  hint_said?: Said | null;
   label: string;
   pct?: number | null;
 }
@@ -1237,6 +1386,8 @@ export interface StatsTopic {
 
 export type StatsView = { model: "stats"; page: StatsPage };
 
+export type Status = "off" | "topic_paused" | "needs_secret" | "on_hold" | "failing" | "waiting" | "running" | "listening";
+
 export interface StatusView {
   available: boolean;
   check_error?: string | null;
@@ -1258,7 +1409,7 @@ export interface Step {
   tool?: string | null;
 }
 
-export type StreamMsg = { event: EventView; thread_id: number; type: "event" } | { state: string; thread_id: number; type: "worker" } | { kind: string; open: boolean; pending_id: number; thread_id: number; type: "pending" } | { text: string; thread_id: number; type: "button"; verb: string } | ItemView & ({ type: "item" }) | { agents: SubAgentView[]; thread_id: number; type: "subagents" } | ActivityView & ({ type: "activity" }) | { pinned: boolean[]; slots: (number | null)[]; type: "slots" } | { error?: string | null; event_id: number; state: string; thread_id: number; type: "delivery" } | { meta: WorkerMeta; thread_id: number; type: "worker_meta" } | { items: HeldRow[]; thread_id: number; type: "held" } | { tasks: TaskLine[]; thread_id: number; type: "tasks" } | { as_of: number; type: "snapshot" } | { type: "topics" } | { read_at: number; thread_id: number; type: "visit" } | { name: string; type: "phone" } | { free_bytes: number; full: boolean; low: boolean; path: string; type: "disk" } | { api: number; build: string; disk: DiskView; type: "hello" };
+export type StreamMsg = { event: EventView; thread_id: number; type: "event" } | { state: string; thread_id: number; type: "worker" } | { kind: string; open: boolean; pending_id: number; thread_id: number; type: "pending" } | { text: string; thread_id: number; type: "button"; verb: string } | ItemView & ({ type: "item" }) | { agents: SubAgentView[]; thread_id: number; type: "subagents" } | ActivityView & ({ type: "activity" }) | { pinned: boolean[]; slots: (number | null)[]; type: "slots" } | { error?: string | null; event_id: number; state: string; thread_id: number; type: "delivery" } | { meta: WorkerMeta; thread_id: number; type: "worker_meta" } | { items: HeldRow[]; thread_id: number; type: "held" } | { tasks: TaskLine[]; thread_id: number; type: "tasks" } | { as_of: number; type: "snapshot" } | { type: "topics" } | { topic_id: number; type: "listeners" } | { type: "rules" } | { read_at: number; thread_id: number; type: "visit" } | { name: string; type: "phone" } | { free_bytes: number; full: boolean; low: boolean; path: string; type: "disk" } | { api: number; build: string; disk: DiskView; type: "hello" };
 
 export interface SubAgentView {
   access?: string | null;
@@ -1324,6 +1475,12 @@ export interface SweepSkip {
   path: string;
   reason: string;
   topic_id: number;
+}
+
+export type Switch = "on" | "hold" | "off";
+
+export interface SwitchIn {
+  to: Switch;
 }
 
 export interface Target {
@@ -1403,6 +1560,12 @@ export interface ThreadRow {
 
 export type ThreadView = ThreadRow & ({ effort_effective?: string | null; last_activity?: number | null; live: string; model_effective?: string | null });
 
+export interface Today {
+  prompts: number;
+  runs: number;
+  signals: number;
+}
+
 export interface TodoImportIn {
   dry_run?: boolean | null;
   map?: ({ [key: string]: string }) | null;
@@ -1412,18 +1575,23 @@ export interface ToldIn {
   on: boolean;
 }
 
-export type ToldKind = "topic" | "needed" | "habit" | "coding";
+export type ToldKind = "topic" | "needed" | "repo" | "habit" | "coding" | "outside";
 
 export interface ToldRule {
   always: boolean;
   bytes: number;
+  changed_at?: number | null;
+  company: boolean;
   depends: string[];
+  engines: string[];
   from: string;
+  given: boolean;
   id: string;
   kind: ToldKind;
   new_text?: string | null;
   on: boolean;
   order: number;
+  replaced_by?: string | null;
   text: string;
   tick: boolean;
   title: string;
@@ -1432,6 +1600,7 @@ export interface ToldRule {
 }
 
 export interface ToldRules {
+  repo?: RepoView | null;
   rules: ToldRule[];
 }
 
@@ -1446,6 +1615,7 @@ export interface TopicOut {
   changed: boolean;
   dry_run: boolean;
   hint?: string | null;
+  id?: number | null;
   plan?: string[];
   topic?: AgentTopic | null;
 }
@@ -1482,6 +1652,7 @@ export interface TranscriptChangeOut {
 export interface Unavailable {
   tag: string;
   why: string;
+  why_said?: Said | null;
 }
 
 export interface UndoBody {
@@ -1495,9 +1666,30 @@ export interface UndoIn {
 export interface UndoOut {
   applied_id: number;
   changes: string[];
+  changes_said?: Said[];
   dry_run: boolean;
   hint?: string | null;
   undone: boolean;
+}
+
+export interface UpdateAnswerIn {
+  choice: UpdateChoice;
+  words?: string | null;
+}
+
+export interface UpdateChange {
+  applied_id: number;
+  summary: string;
+  undone: boolean;
+}
+
+export type UpdateChanger = "you" | "agent" | "unknown";
+
+export type UpdateChoice = "accept" | "later" | "skip" | "stop";
+
+export interface UpdateCount {
+  action: string;
+  count: number;
 }
 
 export interface UpdateItemIn {
@@ -1508,6 +1700,75 @@ export interface UpdateItemIn {
   topic?: string | null;
 }
 
+export interface UpdateKept {
+  id: number;
+  label: string;
+  reason: string;
+  subject: UpdateSubject;
+}
+
+export interface UpdateLeft {
+  id: number;
+  label: string;
+  subject: UpdateSubject;
+  topic_id?: number | null;
+}
+
+export interface UpdateLeftOut {
+  left: UpdateLeft[];
+  may_change: Kind[];
+  prompt: string;
+  reviewed: number;
+  run: number;
+  total: number;
+}
+
+export interface UpdatePromptView {
+  condition: string;
+  effort: string;
+  found: number;
+  id: string;
+  item_id?: number | null;
+  may_change: Kind[];
+  model: string;
+  never_touches: string;
+  prompt: string;
+  run?: UpdateRunView | null;
+  state: string;
+  subject?: UpdateSubject | null;
+  thread_id?: number | null;
+  title: string;
+  waits?: UpdateWaits | null;
+  why: string;
+  words?: string | null;
+}
+
+export interface UpdateRefusal {
+  by?: UpdateChanger | null;
+  what: string;
+  why: string;
+}
+
+export interface UpdateRow {
+  id: number;
+  label: string;
+  subject: UpdateSubject;
+}
+
+export interface UpdateRunView {
+  changes: UpdateCount[];
+  ended?: number | null;
+  id: number;
+  kept: UpdateKept[];
+  left: UpdateLeft[];
+  reason?: string | null;
+  result?: string | null;
+  standing: number;
+  started: number;
+  total: number;
+  undone?: number | null;
+}
+
 export interface UpdateState {
   at: number;
   build: string;
@@ -1515,6 +1776,21 @@ export interface UpdateState {
   state: Phase;
   step: string;
 }
+
+export type UpdateSubject = "item" | "topic";
+
+export interface UpdateUndoIn {
+  dry_run?: boolean;
+}
+
+export interface UpdateUndoOut {
+  changes: UpdateCount[];
+  dry_run: boolean;
+  refused: UpdateRefusal[];
+  undone: string[];
+}
+
+export type UpdateWaits = "other" | "usage" | "network" | "you";
 
 export type UsageFrom = "pool" | "proxy" | "sign_in";
 

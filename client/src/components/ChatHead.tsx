@@ -5,16 +5,20 @@ import { changeEngine, changeTopicEngine, createThreadNamed, startEngine, takeRe
 import { useState } from "react";
 import type { Thread, Topic, WorkerState } from "../api/types";
 import { autoNotice, engineBadge, isAuto, newThreadEngine, offeredEngines } from "../logic/engines";
+import { isMac, keyLabel } from "../logic/os";
 import { canAddThread, isChatTopic, needsArea } from "../logic/topics";
 import { useCurrent, useCurrentAgents, useSideView } from "../store/selectors";
 import { topicTasks } from "../logic/tasks";
+import { buttonState } from "../logic/listeners";
 import { openDocPage } from "../store/reader";
 import { set, useStore } from "../store/store";
 import { IconAgent, IconBook, IconCheck, IconChevDown, IconFiles, IconLeft, IconMore, IconTodo } from "./Icon";
 import { LaterChip } from "./LaterList";
+import { ListenersChip } from "./ListenersChip";
 import { EnginePick } from "./EnginePick";
 import { Chip, IconBtn, Ind, MenuWrap, useMobile } from "./Primitives";
 import { useAgentsOpen } from "./AgentColumn";
+import { t, tn } from "../lang";
 
 export function ChatHead() {
   const cur = useCurrent();
@@ -43,7 +47,7 @@ export function ChatHead() {
 
   return (
     <div className={ag ? "chead sub" : "chead"}>
-      <IconBtn id="agBack" aria-label="Back to conversation" hidden={!ag} onClick={() => set({ agSel: null })}>
+      <IconBtn id="agBack" aria-label={t("Back to conversation")} hidden={!ag} onClick={() => set({ agSel: null })}>
         <IconLeft />
       </IconBtn>
       <Chip
@@ -53,13 +57,13 @@ export function ChatHead() {
         onClick={() => showSide("agents")}
       >
         {running ? <i className="spin" /> : <IconAgent />}
-        <span className="cl">background</span>
+        <span className="cl">{t("background")}</span>
         <span>{agents.filter((a) => a.state === "running").length}</span>
       </Chip>
       {mobile && (!!tasks?.length || total > 0) && (
-        <Chip id="tasksChip" className="cnt" pressed={agOpen && sideTab === "agents"} title="Tasks of this topic (Alt T)" aria-label={`${open} open tasks`} onClick={showTasks}>
+        <Chip id="tasksChip" className="cnt" pressed={agOpen && sideTab === "agents"} title={keyLabel(t("Tasks of this topic (Alt T)"), isMac())} aria-label={tn(open, "{n} open tasks", "{n} open tasks")} onClick={showTasks}>
           <IconCheck />
-          <span className="cl">tasks</span>
+          <span className="cl">{t("tasks")}</span>
           <span id="tasksN">{open}</span>
         </Chip>
       )}
@@ -83,12 +87,12 @@ export function ChatHead() {
             <EngineTag thread={thread} />
             {paused && (
               <span className="ps" id="cPaused">
-                paused
+                {t("paused")}
               </span>
             )}
             {thread.archived && (
               <span className="ps" id="cArchived">
-                archived
+                {t("archived")}
               </span>
             )}
           </>
@@ -97,23 +101,24 @@ export function ChatHead() {
       {!chat && topic.doc_page && (
         <Chip id="docChip" className="docchip" title={topic.doc_page} onClick={() => void openDocPage(topic.doc_page)}>
           <IconBook />
-          <span className="cl">docs</span>
+          <span className="cl">{t("docs")}</span>
         </Chip>
       )}
       <Chip id="filesChip" hidden={!mobile} pressed={agOpen && sideTab === "files"} onClick={() => showSide("files")}>
         <IconFiles />
-        <span className="cl">files</span>
+        <span className="cl">{t("files")}</span>
       </Chip>
+      {!chat && <ListenersChip topic={topic} thread={thread} />}
       <LaterChip />
-      <Chip id="todoBtn" aria-label="Other topics" pressed={rail} hidden={!others.length} className="cnt" onClick={() => setRail(!rail)}>
+      <Chip id="todoBtn" aria-label={t("Other topics")} pressed={rail} hidden={!others.length} className="cnt" onClick={() => setRail(!rail)}>
         <IconTodo />
-        <span className="cl">other topics</span>
+        <span className="cl">{t("other topics")}</span>
         <span
           className="amb"
           id="todoB"
           role={bn ? "button" : undefined}
-          aria-label={bn ? `Open the oldest of ${bn} waiting on you` : undefined}
-          title={bn ? "Open the conversation that waits on you, oldest first; click again for the next" : undefined}
+          aria-label={bn ? t("Open the oldest of {n} waiting on you", { n: bn }) : undefined}
+          title={bn ? t("Open the conversation that waits on you, oldest first; click again for the next") : undefined}
           onClick={(e) => {
             if (!bn) return;
             e.stopPropagation();
@@ -126,7 +131,7 @@ export function ChatHead() {
       </Chip>
       {!chat && (
         <button className="quiet" id="done" onClick={() => void toggleDone()}>
-          {done ? "Reopen" : "Done"}
+          {done ? t("Reopen") : t("Done##button")}
         </button>
       )}
       <MoreMenu topic={topic} thread={thread} chat={chat} />
@@ -137,12 +142,15 @@ export function ChatHead() {
 function MoreMenu({ topic, thread, chat }: { topic: Topic; thread: Thread; chat: boolean }) {
   const engines = useStore((s) => s.engines);
   const archived = topic.state === "archived";
+  const mobile = useMobile();
+  const tone = useStore((s) => buttonState(s.listeners[topic.id] ?? []).tone);
   const paused = thread.base === "paused";
   return (
     <MenuWrap
       trigger={({ open, toggle }) => (
-        <IconBtn id="more" aria-label="More" aria-haspopup="true" aria-expanded={open} onClick={toggle}>
+        <IconBtn id="more" aria-label={t("More")} aria-haspopup="true" aria-expanded={open} onClick={toggle}>
           <IconMore />
+          {mobile && !chat && tone && <i className={tone === "bad" ? "dot bad mdot" : "dot mdot"} />}
         </IconBtn>
       )}
     >
@@ -158,8 +166,20 @@ function MoreMenu({ topic, thread, chat }: { topic: Topic; thread: Thread; chat:
                   openTopicInfo();
                 }}
               >
-                Topic info
+                {t("Topic info")}
               </button>
+              {mobile && !topic.pending && (
+                <button
+                  id="listenersMenu"
+                  role="menuitem"
+                  onClick={() => {
+                    close();
+                    setModal("listeners");
+                  }}
+                >
+                  {t("Listeners")}
+                </button>
+              )}
               <button
                 id="renameThread"
                 role="menuitem"
@@ -168,7 +188,7 @@ function MoreMenu({ topic, thread, chat }: { topic: Topic; thread: Thread; chat:
                   setModal("rename");
                 }}
               >
-                Rename thread
+                {t("Rename thread")}
               </button>
               <button
                 id="archiveThread"
@@ -178,7 +198,7 @@ function MoreMenu({ topic, thread, chat }: { topic: Topic; thread: Thread; chat:
                   void toggleThreadArchive();
                 }}
               >
-                {thread.archived ? "Unarchive thread" : "Archive thread"}
+                {thread.archived ? t("Unarchive thread") : t("Archive thread")}
               </button>
               <button
                 id="moveThread"
@@ -188,7 +208,7 @@ function MoreMenu({ topic, thread, chat }: { topic: Topic; thread: Thread; chat:
                   startMove();
                 }}
               >
-                Move to topic
+                {t("Move to topic")}
               </button>
               <button
                 id="splitTopic"
@@ -198,7 +218,7 @@ function MoreMenu({ topic, thread, chat }: { topic: Topic; thread: Thread; chat:
                   startSplit(topic.id);
                 }}
               >
-                Split topic...
+                {t("Split topic...")}
               </button>
               <button
                 id="pause"
@@ -208,7 +228,7 @@ function MoreMenu({ topic, thread, chat }: { topic: Topic; thread: Thread; chat:
                   void togglePause();
                 }}
               >
-                {paused ? "Resume" : "Pause"}
+                {paused ? t("Resume") : t("Pause")}
               </button>
               <button
                 id="archive"
@@ -218,42 +238,42 @@ function MoreMenu({ topic, thread, chat }: { topic: Topic; thread: Thread; chat:
                   void toggleArchive();
                 }}
               >
-                {archived ? "Unarchive" : "Archive"}
+                {archived ? t("Unarchive") : t("Archive")}
               </button>
             </>
           )}
-          {!thread.pending && <span className="mh">Engine</span>}
+          {!thread.pending && <span className="mh">{t("Engine")}</span>}
           {!thread.pending && offeredEngines(engines, thread.engine).map((e) => (
             <button
               key={e.name}
               role="menuitemradio"
               aria-checked={thread.engine === e.name}
               data-engine={e.name}
-              title={`Switching writes a summary, stops this agent and resumes on ${e.label}${isAuto(engines, e.name) ? `. ${autoNotice(e.label)}` : ""}`}
+              title={`${t("Switching writes a summary, stops this agent and resumes on {engine}", { engine: e.label })}${isAuto(engines, e.name) ? `. ${autoNotice(e.label)}` : ""}`}
               onClick={() => void changeEngine(topic.id, thread.id, e.name)}
             >
               <span className="mr">
                 {e.label}
-                {isAuto(engines, e.name) && <span className="tag">Auto</span>}
+                {isAuto(engines, e.name) && <span className="tag">{t("Auto")}</span>}
               </span>
               <IconCheck className="ck" />
             </button>
           ))}
           {!chat && !topic.pending && (
             <>
-              <span className="mh">New threads in this topic</span>
+              <span className="mh">{t("New threads in this topic")}</span>
               {offeredEngines(engines).map((e) => (
                 <button
                   key={e.name}
                   role="menuitemradio"
                   aria-checked={newThreadEngine(engines, topic.default_engine) === e.name}
                   data-topic-engine={e.name}
-                  title={`New threads of this topic start on ${e.label}; existing threads keep theirs`}
+                  title={t("New threads of this topic start on {engine}; existing threads keep theirs", { engine: e.label })}
                   onClick={() => void changeTopicEngine(topic.id, e.name)}
                 >
                   <span className="mr">
                     {e.label}
-                    {isAuto(engines, e.name) && <span className="tag">Auto</span>}
+                    {isAuto(engines, e.name) && <span className="tag">{t("Auto")}</span>}
                   </span>
                   <IconCheck className="ck" />
                 </button>
@@ -289,29 +309,29 @@ function NewThread({ close, topic }: { close: () => void; topic: Topic }) {
   if (engine !== null)
     return (
       <div className="newname" id="newThreadStep">
-        <small>{`\u201c${title.trim()}\u201d: which engine?`}</small>
+        <small>{t("\u201c{title}\u201d: which engine?", { title: title.trim() })}</small>
         <EnginePick value={engine} onChange={setEngine} onSubmit={() => create(title, engine)} autoFocus />
         <button id="newThreadCreate" className="btn primary sm" onClick={() => create(title, engine)}>
-          Create
+          {t("Create")}
         </button>
       </div>
     );
   if (confirming)
     return (
       <div className="newname" id="newThreadArea">
-        <small>{`This makes ${topic.name} an area that holds several threads`}</small>
+        <small>{t("This makes {name} an area that holds several threads", { name: topic.name })}</small>
         <button id="newThreadAreaOk" className="btn primary sm" autoFocus onClick={() => { setConfirming(false); setNaming(true); }}>
-          Confirm
+          {t("Confirm")}
         </button>
         <button id="newThreadAreaNo" className="btn sm" onClick={() => setConfirming(false)}>
-          Cancel
+          {t("Cancel")}
         </button>
       </div>
     );
   if (!naming)
     return (
       <button id="newThread" onClick={() => (needsArea(topic) ? setConfirming(true) : setNaming(true))}>
-        <span className="mi">New thread</span>
+        <span className="mi">{t("New thread")}</span>
       </button>
     );
   return (
@@ -320,8 +340,8 @@ function NewThread({ close, topic }: { close: () => void; topic: Topic }) {
         id="newThreadName"
         autoFocus
         value={title}
-        placeholder="Name the new thread"
-        aria-label="New thread name"
+        placeholder={t("Name the new thread")}
+        aria-label={t("New thread name")}
         maxLength={100}
         onChange={(e) => setTitle(e.target.value)}
         onKeyDown={(e) => {
@@ -346,7 +366,7 @@ function ThreadPicker({ topic, thread, workers }: { topic: Topic; thread: Thread
       key={x.thread.id}
       data-thread={x.thread.id}
       className={`${x.thread.id === thread.id ? "cur" : ""}${x.thread.pending ? " pending" : ""}`}
-      title={x.thread.pending ? "Creating" : undefined}
+      title={x.thread.pending ? t("Creating") : undefined}
       style={{ paddingLeft: 12 + x.depth * 20 }}
       onClick={() => {
         close();
@@ -357,7 +377,7 @@ function ThreadPicker({ topic, thread, workers }: { topic: Topic; thread: Thread
         <Ind mark={x.thread.state === "needs-you" ? "needs" : workers[x.thread.id] === "working" ? "working" : x.thread.state === "your-turn" ? "turn" : "none"} bg={workers[x.thread.id] === "working" ? 0 : (x.thread.bg ?? 0)} />
         <span className="mi">
           {x.thread.title}
-          {workers[x.thread.id] === "working" ? <small>working</small> : (x.thread.bg ?? 0) > 0 && <small>in background</small>}
+          {workers[x.thread.id] === "working" ? <small>{t("working")}</small> : (x.thread.bg ?? 0) > 0 && <small>{t("in background")}</small>}
         </span>
         <EngineTag thread={x.thread} />
       </span>
@@ -381,7 +401,7 @@ function ThreadPicker({ topic, thread, workers }: { topic: Topic; thread: Thread
           {list.map(row(close))}
           {archived.length > 0 && (
             <button id="archivedThreads" className="tarch" aria-expanded={showArchived} onClick={() => setShowArchived(!showArchived)}>
-              <span className="mi">Archived threads ({archived.length})</span>
+              <span className="mi">{t("Archived threads ({n})", { n: archived.length })}</span>
             </button>
           )}
           {showArchived && archived.map(row(close))}

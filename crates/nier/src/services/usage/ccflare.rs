@@ -13,6 +13,7 @@ use serde_json::Value;
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::sync::Arc;
 use utoipa::ToSchema;
+use crate::util::said::shown;
 
 pub const GUARD_FAMILY: &str = "claude";
 const IDS_PER_CALL: usize = 100;
@@ -271,7 +272,7 @@ fn parse_forecast(f: &Value) -> Option<PoolForecast> {
 
 pub fn pool_status(live: i64, caps: &[PoolCap], bar_family: Option<&Value>, forecast: Option<&PoolForecast>) -> (PoolStatus, Option<String>) {
     if live == 0 {
-        return (PoolStatus::Red, Some("no account of the pool is serving".into()));
+        return (PoolStatus::Red, Some(shown!("no account of the pool is serving").into()));
     }
     let bar_cap = bar_family.and_then(|b| b.get("cap")).and_then(parse_cap);
     if let Some(c) = caps.iter().chain(bar_cap.as_ref()).find(|c| c.used_pct >= GUARD_PERCENT) {
@@ -281,11 +282,11 @@ pub fn pool_status(live: i64, caps: &[PoolCap], bar_family: Option<&Value>, fore
     let serving: Vec<&Value> = bar_family.and_then(|b| b.get("accounts")).and_then(Value::as_array).into_iter().flatten().filter(|a| a.get("serving").and_then(Value::as_bool) == Some(true)).collect();
     let spent = |a: &&Value| a.get("onCredits").and_then(Value::as_bool) != Some(true) && (num(a, "used5h").unwrap_or(0.0) >= GUARD_PERCENT || num(a, "used7d").unwrap_or(0.0) >= GUARD_PERCENT);
     if !serving.is_empty() && serving.iter().all(spent) {
-        return (PoolStatus::Red, Some("every serving account is at 90% of its 5-hour or 7-day limit".into()));
+        return (PoolStatus::Red, Some(shown!("every serving account is at 90% of its 5-hour or 7-day limit").into()));
     }
     match forecast {
-        Some(f) if f.dry_at.is_some() => (PoolStatus::Amber, Some("the pool runs dry before the weekly reset".into())),
-        Some(f) if f.shortfall_pct.is_some_and(|s| s > 0.0) => (PoolStatus::Amber, Some("the pool is short of accounts for this week".into())),
+        Some(f) if f.dry_at.is_some() => (PoolStatus::Amber, Some(shown!("the pool runs dry before the weekly reset").into())),
+        Some(f) if f.shortfall_pct.is_some_and(|s| s > 0.0) => (PoolStatus::Amber, Some(shown!("the pool is short of accounts for this week").into())),
         _ => (PoolStatus::Green, None),
     }
 }

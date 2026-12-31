@@ -39,6 +39,7 @@ hex.workspace = true
 nier-runner = { path = "../nier-runner" }
 qrcode.workspace = true
 reqwest.workspace = true
+ring.workspace = true
 rustls.workspace = true
 sentry.workspace = true
 serde.workspace = true
@@ -48,7 +49,7 @@ sqlx.workspace = true
 thiserror.workspace = true
 tower.workspace = true
 tower-http.workspace = true
-time.workspace = true
+time = { workspace = true, features = ["parsing"] }
 tokio.workspace = true
 tracing.workspace = true
 tracing-subscriber.workspace = true
@@ -59,7 +60,12 @@ yaml_serde.workspace = true
 rustix.workspace = true
 
 [target.'cfg(target_os = "macos")'.dependencies]
+libc.workspace = true
+libproc.workspace = true
 rustix = { workspace = true, features = ["system"] }
+
+[target.'cfg(target_os = "linux")'.dependencies]
+libc.workspace = true
 
 [target.'cfg(windows)'.dependencies]
 junction.workspace = true

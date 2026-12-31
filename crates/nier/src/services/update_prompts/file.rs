@@ -16,6 +16,9 @@ pub struct Front {
     pub effort: String,
     pub may_change: Vec<Kind>,
     pub never_touches: String,
+    /// What the text asks and the server does not hold, shown after the kinds it may change.
+    #[serde(default)]
+    pub condition: String,
     #[serde(default)]
     pub replaces: Vec<String>,
     #[serde(with = "yaml_serde::with::singleton_map")]
@@ -31,8 +34,6 @@ pub enum Kind {
     Goals,
     Topics,
     Threads,
-    Sessions,
-    Messages,
 }
 
 #[derive(Debug)]
@@ -54,7 +55,19 @@ pub fn parse(name: &'static str, text: &'static str) -> Result<PromptFile, Strin
     for question in std::iter::once(&front.when).chain(&front.done) {
         question.check()?;
     }
+    check_subject(&front)?;
     Ok(PromptFile { name, front, body })
+}
+
+fn check_subject(front: &Front) -> Result<(), String> {
+    let about_items = matches!(front.when, Question::Items(_));
+    if front.done.as_ref().is_some_and(|done| matches!(done, Question::Items(_)) != about_items) {
+        return Err("done must ask about the same subject as when".into());
+    }
+    if about_items && front.may_change.iter().any(|k| *k != Kind::Tasks) {
+        return Err("a question about items may only change tasks".into());
+    }
+    Ok(())
 }
 
 fn named_after(name: &str, id: &str) -> bool {

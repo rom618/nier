@@ -15,7 +15,9 @@ leave a reply unread for hours.
   "Working": topics with an unread reply and nothing blocking or working, oldest waiting first.
 - UC-attention-4 (unit) Desktop app: a notification when a topic becomes "needs you" (once, again
   only after it was cleared) and when an unread reply has waited the chosen minutes (once per
-  reply). A click focuses the window and opens the topic.
+  reply). A click focuses the window and opens the topic. On Windows it also does from the
+  notification centre and when Nier was closed or still loading, through a `nier:` link that can only
+  open a topic, which marks the conversation it shows as read; a done or archived topic is not opened.
 - UC-attention-5 (e2e waiting.spec) What waits on me opens its conversation: a slot or a switcher
   row of a topic that needs me, a topic heading under Blocked on you, a needs-you notification and
   a blocked row in Other topics open the exact thread it waits in with its form selected and in

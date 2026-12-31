@@ -1,3 +1,4 @@
+import { t } from "../lang";
 import type { WorkerMeta, WorkerState } from "../api/types";
 import { minutesLeft } from "./format";
 import { cacheLife, keptShort, toMs } from "./meta";
@@ -52,9 +53,9 @@ export function cacheLeftMin(meta: WorkerMeta | undefined, state: WorkerState | 
 }
 
 export function nextTip(current: string, next: string, reason: string | null): string {
-  if (reason === "current_limited") return `${current} is at its limit: next message goes to ${next}, cache starts cold`;
-  if (reason === "sticky_expired") return `idle over an hour: next message goes to ${next}, cache starts cold`;
-  return `next message goes to ${next}`;
+  if (reason === "current_limited") return t("{current} is at its limit: next message goes to {next}, cache starts cold", { current, next });
+  if (reason === "sticky_expired") return t("idle over an hour: next message goes to {next}, cache starts cold", { next });
+  return t("next message goes to {next}", { next });
 }
 
 export function accountMark(current: string | null, route: ThreadRoute | undefined, meta: WorkerMeta | undefined, state: WorkerState | undefined, now: number): AccountMark {
@@ -64,7 +65,7 @@ export function accountMark(current: string | null, route: ThreadRoute | undefin
   const next = current && route?.next && route.next !== current ? route.next : null;
   return {
     framed: warm ? current : null,
-    frameTip: warm && current ? `cache warm${left ? `, ${minutesLeft(left)}` : ""}${life ? keptShort(life) : ""}` : "",
+    frameTip: warm && current ? `${t("cache warm")}${left ? `, ${minutesLeft(left)}` : ""}${life ? keptShort(life) : ""}` : "",
     next,
     nextTip: next && current ? nextTip(current, next, route?.reason ?? null) : "",
   };

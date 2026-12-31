@@ -1,6 +1,7 @@
+import { t } from "../lang";
 export type Pastes = Record<string, string>;
 
-const LABEL = /\[Pasted text #(\d+)(?: \+\d+ lines)?\]/g;
+const LABEL = /\[[^[\]\n]*? #(\d+)(?: \+\d+ \p{L}+)?\]/gu;
 const KEEP = 20;
 
 export function collapses(text: string): boolean {
@@ -20,7 +21,7 @@ export function pasteLabel(text: string, value: string, pastes: Pastes): string 
   for (const m of value.matchAll(LABEL)) n = Math.max(n, Number(m[1]));
   for (const k of Object.keys(pastes)) n = Math.max(n, numberOf(k));
   const lines = lineCount(text);
-  return lines > 1 ? `[Pasted text #${n + 1} +${lines} lines]` : `[Pasted text #${n + 1}]`;
+  return lines > 1 ? t("[Pasted text #{n} +{lines} lines]", { n: n + 1, lines }) : t("[Pasted text #{n}]", { n: n + 1 });
 }
 
 export function addPaste(pastes: Pastes, label: string, text: string): Pastes {

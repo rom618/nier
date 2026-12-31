@@ -1,3 +1,6 @@
+use axum::http::StatusCode;
+use crate::util::said::said;
+use crate::util::said::shown;
 use crate::error::{ServiceError, ServiceResult};
 
 /// One message for the agent: the person's own words first, as a plain line an external permission judge reads as theirs, then Nier's notes under the app label. Typed, never pasted, so it stays plain in the transcript.
@@ -15,7 +18,7 @@ pub fn message_parts(own: &str, answers: Option<&str>, notes: &[&str]) -> String
 
 pub fn validate_message(text: &str) -> ServiceResult<()> {
     if text.trim().is_empty() {
-        return Err(ServiceError::BadRequest("text is empty".into()));
+        return Err(ServiceError::BadRequest(shown!("text is empty").into()));
     }
     check_length(text)?;
     check_message(text)
@@ -23,7 +26,7 @@ pub fn validate_message(text: &str) -> ServiceResult<()> {
 
 pub fn check_length(text: &str) -> ServiceResult<()> {
     if text.len() > MAX_MESSAGE_BYTES {
-        return Err(ServiceError::BadRequest("text is longer than 100000 bytes".into()));
+        return Err(ServiceError::BadRequest(shown!("text is longer than 100000 bytes").into()));
     }
     Ok(())
 }
@@ -39,22 +42,22 @@ pub fn with_also(answers: String, also: Option<&str>) -> String {
 pub const MAX_MESSAGE_BYTES: usize = 100_000;
 
 pub const NATIVE: &[(&str, &str, bool)] = &[
-    ("compact", "Summarize the conversation to free context", false),
-    ("clear", "Start a fresh conversation", false),
-    ("status", "Show engine, model and usage", false),
-    ("cost", "Show points spent in this topic", false),
-    ("agents", "Browse sub-agents and background tasks", true),
-    ("help", "Show all shortcuts", true),
-    ("rewind", "Go back to an earlier message", true),
-    ("resume", "Resume an earlier conversation", true),
-    ("tasks", "Show the agent's checklist", true),
-    ("roadmap", "Show the road map of the tasks", true),
-    ("context", "Show how full the context is", true),
-    ("permissions", "Set the permission mode: default, accept edits, plan, auto", true),
-    ("btw", "Ask a side question without adding it to the conversation", true),
-    ("model", "Choose the model: opus, sonnet, haiku, fable, default", true),
-    ("effort", "Choose the effort: low, medium, high, xhigh, max, default", true),
-    ("auto-items", "Turn into items the questions and to-dos left in replies of this topic: on, off", false),
+    ("compact", shown!("Summarize the conversation to free context"), false),
+    ("clear", shown!("Start a fresh conversation"), false),
+    ("status", shown!("Show engine, model and usage"), false),
+    ("cost", shown!("Show points spent in this topic"), false),
+    ("agents", shown!("Browse sub-agents and background tasks"), true),
+    ("help", shown!("Show all shortcuts"), true),
+    ("rewind", shown!("Go back to an earlier message"), true),
+    ("resume", shown!("Resume an earlier conversation"), true),
+    ("tasks", shown!("Show the agent's checklist"), true),
+    ("roadmap", shown!("Show the road map of the tasks"), true),
+    ("context", shown!("Show how full the context is"), true),
+    ("permissions", shown!("Set the permission mode: default, accept edits, plan, auto"), true),
+    ("btw", shown!("Ask a side question without adding it to the conversation"), true),
+    ("model", shown!("Choose the model: opus, sonnet, haiku, fable, default"), true),
+    ("effort", shown!("Choose the effort: low, medium, high, xhigh, max, default"), true),
+    ("auto-items", shown!("Turn into items the questions and to-dos left in replies of this topic: on, off"), false),
 ];
 
 pub const BLOCKED: &[&str] = &[
@@ -109,10 +112,10 @@ pub fn is_blocked(name: &str) -> bool {
 pub fn check_message(text: &str) -> ServiceResult<()> {
     let Some((name, _)) = parse(text) else { return Ok(()) };
     if is_native(&name) {
-        return Err(ServiceError::BadRequest(format!("/{name} is a Nier command")));
+        return Err(ServiceError::Told(StatusCode::BAD_REQUEST, said!("/{name} is a Nier command", name = name)));
     }
     if is_blocked(&name) {
-        return Err(ServiceError::BadRequest(format!("/{name} is not available in Nier: it opens a Claude Code dialog Nier cannot show")));
+        return Err(ServiceError::Told(StatusCode::BAD_REQUEST, said!("/{name} is not available in Nier: it opens a Claude Code dialog Nier cannot show", name = name)));
     }
     Ok(())
 }

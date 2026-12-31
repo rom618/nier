@@ -1,4 +1,4 @@
-use super::{mcp_agents, mcp_capture, mcp_sent};
+use super::{mcp_agents, mcp_capture, mcp_listeners, mcp_sent};
 use super::uclient::{InternalCaller, encode_query};
 use crate::services::network::Address;
 use serde_json::{Value, json};
@@ -251,7 +251,7 @@ pub async fn handle(msg: &Value, caller: &dyn InternalCaller) -> Option<Value> {
             "capabilities": {"tools": {}},
             "serverInfo": {"name": "nier", "version": env!("CARGO_PKG_VERSION")}
         })),
-        "tools/list" => reply(json!({"tools": mcp_sent::added_to(mcp_agents::added_to(mcp_capture::added_to(tools(), caller).await, caller).await, caller).await})),
+        "tools/list" => reply(json!({"tools": mcp_sent::added_to(mcp_agents::added_to(mcp_capture::added_to(mcp_listeners::added_to(tools()), caller).await, caller).await, caller).await})),
         "tools/call" => {
             let name = msg.pointer("/params/name").and_then(Value::as_str).unwrap_or("");
             let args = msg.pointer("/params/arguments").cloned().unwrap_or(Value::Null);
@@ -259,6 +259,7 @@ pub async fn handle(msg: &Value, caller: &dyn InternalCaller) -> Option<Value> {
                 mcp_capture::NAME => mcp_capture::call(&args, caller).await,
                 mcp_sent::NAME => mcp_sent::call(caller).await,
                 agent if mcp_agents::NAMES.contains(&agent) => mcp_agents::call(agent, &args, caller).await,
+                listener if mcp_listeners::NAMES.contains(&listener) => mcp_listeners::call(listener, &args, caller).await,
                 other => call_tool(other, &args, caller).await,
             })
         }
@@ -361,6 +362,10 @@ mod tests {
         ("agent_wait", true),
         ("agent_send", false),
         ("agent_stop", false),
+        ("listener_list", true),
+        ("listener_read", false),
+        ("listener_set", false),
+        ("listener_propose", false),
     ];
 
     #[test]
@@ -368,6 +373,7 @@ mod tests {
         let mut all = tools().as_array().unwrap().clone();
         all.extend([mcp_capture::tool(), mcp_sent::tool()]);
         all.extend(mcp_agents::tools());
+        all.extend(mcp_listeners::tools());
         let declared: std::collections::BTreeMap<&str, bool> = all.iter().map(|t| (t["name"].as_str().unwrap(), t["annotations"]["readOnlyHint"].as_bool().unwrap())).collect();
         assert_eq!(declared, READ_ONLY.iter().copied().collect());
         for tool in all.iter().filter(|t| t["annotations"]["readOnlyHint"] == false) {
@@ -384,7 +390,7 @@ mod tests {
         )
         .await
         .unwrap();
-        assert_eq!(list["result"]["tools"].as_array().unwrap().len(), 10);
+        assert_eq!(list["result"]["tools"].as_array().unwrap().len(), 14);
         let call = handle(
             &json!({"jsonrpc": "2.0", "id": 2, "method": "tools/call", "params": {"name": "topic_items", "arguments": {}}}),
             &caller,

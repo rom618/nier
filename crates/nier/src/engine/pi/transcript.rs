@@ -1,6 +1,6 @@
 use crate::engine::claude_code::transcript::parse_timestamp_ms;
 use crate::engine::parse::LineParser;
-use crate::engine::{EngineEvent, EngineEventKind};
+use crate::engine::{EngineEvent, EngineEventKind, FailKind};
 use serde_json::Value;
 use std::path::{Path, PathBuf};
 
@@ -16,7 +16,7 @@ pub fn sessions_subdir(cwd: &Path) -> String {
 }
 
 pub fn session_dir(sessions_root: &Path, cwd: &Path) -> PathBuf {
-    sessions_root.join(sessions_subdir(cwd))
+    sessions_root.join(sessions_subdir(&crate::platform::resolved(cwd)))
 }
 
 pub fn session_file(dir: &Path, session_id: &str) -> Option<PathBuf> {
@@ -47,7 +47,7 @@ pub struct PiParser {
 
 struct Watched {
     id: String,
-    cut: Option<EngineEvent>,
+    lost: Option<EngineEvent>,
 }
 
 impl PiParser {
@@ -87,7 +87,7 @@ impl LineParser for PiParser {
 
     fn settle(&mut self) -> Vec<EngineEvent> {
         match self.retry_watch.take() {
-            Some(watched) => watched.cut.into_iter().chain([EngineEvent::new(None, EngineEventKind::TurnEnd)]).collect(),
+            Some(watched) => watched.lost.into_iter().chain([EngineEvent::new(None, EngineEventKind::TurnEnd)]).collect(),
             None => Vec::new(),
         }
     }
@@ -113,8 +113,8 @@ impl PiParser {
                 let (events, ending) = assistant(m, id.as_deref());
                 match (ending, id) {
                     (Ending::UnlessRetried, Some(id)) => {
-                        let cut = connection_cut(m, &id, ts);
-                        self.retry_watch = Some(Watched { id, cut });
+                        let lost = lost(m, &id, ts);
+                        self.retry_watch = Some(Watched { id, lost });
                     }
                     (Ending::Continues, _) => {}
                     _ => return stamped(events, ts, true),
@@ -135,11 +135,30 @@ impl PiParser {
     }
 }
 
-fn connection_cut(m: &Value, id: &str, ts: Option<i64>) -> Option<EngineEvent> {
-    let error = m.get("errorMessage").and_then(Value::as_str).filter(|e| CONNECTION_LOST.iter().any(|start| e.starts_with(start)))?;
-    let mut cut = EngineEvent::new(Some(format!("{id}:cut")), EngineEventKind::Cut { text: format!("pi: {error}") });
-    cut.ts = ts;
-    Some(cut)
+/// What the turn is left with if pi does not try again: a cut answer, or the model's error.
+fn lost(m: &Value, id: &str, ts: Option<i64>) -> Option<EngineEvent> {
+    let error = m.get("errorMessage").and_then(Value::as_str);
+    let (uuid, kind) = match error {
+        Some(error) if CONNECTION_LOST.iter().any(|start| error.starts_with(start)) => (format!("{id}:cut"), EngineEventKind::Cut { text: format!("pi: {error}") }),
+        _ if m.get("stopReason").and_then(Value::as_str) == Some("error") => {
+            let text = error.unwrap_or("the model stopped: error");
+            (format!("{id}:failed"), EngineEventKind::Failed { kind: fail_kind(text), text: text.to_string() })
+        }
+        _ => return None,
+    };
+    let mut lost = EngineEvent::new(Some(uuid), kind);
+    lost.ts = ts;
+    Some(lost)
+}
+
+/// pi writes a refusal of the server as its HTTP status, then the body.
+fn fail_kind(error: &str) -> FailKind {
+    match error.split(|c: char| !c.is_ascii_digit()).next() {
+        Some("401") => FailKind::SignedOut,
+        Some("429") => FailKind::Quota,
+        Some("404") => FailKind::ModelUnknown,
+        _ => FailKind::Other,
+    }
 }
 
 fn stamped(mut events: Vec<EngineEvent>, ts: Option<i64>, turn_end: bool) -> Vec<EngineEvent> {
@@ -288,10 +307,12 @@ mod tests {
         kinds_of(&mut p, reply("a1", "error", false));
         assert!(kinds_of(&mut p, json!({"type": "context_edit", "id": "e1", "targetId": "other", "replacement": null})).is_empty());
         let next = kinds_of(&mut p, json!({"type": "message", "id": "u1", "message": {"role": "user", "content": "go on"}}));
-        assert_eq!(next[0], EngineEventKind::TurnEnd);
-        assert!(matches!(next[1], EngineEventKind::UserText { .. }));
+        assert!(matches!(&next[..3], [EngineEventKind::Failed { .. }, EngineEventKind::TurnEnd, EngineEventKind::UserText { .. }]), "{next:?}");
         kinds_of(&mut p, reply("a2", "length", false));
         assert_eq!(p.settle(), vec![EngineEvent::new(None, EngineEventKind::TurnEnd)]);
+        kinds_of(&mut p, reply("a4", "error", false));
+        let failed = EngineEventKind::Failed { kind: FailKind::Other, text: "the model stopped: error".into() };
+        assert_eq!(p.settle().into_iter().map(|e| e.kind).collect::<Vec<_>>(), [failed, EngineEventKind::TurnEnd]);
         assert!(p.settle().is_empty());
         assert!(!kinds_of(&mut p, reply("a3", "length", true)).contains(&EngineEventKind::TurnEnd));
         assert!(p.settle().is_empty());
@@ -314,8 +335,23 @@ mod tests {
         assert!(matches!(&next[..2], [EngineEventKind::Cut { .. }, EngineEventKind::TurnEnd]));
         kinds_of(&mut p, failed("a5", "terminated: other side closed (UND_ERR_SOCKET)"));
         assert!(matches!(p.settle()[0].kind, EngineEventKind::Cut { .. }));
-        kinds_of(&mut p, failed("a4", "400 the model does not exist"));
-        assert_eq!(p.settle(), vec![EngineEvent::new(None, EngineEventKind::TurnEnd)]);
+    }
+
+    #[test]
+    fn a_model_error_is_a_failure_only_once_pi_has_stopped_retrying() {
+        let failed = |id: &str, error: &str| json!({"type": "message", "id": id, "timestamp": "2026-11-30T10:00:00.500Z", "message": {"role": "assistant", "stopReason": "error", "errorMessage": error, "content": []}});
+        let is_failed = |k: &EngineEventKind| matches!(k, EngineEventKind::Failed { .. });
+        let mut p = PiParser::new();
+        assert!(!kinds_of(&mut p, failed("a1", "529 overloaded")).iter().any(is_failed));
+        assert!(kinds_of(&mut p, json!({"type": "context_edit", "id": "e1", "targetId": "a1", "replacement": null})).is_empty());
+        let answered = kinds_of(&mut p, reply("a2", "stop", false));
+        assert!(!answered.iter().any(is_failed) && answered.last() == Some(&EngineEventKind::TurnEnd), "{answered:?}");
+        for (error, kind) in [("401 bad key", FailKind::SignedOut), ("429: slow down", FailKind::Quota), ("404 {\"error\":1}", FailKind::ModelUnknown), ("500 broken", FailKind::Other), ("4010 odd", FailKind::Other), ("refused 401", FailKind::Other)] {
+            kinds_of(&mut p, failed("a3", error));
+            let end = p.settle();
+            assert_eq!(end.iter().map(|e| e.kind.clone()).collect::<Vec<_>>(), [EngineEventKind::Failed { kind, text: error.into() }, EngineEventKind::TurnEnd]);
+            assert_eq!((end[0].uuid.as_deref(), end[0].ts), (Some("a3:failed"), Some(1_796_032_800_500)));
+        }
     }
 
     #[test]
@@ -328,7 +364,7 @@ mod tests {
         let failed = kinds_of(&mut p, reply("a2", "error", true));
         assert!(matches!(&failed[2], EngineEventKind::ToolResult { tool_use_id, is_error: true, .. } if tool_use_id == "c1"));
         assert!(!failed.contains(&EngineEventKind::TurnEnd));
-        assert_eq!(p.settle().len(), 1);
+        assert_eq!(p.settle().len(), 2);
         let running = kinds_of(&mut p, reply("a3", "toolUse", true));
         assert_eq!(running.len(), 2);
     }

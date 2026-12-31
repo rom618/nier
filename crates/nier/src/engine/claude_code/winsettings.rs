@@ -129,7 +129,7 @@ mod tests {
     fn a_windows_secret_is_denied_in_every_spelling() {
         // As `home.join(".local/state/nier/client-token")` gives it on Windows: both separators.
         let secret = PathBuf::from(r"C:\Users\Jo\.local/state/nier/client-token");
-        let rules = secret_deny_rules(&[secret], Some(Path::new(r"c:\users\jo")));
+        let rules = secret_deny_rules(&[secret], Some(Path::new(r"C:\Users\jo")));
         assert_eq!(
             rules,
             [
@@ -140,7 +140,7 @@ mod tests {
                 "Bash(*~/.local/state/nier/client-token*)",
                 "Bash(*$HOME/.local/state/nier/client-token*)",
                 "Bash(*$USERPROFILE/.local/state/nier/client-token*)",
-                r"Bash(*c:\users\jo/.local/state/nier/client-token*)",
+                r"Bash(*C:\Users\jo/.local/state/nier/client-token*)",
                 r"PowerShell(*C:\Users\Jo\.local\state\nier\client-token*)",
                 "PowerShell(*C:/Users/Jo/.local/state/nier/client-token*)",
                 r"PowerShell(*~\.local\state\nier\client-token*)",

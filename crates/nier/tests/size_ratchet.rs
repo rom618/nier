@@ -8,8 +8,8 @@ const MAX_FN_LINES: usize = 80;
 const FILES_OVER: &[(&str, usize)] = &[
     ("services/migrate.rs", 664),
     ("services/reader.rs", 722),
-    ("services/topic_change/mod.rs", 789),
-    ("services/transcripts.rs", 770),
+    ("services/topic_change/mod.rs", 738),
+    ("services/transcripts.rs", 748),
 ];
 
 const FNS_OVER: &[(&str, usize)] = &[
@@ -19,8 +19,8 @@ const FNS_OVER: &[(&str, usize)] = &[
     ("services/migrate.rs:migrate_topic", 81),
     ("services/migrate.rs:run", 91),
     ("services/topic_change/mod.rs:undo", 121),
-    ("services/topic_change/split.rs:apply", 131),
-    ("services/topic_export.rs:export_from", 122),
+    ("services/topic_change/split.rs:apply", 130),
+    ("services/topic_export.rs:export_from", 115),
     ("services/topic_import.rs:import_rows", 183),
 ];
 

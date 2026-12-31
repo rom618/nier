@@ -36,6 +36,14 @@ pub async fn daily(state: &AppState) {
         tracing::warn!(target: "applog", component = "upkeep", step = "engine_costs", "daily upkeep step failed");
         tracing::warn!(error = %e, "old session costs were not deleted");
     }
+    if let Err(e) = crate::services::run_records::ingest::prune(state, now).await {
+        tracing::warn!(target: "applog", component = "upkeep", step = "command_runs", "daily upkeep step failed");
+        tracing::warn!(error = %e, "command record retention failed");
+    }
+    if let Err(e) = crate::services::listeners::prune(state, now).await {
+        tracing::warn!(target: "applog", component = "upkeep", step = "listeners", "daily upkeep step failed");
+        tracing::warn!(error = %e, "listener signal retention failed");
+    }
     crate::services::claude_version::check(state).await;
     if let Err(e) = remove_old_handoffs(state).await {
         tracing::warn!(target: "applog", component = "upkeep", step = "handoffs", "daily upkeep step failed");
@@ -48,7 +56,7 @@ pub async fn remove_old_handoffs(state: &AppState) -> crate::error::ServiceResul
     let mut total = 0;
     for t in crate::db::topics::list_topics(&state.pool).await? {
         let folder = std::path::Path::new(&t.folder);
-        if !folder.starts_with(&state.config.topics_dir) {
+        if !crate::platform::within(folder, &state.config.topics_dir) {
             continue;
         }
         match crate::services::bootstrap::remove_folder_level_handoffs(folder) {

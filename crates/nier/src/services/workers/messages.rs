@@ -1,3 +1,4 @@
+use crate::util::said::shown;
 use crate::AppState;
 use crate::db::{now_ms, topics as topics_q};
 use crate::error::{ServiceError, ServiceResult};
@@ -66,8 +67,8 @@ pub async fn deliver_text(state: &AppState, thread_id: i64, text: &str) -> Servi
 pub async fn accept_message(state: &AppState, thread_id: i64, text: &str, origin: Origin, context: Option<&str>, from_held: bool, client_ids: &[String]) -> ServiceResult<Accepted> {
     let thread = topics_q::get_thread(&state.pool, thread_id).await?.ok_or(ServiceError::NotFound)?;
     match thread.state.as_str() {
-        "done" => return Err(ServiceError::Conflict("thread is done".into())),
-        "paused" => return Err(ServiceError::Conflict("thread is paused".into())),
+        "done" => return Err(ServiceError::Conflict(shown!("thread is done").into())),
+        "paused" => return Err(ServiceError::Conflict(shown!("thread is paused").into())),
         _ => {}
     }
     let outbox = match origin {
@@ -169,7 +170,7 @@ pub async fn post_message(state: &AppState, thread_id: i64, text: &str, now: boo
     let ids: Vec<String> = client_id.map(str::to_string).into_iter().collect();
     if let Some(cid) = client_id {
         if cid.chars().count() > 64 {
-            return Err(ServiceError::BadRequest("client_id is longer than 64 characters".into()));
+            return Err(ServiceError::BadRequest(shown!("client_id is longer than 64 characters").into()));
         }
         if let Some(row) = crate::db::client_ids::event_of(&state.pool, thread_id, cid).await? {
             return Ok(Posted::Sent(EventView::from(row), Vec::new()));

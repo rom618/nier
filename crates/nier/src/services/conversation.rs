@@ -1,3 +1,4 @@
+use crate::util::said::shown;
 use crate::AppState;
 use crate::db::events::{self as q, EventRow, NewEvent};
 pub use crate::db::events::SearchHit;
@@ -54,13 +55,13 @@ pub async fn rewind(state: &AppState, thread_id: i64, event_id: i64, dry_run: bo
     let running_busy = state.busy(thread_id).await;
     let busy = running_busy || state.lanes.busy(thread_id) || crate::db::pending::count_waiting_for_thread(&state.pool, thread_id).await? > 0;
     if busy {
-        return Err(ServiceError::Conflict("the agent is working; rewind when it is idle".into()));
+        return Err(ServiceError::Conflict(shown!("the agent is working; rewind when it is idle").into()));
     }
     if dry_run {
         return Ok(out);
     }
     q::mark_rewound(&state.pool, thread_id, target.seq, now_ms()).await?;
-    append(state, Append { thread_id, kind: "marker", role: "system", body: serde_json::json!({"kind": "rewind", "text": "Rewound to an earlier message"}), internal: false, source_uuid: None, ts: None }).await?;
+    append(state, Append { thread_id, kind: "marker", role: "system", body: serde_json::json!({"kind": "rewind", "text": shown!("Rewound to an earlier message")}), internal: false, source_uuid: None, ts: None }).await?;
     state.restart_after_rewind(thread_id).await?;
     Ok(out)
 }
@@ -95,7 +96,7 @@ pub enum Appended {
 
 pub async fn append_ids(state: &AppState, a: Append, client_ids: &[String]) -> ServiceResult<Appended> {
     let thread = topics::get_thread(&state.pool, a.thread_id).await?.ok_or(ServiceError::NotFound)?;
-    let (body, _) = redact::redact_body(a.kind, &a.body, &redact::live_paths(state));
+    let (body, _) = redact::redact_body(a.kind, &a.body, &redact::live_paths(state).await);
     let body_json = body.to_string();
     let fts = if a.internal { None } else { searchable_text(a.kind, &body) };
     let ts = a.ts.unwrap_or_else(now_ms);
@@ -123,7 +124,7 @@ pub async fn append_ids(state: &AppState, a: Append, client_ids: &[String]) -> S
 }
 
 pub async fn claim_echo(state: &AppState, thread_id: i64, text: &str, uuid: &str) -> ServiceResult<Option<i64>> {
-    let (text, _) = redact::redact("user_text", text.trim(), &redact::live_paths(state));
+    let (text, _) = redact::redact("user_text", text.trim(), &redact::live_paths(state).await);
     let text = text.trim().replace('\t', crate::engine::TAB);
     if let Some(id) = q::with_source_uuid(&state.pool, uuid).await? {
         return Ok(Some(id));
@@ -268,12 +269,12 @@ pub async fn mark_reacted(state: &AppState, thread_id: i64, at: i64) {
     }
 }
 
-pub const WHY_NOT_DELIVERED: &str = "not delivered: the agent never read it";
-pub const WHY_INTERRUPTED_START: &str = "not sent: you interrupted while the agent was starting";
-pub const WHY_INTERRUPTED_BEFORE_READ: &str = "not sent: interrupted before the agent read it";
+pub const WHY_NOT_DELIVERED: &str = shown!("not delivered: the agent never read it");
+pub const WHY_INTERRUPTED_START: &str = shown!("not sent: you interrupted while the agent was starting");
+pub const WHY_INTERRUPTED_BEFORE_READ: &str = shown!("not sent: interrupted before the agent read it");
 pub use crate::engine::DIALOG_OPEN as WHY_DIALOG_OPEN;
-pub const WHY_RESTARTED: &str = "Nier restarted before delivery";
-pub const WHY_HELD_RESENT: &str = "Nier restarted; the held messages will be sent again";
+pub const WHY_RESTARTED: &str = shown!("Nier restarted before delivery");
+pub const WHY_HELD_RESENT: &str = shown!("Nier restarted; the held messages will be sent again");
 
 /// An echo proves the agent read the message: its restart or not-delivered mark goes, and for a joined echo any failed mark does.
 pub async fn confirm_echoed(state: &AppState, thread_id: i64, ids: &[i64], joined: bool) {

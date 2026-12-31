@@ -2,7 +2,7 @@ import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
 import type { SubAgent } from "../api/types";
-import { AgentEntry } from "./AgentRows";
+import { AgentEntry, AgentTable } from "./AgentRows";
 
 const shell = (state: string) => ({ id: "1-sh-a", kind: "shell", desc: "sleep 2; exit 7", state, started: 0, ended: 2000 }) as SubAgent;
 
@@ -39,5 +39,24 @@ describe("an agent in the task panel", () => {
 
   it("adds no word to one that is done", () => {
     expect(agentRow("done")).not.toContain("done \u00b7");
+  });
+});
+
+const answered = (engine: string) => ({ ...agent("done"), model: "large", engine }) as SubAgent;
+const metaOf = (a: SubAgent) => renderToStaticMarkup(createElement(AgentEntry, { node: { a, children: [] }, now: 5000 }));
+
+describe("an agent answered by a plug-in", () => {
+  it("has no separator before its model when no engine is known", () => {
+    expect(metaOf(answered(""))).toContain('<span class="agm">large \u00b7 active');
+  });
+
+  it("names the engine the settings gave", () => {
+    expect(metaOf(answered("agy"))).toContain('<span class="agm">agy \u00b7 large');
+  });
+
+  it("names the engine of a nested row", () => {
+    const table = (engine: string) => renderToStaticMarkup(createElement(AgentTable, { nodes: [{ a: answered(engine), children: [] }], now: 5000 }));
+    expect(table("agy")).toContain("<td>agy \u00b7 large</td>");
+    expect(table("")).toContain("<td>large</td>");
   });
 });

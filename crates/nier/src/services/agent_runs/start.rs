@@ -2,15 +2,16 @@ use super::{Ask, Started, follow, handle_of, room, run_name};
 use crate::AppState;
 use crate::db::agent_runs::{self as q, NewRun, RunRow};
 use crate::db::{now_ms, topics as topics_q};
-use crate::engine::limits::{Parent, ceiling};
+use crate::engine::limits::{CANNOT_GIVE, Parent, ceiling, unlimited};
 use crate::engine::profile::probe::EngineState;
 use crate::engine::profile::{family_of, profile};
-use crate::engine::{Access, EngineKind, FailKind, Limits, Resume, WorkerSpec, fail_kind_of_start, from_app, is_app_message};
+use crate::engine::{Access, EngineError, EngineKind, FailKind, Limits, Resume, WorkerSpec, fail_kind_of_start, from_app, is_app_message};
 use crate::error::{ServiceError, ServiceResult};
 use crate::services::agent_rules::{Need, allowed, need, said};
 use crate::services::message::validate_message;
 use crate::services::topic_files::{Areas, ensure_layout};
 use crate::services::worker_spec::{Notice, effective_model, worker_mode, worker_rules};
+use crate::services::models::Take;
 use crate::services::{folder_trust, models, perm_rules, topic_ops};
 use serde_json::Value;
 use std::path::PathBuf;
@@ -34,19 +35,23 @@ pub(super) fn offered_in(state: &AppState, asking: &Conversation) -> bool {
     asking.topic.kind != "chat" && EngineKind::parse(&asking.engine).is_some_and(|k| state.agent_rules.offer.contains(&k))
 }
 
-pub(super) fn highest(state: &AppState, asking: &Conversation, child: EngineKind) -> ServiceResult<Access> {
-    let parent = match worker_mode(state, &asking.topic, &asking.engine) {
+fn parent_of(state: &AppState, asking: &Conversation) -> Parent {
+    match worker_mode(state, &asking.topic, &asking.engine) {
         (_, Notice::Unchecked) => Parent::Unchecked,
         (_, Notice::AutoOff) | ("auto", Notice::None) => Parent::Auto,
         ("plan", Notice::None) => Parent::Plan,
         (_, Notice::None) => Parent::Asking,
-    };
-    ceiling(parent, child).map_err(ServiceError::Conflict)
+    }
+}
+
+pub(super) async fn highest(state: &AppState, asking: &Conversation, child: EngineKind) -> ServiceResult<Access> {
+    let managed = child == EngineKind::Codex && models::full_only(state, child).await;
+    ceiling(parent_of(state, asking), child, managed).map_err(ServiceError::Conflict)
 }
 
 async fn ready(state: &AppState, engine: EngineKind) -> ServiceResult<()> {
     let label = profile(engine).label;
-    match models::state(state, engine, false).await {
+    match models::state(state, engine, Take::GoodOnly).await {
         EngineState::NotInstalled => Err(ServiceError::Conflict(format!("{label} is not installed on this computer."))),
         EngineState::SignedOut { how } => Err(ServiceError::Conflict(format!("{label} is signed out. The person must sign in: `{how}`."))),
         EngineState::Ready | EngineState::Unknown { .. } => Ok(()),
@@ -55,7 +60,7 @@ async fn ready(state: &AppState, engine: EngineKind) -> ServiceResult<()> {
 
 async fn known_model(state: &AppState, engine: EngineKind, model: &str, effort: Option<&str>) -> ServiceResult<()> {
     let label = profile(engine).label;
-    let list = models::list(state, engine.id(), false).await.map_err(ServiceError::Conflict)?;
+    let list = models::list_to_start(state, engine).await.map_err(ServiceError::Conflict)?;
     let full_claude_id = engine == EngineKind::ClaudeCode && family_of(model) == "claude" && topic_ops::valid_model(model);
     if !full_claude_id && !list.iter().any(|m| m.id == model) {
         let ids: Vec<&str> = list.iter().map(|m| m.id.as_str()).collect();
@@ -68,14 +73,30 @@ async fn known_model(state: &AppState, engine: EngineKind, model: &str, effort: 
     }
 }
 
-fn rights(state: &AppState, ask: &Ask, highest: Access) -> ServiceResult<(Access, bool)> {
+/// Why a level is missing where an engine only runs with its administrator's profile.
+pub(super) fn managed_only(label: &str, only: &str, highest: Access) -> String {
+    let cannot = if highest == Access::Full { "" } else { CANNOT_GIVE };
+    format!("{label} on this computer only runs with its managed profile: {only}{cannot}")
+}
+
+fn rights(state: &AppState, ask: &Ask, highest: Access, full_only: bool) -> ServiceResult<(Access, bool)> {
     let access = ask.access.unwrap_or(highest);
     let label = profile(ask.engine).label;
+    if access != Access::Full && let Some(why) = unlimited(ask.engine) {
+        return Err(ServiceError::Conflict(why));
+    }
+    if full_only && access != Access::Full {
+        return Err(ServiceError::Conflict(managed_only(label, "ask for full", highest)));
+    }
     if access > highest {
         return Err(ServiceError::Conflict(format!("access {} is above what this conversation can give a {label} sub-agent: {}", access.as_str(), highest.as_str())));
     }
-    if access == Access::Work && ask.engine == EngineKind::ClaudeCode {
+    if access == Access::Work && matches!(ask.engine, EngineKind::ClaudeCode | EngineKind::Pi) {
         return Err(ServiceError::Conflict(format!("{label} has no work level: ask for read or full")));
+    }
+    // pi's reading tools reach no network.
+    if ask.network && access != Access::Full && ask.engine == EngineKind::Pi {
+        return Err(ServiceError::Conflict(format!("A {label} sub-agent below full has no network: ask for full")));
     }
     if ask.network && access != Access::Full && !state.agent_rules.network {
         return Err(ServiceError::Conflict("The settings do not allow network for sub-agents.".into()));
@@ -149,11 +170,11 @@ pub async fn start(state: &AppState, thread_id: i64, ask: Ask) -> ServiceResult<
         return Err(ServiceError::BadRequest("title is empty".into()));
     }
     validate_message(&ask.task)?;
-    let highest = highest(state, &asking, ask.engine)?;
+    let highest = highest(state, &asking, ask.engine).await?;
     allowed(&state.agent_rules, ask.engine, &ask.model).map_err(ServiceError::Conflict)?;
     ready(state, ask.engine).await?;
     known_model(state, ask.engine, &ask.model, ask.effort.as_deref()).await?;
-    let (access, network) = rights(state, &ask, highest)?;
+    let (access, network) = rights(state, &ask, highest, models::full_only(state, ask.engine).await)?;
     let cwd = folder(state, &asking, ask.engine, ask.folder.as_deref()).await?;
     let agreed_words = agreement(state, &asking, &ask).await?;
     let run = NewRun {
@@ -182,7 +203,7 @@ pub async fn start(state: &AppState, thread_id: i64, ask: Ask) -> ServiceResult<
 pub(super) async fn still_allowed(state: &AppState, run: &RunRow) -> ServiceResult<()> {
     let asking = conversation(state, run.thread_id).await?;
     let engine = EngineKind::parse(&run.engine).ok_or_else(|| ServiceError::Internal(format!("unknown engine {}", run.engine)))?;
-    let highest = highest(state, &asking, engine)?;
+    let highest = highest(state, &asking, engine).await?;
     if Access::parse(&run.access).is_none_or(|a| a > highest) {
         return Err(ServiceError::Conflict(format!("sub-agent {} has access {}, above what this conversation can give now: {}", run.id, run.access, highest.as_str())));
     }
@@ -203,8 +224,14 @@ pub(super) async fn admit_queued(state: &AppState) -> ServiceResult<()> {
     Ok(())
 }
 
+fn perm_mode<'a>(state: &AppState, topic: &'a topics_q::TopicRow, engine: &str, access: Access) -> &'a str {
+    let mode = worker_mode(state, topic, engine).0;
+    // In plan mode Claude Code swaps the model asked for; a reading child has nothing to plan.
+    if mode == "plan" && access == Access::Read && engine == EngineKind::ClaudeCode.id() { "default" } else { mode }
+}
+
 /// The only builder of a sub-agent's worker: engine, model and effort come from the row.
-async fn spec_of(state: &AppState, run: &RunRow) -> ServiceResult<WorkerSpec> {
+async fn spec_of(state: &AppState, run: &RunRow, follow_up: Option<&str>) -> ServiceResult<WorkerSpec> {
     let asking = conversation(state, run.thread_id).await?;
     let areas = Areas::of(&state.config, asking.topic.id, &asking.topic.folder);
     ensure_layout(&areas).map_err(|e| ServiceError::Internal(format!("the topic folders were not made: {e}")))?;
@@ -215,26 +242,32 @@ async fn spec_of(state: &AppState, run: &RunRow) -> ServiceResult<WorkerSpec> {
         Access::Work => vec![cwd.clone()],
         Access::Read | Access::Full => Vec::new(),
     };
-    // A token that opens nothing: Nier's hook refuses what a sub-agent would ask.
-    let env = if state.engine.has(&run.engine, "permission_hold") { vec![("NIER_WORKER_TOKEN".to_string(), crate::services::auth::random_token())] } else { Vec::new() };
+    // Its status line's cost is all this token gives: Nier's hook refuses what a sub-agent would ask.
+    let mut env = Vec::new();
+    if state.engine.has(&run.engine, "permission_hold") {
+        let token = crate::services::auth::random_token();
+        q::set_token(&state.pool, run.id, &crate::services::workers::token_hash(&token)).await?;
+        env.push(("NIER_WORKER_TOKEN".to_string(), token));
+    }
     let repos = folder_trust::repos_for_worker(state, &run.engine).await;
     let resume = run.session_id.clone().map(|session| Resume { session, fork: false });
+    let managed = run.engine == EngineKind::Codex.id() && access == Access::Full && parent_of(state, &asking) != Parent::Unchecked;
     Ok(WorkerSpec {
         name: run_name(&run.engine, run.id),
         cwd,
         model: run.model.clone(),
         effort: run.effort.clone(),
-        perm_mode: worker_mode(state, &asking.topic, &run.engine).0.to_string(),
+        perm_mode: perm_mode(state, &asking.topic, &run.engine, access).to_string(),
         env,
         settings_dir: state.config.workers_dir.join(format!("sub-{}", run.id)),
-        bootstrap: resume.is_none().then(|| from_app(&run.prompt)),
+        bootstrap: follow_up.map(from_app).or_else(|| resume.is_none().then(|| from_app(&run.prompt))),
         rules: worker_rules(&state.config)?,
         extra_dirs: std::iter::once(areas.scratch).chain(repos).collect(),
         allow_rules: perm_rules::allow_list(state, asking.topic.id).await?,
         resume,
         ephemeral: false,
         confine: None,
-        limits: Some(Limits { access, network: run.network, writable, deny_read: state.config.secret_files().into() }),
+        limits: Some(Limits { access, network: run.network, writable, deny_read: state.config.secret_files().into(), managed }),
     })
 }
 
@@ -252,8 +285,13 @@ fn start_failed(e: impl std::fmt::Display) -> (FailKind, String) {
 async fn launched(state: &AppState, id: i64, follow_up: Option<String>) -> Result<(), (FailKind, String)> {
     let run = q::get(&state.pool, id).await.map_err(start_failed)?.ok_or_else(|| start_failed("its row is gone"))?;
     folder_trust::check_worker_start(state, &run.engine).await.map_err(start_failed)?;
-    let spec = spec_of(state, &run).await.map_err(start_failed)?;
-    let handle = state.engine.start(spec).await.map_err(|e| (fail_kind_of_start(&e), e.to_string()))?;
+    // Such an engine takes its first message as it starts: one typed while it starts is lost.
+    let (first, later) = if state.engine.has(&run.engine, "first_message") { (follow_up, None) } else { (None, follow_up) };
+    let spec = spec_of(state, &run, first.as_deref()).await.map_err(start_failed)?;
+    let handle = state.engine.start(spec).await.map_err(|e| {
+        let busy = if matches!(e, EngineError::StartBlocked) { "; the computer may be busy, try again" } else { "" };
+        (fail_kind_of_start(&e), format!("{e}{busy}"))
+    })?;
     if q::get(&state.pool, id).await.map_err(start_failed)?.is_none_or(|r| r.state != "running") {
         follow::finish_process(state, id, &handle_of(&run)).await;
         return Ok(());
@@ -263,7 +301,7 @@ async fn launched(state: &AppState, id: i64, follow_up: Option<String>) -> Resul
     q::set_applied(&state.pool, id, applied.managed_profile.as_deref(), applied.network).await.map_err(start_failed)?;
     follow::remember_session(state, id, &handle).await;
     follow::spawn(state.clone(), id, handle.clone(), events);
-    if let Some(text) = follow_up {
+    if let Some(text) = later {
         state.engine.send(&handle, &from_app(&text)).await.map_err(start_failed)?;
     }
     Ok(())

@@ -1,15 +1,17 @@
 import type { AccountUsage, EngineUsage, LimitWindow, OutAccount, PoolFamily, UsageView } from "../api/types";
-import { familyOf } from "./pool";
+import { type PlainKey, t, known, told } from "../lang";
+import { dateTimeText } from "./format";
+import { familyOf, poolWhy } from "./pool";
 
 export function relative(ms: number): string {
   const mins = Math.floor(Math.max(0, ms) / 60_000);
-  if (mins >= 1440) return `${Math.floor(mins / 1440)}d ${Math.floor((mins % 1440) / 60)}h`;
-  return mins >= 60 ? `${Math.floor(mins / 60)}h ${mins % 60}m` : `${mins}m`;
+  if (mins >= 1440) return t("{d}d {h}h", { d: Math.floor(mins / 1440), h: Math.floor((mins % 1440) / 60) });
+  return mins >= 60 ? t("{h}h {m}m", { h: Math.floor(mins / 60), m: mins % 60 }) : t("{m}m", { m: mins });
 }
 
 export function when(ms: number, now: number): string {
   const sameDay = new Date(ms).toDateString() === new Date(now).toDateString();
-  return new Date(ms).toLocaleString(undefined, { ...(!sameDay && { weekday: "short" }), hour: "2-digit", minute: "2-digit" });
+  return dateTimeText(ms, { ...(!sameDay && { weekday: "short" }), hour: "2-digit", minute: "2-digit" });
 }
 
 export const poolFamilies = (usage: UsageView): PoolFamily[] => usage.engines.flatMap((e) => (e.pool ? [e.pool] : []));
@@ -25,7 +27,7 @@ export function shownEngines(list: EngineUsage[], current: string | undefined): 
   return shown.length ? shown : list.slice(0, 1);
 }
 
-const STATE_WORDS: Record<AccountUsage["state"]["kind"], string> = {
+const STATE_WORDS: Record<AccountUsage["state"]["kind"], PlainKey> = {
   read: "not read yet",
   waiting: "not read yet",
   signed_out: "signed out",
@@ -38,18 +40,18 @@ const STATE_WORDS: Record<AccountUsage["state"]["kind"], string> = {
 /** Why a plain sign-in cannot serve: it is the engine's only account, so the engine is named instead of an account. */
 const ownOut = (e: EngineUsage) => (e.from === "sign_in" ? e.out[0] : undefined);
 
-export const NOTHING_LEFT = "0% left";
+export const nothingLeft = () => t("{n}% left", { n: 0 });
 
 export function figure(e: EngineUsage): string {
   if (e.none_available) {
     const kind = ownOut(e)?.reason.kind;
-    if (kind) return kind === "signed_out" ? "signed out" : "limit reached";
+    if (kind) return kind === "signed_out" ? t("signed out") : t("limit reached");
     const spent = e.out.flatMap((o) => (o.reason.kind === "limit" ? [o.reason.window] : []));
-    if (!spent.length || spent.length < e.out.length) return "no account";
-    return spent.every((w) => w === "7d") ? NOTHING_LEFT : "limit reached";
+    if (!spent.length || spent.length < e.out.length) return t("no account");
+    return spent.every((w) => w === "7d") ? nothingLeft() : t("limit reached");
   }
-  if (e.left_pct !== null) return `${Math.round(e.left_pct)}% left`;
-  return e.accounts[0] ? STATE_WORDS[e.accounts[0].state.kind] : "not read yet";
+  if (e.left_pct !== null) return t("{n}% left", { n: Math.round(e.left_pct) });
+  return t(e.accounts[0] ? STATE_WORDS[e.accounts[0].state.kind] : "not read yet");
 }
 
 export function tone(e: Pick<EngineUsage, "status" | "none_available">): "" | "amber" | "red" {
@@ -59,7 +61,8 @@ export function tone(e: Pick<EngineUsage, "status" | "none_available">): "" | "a
 
 export const offCount = (e: EngineUsage) => (e.none_available ? 0 : e.out.length);
 
-const WINDOW_NAMES: Record<string, string> = { "5h": "5 h", "7d": "week" };
+const WINDOW_NAMES: Record<string, PlainKey> = { "5h": "5 h", "7d": "week" };
+const windowName = (key: string) => (key in WINDOW_NAMES ? t(WINDOW_NAMES[key]) : key);
 
 export const stands = (w: LimitWindow, now: number) => w.resets_at === null || w.resets_at > now;
 
@@ -79,27 +82,27 @@ export function fiveHoursLeft(e: EngineUsage, active: string | null, now: number
 }
 
 export function outWords(o: OutAccount, now: number): string {
-  if (o.reason.kind === "signed_out") return `signed out: run \`${o.reason.how}\``;
-  if (o.reason.kind === "not_serving") return "not serving: the usage service does not list it among its live accounts, check it there";
-  const limit = `${o.reason.window === "5h" ? "5-hour" : "weekly"} limit reached`;
-  return o.until === null ? limit : `${limit}, resets ${when(o.until, now)}`;
+  if (o.reason.kind === "signed_out") return t("signed out: run `{how}`", { how: o.reason.how });
+  if (o.reason.kind === "not_serving") return t("not serving: the usage service does not list it among its live accounts, check it there");
+  const limit = o.reason.window === "5h" ? t("5-hour limit reached") : t("weekly limit reached");
+  return o.until === null ? limit : t("{limit}, resets {when}", { limit, when: when(o.until, now) });
 }
 
 function outShort(o: OutAccount, now: number): string {
-  if (o.reason.kind === "signed_out") return "is signed out";
-  if (o.reason.kind === "not_serving") return "is not serving";
-  return o.until === null ? "is at its limit" : `resets at ${when(o.until, now)}`;
+  if (o.reason.kind === "signed_out") return t("is signed out");
+  if (o.reason.kind === "not_serving") return t("is not serving");
+  return o.until === null ? t("is at its limit") : t("resets at {when}", { when: when(o.until, now) });
 }
 
 /** What the conversation says when its engine has no account to answer with; the message can still be sent. */
 export function noAccountLine(e: EngineUsage | undefined, now: number): string | null {
   if (!e?.none_available) return null;
   const own = ownOut(e);
-  if (own?.reason.kind === "signed_out") return `${e.label} is signed out: run \`${own.reason.how}\``;
-  if (own?.reason.kind === "limit") return `${e.label}'s limit is reached${own.until === null ? "" : `, it resets at ${when(own.until, now)}`}`;
-  const who = e.out.map((o) => `${o.name ?? "this sign-in"} ${outShort(o, now)}`).join(", ");
-  const why = who || (e.pool ? e.pool.why : e.why);
-  return `No ${e.label} account is available${why ? `: ${why}` : ""}`;
+  if (own?.reason.kind === "signed_out") return t("{engine} is signed out: run `{how}`", { engine: e.label, how: own.reason.how });
+  if (own?.reason.kind === "limit") return own.until === null ? t("{engine}'s limit is reached", { engine: e.label }) : t("{engine}'s limit is reached, it resets at {when}", { engine: e.label, when: when(own.until, now) });
+  const who = e.out.map((o) => `${o.name ?? t("this sign-in")} ${outShort(o, now)}`).join(", ");
+  const why = who || (e.pool ? poolWhy(e.pool.why ?? "") : told(e.why_said, known(e.why ?? "")));
+  return why ? t("No {engine} account is available: {why}", { engine: e.label, why }) : t("No {engine} account is available", { engine: e.label });
 }
 
 const OLD_MS = 15 * 60_000;
@@ -108,10 +111,10 @@ const OLD_MS = 15 * 60_000;
 export function accountNotes(e: EngineUsage, a: AccountUsage, now: number): string[] {
   const out = e.out.find((o) => o.name === a.name);
   if (out) return [outWords(out, now)];
-  if (a.state.kind === "failed") return [`could not be read: ${a.state.message.split("\n")[0]}`];
-  if (a.state.kind !== "read") return [e.accounts.length === 1 && e.why ? e.why : STATE_WORDS[a.state.kind]];
-  if (a.windows.length === 0) return [e.why ?? "no limit was read"];
+  if (a.state.kind === "failed") return [t("could not be read: {error}", { error: a.state.message.split("\n")[0] })];
+  if (a.state.kind !== "read") return [e.accounts.length === 1 && e.why ? told(e.why_said, known(e.why)) : t(STATE_WORDS[a.state.kind])];
+  if (a.windows.length === 0) return [e.why ? told(e.why_said, known(e.why)) : t("no limit was read")];
   if (e.from !== "sign_in") return [];
-  const past = a.windows.filter((w) => !stands(w, now)).map((w) => `${WINDOW_NAMES[w.key] ?? w.key} reset at ${when(w.resets_at!, now)}, not read since`);
-  return a.read_at !== null && now - a.read_at > OLD_MS ? [...past, `read at ${when(a.read_at, now)}`] : past;
+  const past = a.windows.filter((w) => !stands(w, now)).map((w) => t("{window} reset at {when}, not read since", { window: windowName(w.key), when: when(w.resets_at!, now) }));
+  return a.read_at !== null && now - a.read_at > OLD_MS ? [...past, t("read at {when}", { when: when(a.read_at, now) })] : past;
 }

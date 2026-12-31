@@ -61,6 +61,12 @@ async fn setup_with(settings: Value) -> Run {
         seed(&env, key, &["gpt-example"]).await;
     }
     seed(&env, "claude-code probe", &["sonnet", "opus"]).await;
+    for key in ["pi", "pi probe"] {
+        seed(&env, key, &["prov/model-a"]).await;
+    }
+    for key in ["agy", "agy probe"] {
+        seed(&env, key, &["gemini-example"]).await;
+    }
     let thread = env.new_thread("job").await;
     Run { env, memory, thread }
 }
@@ -75,6 +81,14 @@ fn codex() -> Ask {
 
 fn claude() -> Ask {
     Ask { engine: EngineKind::ClaudeCode, model: "sonnet".into(), effort: None, ..codex() }
+}
+
+fn pi() -> Ask {
+    Ask { engine: EngineKind::Pi, model: "prov/model-a".into(), effort: None, ..codex() }
+}
+
+fn agy(access: Option<Access>) -> Ask {
+    Ask { engine: EngineKind::Agy, model: "gemini-example".into(), effort: None, access, ..codex() }
 }
 
 fn refusal(result: Result<Started, ServiceError>) -> String {
@@ -164,7 +178,7 @@ async fn the_engine_is_given_the_rows_model_and_limits_and_no_agent_key() {
     assert_eq!(limits.writable.len(), 2);
     assert_eq!(limits.writable[0], folder);
     assert_eq!(limits.deny_read, run.env.state.config.secret_files());
-    assert_eq!(limits.deny_read.len(), 3);
+    assert_eq!(limits.deny_read.len(), 5);
 
     let (_, name) = run.working(claude()).await;
     let spec = run.env.engine.spec(&name).unwrap();
@@ -203,6 +217,33 @@ async fn a_message_reaches_a_run_at_work_and_takes_a_fresh_result_back_to_work()
 }
 
 #[tokio::test]
+async fn a_message_to_a_run_just_finished_needs_what_the_conversation_may_still_give() {
+    let mut run = setup().await;
+    run.env.state.runs = Arc::new(Shared::new(run.memory.clone(), Duration::from_secs(60)));
+    let (id, name) = run.working(codex()).await;
+    run.answer(&name, "done");
+    run.reaches(id, "done").await;
+    run.mode("plan").await;
+    let why = agent_runs::send(&run.env.state, run.thread, id, "write it").await.unwrap_err().to_string();
+    assert!(why.contains("access work, above what this conversation can give now: read"), "{why}");
+    assert!(run.alive(&name).await);
+    assert_eq!((run.row(id).await.state.as_str(), run.env.engine.sent(&name).len()), ("done", 1));
+}
+
+#[tokio::test]
+async fn a_turn_ending_while_the_engine_holds_a_message_does_not_end_the_run() {
+    let run = setup().await;
+    let (id, name) = run.working(codex()).await;
+    run.env.engine.set_working(true);
+    run.answer(&name, "the first answer");
+    tokio::time::sleep(LINGER * 2).await;
+    assert_eq!((run.row(id).await.state.as_str(), run.alive(&name).await), ("running", true));
+    run.env.engine.set_working(false);
+    run.answer(&name, "the second answer");
+    run.reaches(id, "done").await;
+}
+
+#[tokio::test]
 async fn a_finished_run_whose_process_is_gone_continues_its_own_session() {
     let run = setup().await;
     let (id, name) = run.working(codex()).await;
@@ -215,6 +256,33 @@ async fn a_finished_run_whose_process_is_gone_continues_its_own_session() {
     assert_eq!((spec.resume.unwrap().session, spec.bootstrap), (format!("session-{name}"), None));
     assert_eq!(run.env.wait_sent(&name, 1).await, [nier::engine::from_app("more")]);
     assert_eq!(run.row(id).await.state, "running");
+}
+
+#[tokio::test]
+async fn an_engine_that_takes_its_first_message_as_it_starts_is_given_the_follow_up_there_once() {
+    let run = setup().await;
+    let (id, name) = run.working(pi()).await;
+    let limits = run.env.engine.spec(&name).unwrap().limits.unwrap();
+    assert_eq!((limits.access, limits.writable), (Access::Read, Vec::new()));
+    run.answer(&name, "one");
+    run.reaches(id, "done").await;
+    wait_for("the process being stopped", async || !run.alive(&name).await).await;
+    agent_runs::send(&run.env.state, run.thread, id, "more").await.unwrap();
+    wait_for("the engine resuming", async || run.env.engine.spec(&name).is_some_and(|s| s.resume.is_some())).await;
+    wait_for("the run being started", async || !run.env.state.runs.is_starting(id)).await;
+    let spec = run.env.engine.spec(&name).unwrap();
+    assert_eq!((spec.resume.unwrap().session, spec.bootstrap), (format!("session-{name}"), Some(nier::engine::from_app("more"))));
+    assert_eq!(run.env.engine.sent(&name), [nier::engine::from_app("more")]);
+}
+
+#[tokio::test]
+async fn a_pi_sub_agent_with_full_access_is_given_no_work_level_and_keeps_the_network() {
+    let run = setup().await;
+    run.sql("UPDATE threads SET engine = 'codex'").await;
+    let why = refusal(agent_runs::start(&run.env.state, run.thread, Ask { access: Some(Access::Work), ..pi() }).await);
+    assert!(why.contains("pi has no work level: ask for read or full"), "{why}");
+    let started = run.start(pi()).await;
+    assert_eq!((started.access, started.network), (Access::Full, true));
 }
 
 #[tokio::test]
@@ -405,7 +473,10 @@ async fn what_the_conversation_may_not_give_is_refused_before_any_process() {
         (Ask { access: Some(Access::Full), ..codex() }, "above"),
         (Ask { access: Some(Access::Work), ..claude() }, "no work level"),
         (Ask { network: true, ..codex() }, "network"),
-        (Ask { engine: EngineKind::Pi, model: "m".into(), effort: None, ..codex() }, "pi cannot run as a sub-agent yet"),
+        (agy(None), "Antigravity cannot be limited: ask for full, which this conversation cannot give"),
+        (agy(Some(Access::Read)), "Antigravity cannot be limited: ask for full, which this conversation cannot give"),
+        (Ask { access: Some(Access::Work), ..pi() }, "above"),
+        (Ask { network: true, ..pi() }, "A pi sub-agent below full has no network: ask for full"),
         (Ask { model: "gpt-other".into(), ..codex() }, "gpt-other is not in Codex's list: gpt-example"),
         (Ask { effort: Some("huge".into()), ..codex() }, "huge"),
         (Ask { title: "  ".into(), ..codex() }, "title"),
@@ -420,16 +491,6 @@ async fn what_the_conversation_may_not_give_is_refused_before_any_process() {
     run.no_process();
     assert!(q::of_thread(&run.env.state.pool, run.thread).await.unwrap().is_empty());
     assert_eq!(run.start(claude()).await.access, Access::Read);
-}
-
-#[tokio::test]
-async fn a_signed_out_or_missing_engine_is_said_so() {
-    let run = setup().await;
-    for (state, said) in [(EngineState::NotInstalled, "Codex is not installed on this computer."), (EngineState::SignedOut { how: "codex login".into() }, "Codex is signed out. The person must sign in: `codex login`.")] {
-        let answer = Answer { state, models: Err("none".into()), full_only: false };
-        run.env.state.models.lock().await.insert("codex probe".into(), Arc::new(tokio::sync::Mutex::new(Some((Instant::now(), answer)))));
-        assert_eq!(refusal(agent_runs::start(&run.env.state, run.thread, codex()).await), said);
-    }
 }
 
 #[tokio::test]
@@ -606,7 +667,7 @@ async fn words_in_a_result_are_never_the_persons_agreement() {
 }
 
 #[tokio::test]
-async fn a_run_stopped_by_the_person_is_said_so_and_a_failed_one_gives_its_reason() {
+async fn a_stopped_run_is_said_so_and_a_failed_one_gives_its_reason() {
     let run = setup().await;
     let (stopped, _) = run.working(codex()).await;
     agent_runs::stop(&run.env.state, run.thread, stopped).await.unwrap();
@@ -616,7 +677,7 @@ async fn a_run_stopped_by_the_person_is_said_so_and_a_failed_one_gives_its_reaso
     run.env.engine.set_silent(false);
     agent_runs::tick(&run.env.state).await;
     let results = run.results().await;
-    assert!(results[0].contains("stopped by the person") && results[0].contains("failed (quota): no quota left"), "{results:?}");
+    assert!(results[0].contains("): stopped") && !results[0].contains("stopped by the person") && results[0].contains("failed (quota): no quota left"), "{results:?}");
 }
 
 impl Run {
@@ -744,4 +805,127 @@ async fn what_codex_says_of_its_limits_to_a_run_is_kept_and_is_no_step_of_the_ru
     let pool = &run.env.state.pool;
     wait_for("the week being kept", async || nier::db::limits::read(pool, "codex").await.unwrap().iter().any(|w| w.window_key == "7d" && w.used_pct == 41.0)).await;
     assert!(q::events(pool, id).await.unwrap().iter().all(|e| !matches!(e.kind, EngineEventKind::Limits { .. })));
+}
+
+/// A `codex app-server` that answers a probe: `account` is what it says of the signed-in account.
+#[cfg(unix)]
+fn probed_codex(dir: &std::path::Path, account: &str) -> String {
+    let body = format!(
+        r#"while read -r line; do
+  case "$line" in
+    *'"method":"initialize"'*) echo '{{"id":1,"result":{{}}}}' ;;
+    *'"method":"account/read"'*) echo '{{"id":2,"result":{{"account":{account},"requiresOpenaiAuth":true}}}}' ;;
+    *'"method":"model/list"'*) echo '{{"id":3,"result":{{"data":[{{"model":"gpt-example"}}]}}}}' ;;
+    *'"method":"configRequirements/read"'*) echo '{{"id":100,"result":{{"requirements":null}}}}' ;;
+  esac
+done"#
+    );
+    common::fake_program(dir, "codex", &body).display().to_string()
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn a_signed_out_or_missing_engine_is_said_so() {
+    let programs = tempfile::tempdir().unwrap();
+    let missing = programs.path().join("none").display().to_string();
+    let signed_out = probed_codex(programs.path(), "null");
+    for (codex_bin, said) in [(missing, "Codex is not installed on this computer."), (signed_out, "Codex is signed out. The person must sign in: `codex login`.")] {
+        let env = env_with(|c| c.codex_bin = codex_bin).await;
+        let thread = env.new_thread("job").await;
+        assert_eq!(refusal(agent_runs::start(&env.state, thread, codex()).await), said);
+    }
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn an_engine_signed_in_since_a_stored_refusal_starts_at_the_first_call() {
+    let programs = tempfile::tempdir().unwrap();
+    let fake = probed_codex(programs.path(), r#"{"type":"apiKey"}"#);
+    let mut env = env_with(|c| {
+        c.codex_bin = fake;
+        c.models_command = None;
+    })
+    .await;
+    env.state.agent_rules = Arc::new(agent_rules::parse(r#"{"settings": {"subagents.ask": "never"}}"#).unwrap());
+    let refused = Answer { state: EngineState::SignedOut { how: "codex login".into() }, models: Err("signed out".into()), full_only: false };
+    env.state.models.lock().await.insert("codex probe".into(), Arc::new(tokio::sync::Mutex::new(Some((Instant::now(), refused)))));
+    seed(&env, "claude-code probe", &["sonnet"]).await;
+    let thread = env.new_thread("job").await;
+    let kept = nier::services::models::list(&env.state, "codex", nier::services::models::Take::Cached).await;
+    assert_eq!(kept, Err("signed out".to_string()), "a menu keeps a stored failure");
+    agent_runs::start(&env.state, thread, codex()).await.unwrap();
+}
+
+#[tokio::test]
+async fn a_reading_claude_child_of_a_plan_conversation_is_not_put_in_plan_mode() {
+    let run = setup().await;
+    run.mode("plan").await;
+    let (_, name) = run.working(claude()).await;
+    let spec = run.env.engine.spec(&name).unwrap();
+    assert_eq!((spec.limits.unwrap().access, spec.perm_mode.as_str()), (Access::Read, "default"));
+}
+
+#[tokio::test]
+async fn codex_on_its_managed_profile_is_refused_below_full_before_any_process() {
+    let run = setup().await;
+    run.env.state.models.lock().await["codex probe"].lock().await.as_mut().unwrap().1.full_only = true;
+    let said = "Codex on this computer only runs with its managed profile: ask for full";
+    for mode in ["default", "plan"] {
+        run.mode(mode).await;
+        let why = refusal(agent_runs::start(&run.env.state, run.thread, codex()).await);
+        assert!(why.ends_with(&format!("{said}, which this conversation cannot give")), "{why}");
+    }
+    run.no_process();
+    run.mode("auto").await;
+    let why = refusal(agent_runs::start(&run.env.state, run.thread, Ask { access: Some(Access::Read), ..codex() }).await);
+    assert!(why.ends_with(said), "{why}");
+    run.no_process();
+    let (id, name) = run.working(codex()).await;
+    let limits = run.env.engine.spec(&name).unwrap().limits.unwrap();
+    assert_eq!((run.row(id).await.access.as_str(), limits.access, limits.managed), ("full", Access::Full, true));
+    run.sql("UPDATE threads SET engine = 'codex'").await;
+    let (_, name) = run.working(codex()).await;
+    let limits = run.env.engine.spec(&name).unwrap().limits.unwrap();
+    assert_eq!((limits.access, limits.managed), (Access::Full, false));
+}
+
+#[tokio::test]
+async fn a_full_codex_run_of_an_automatic_conversation_takes_no_message_once_it_asks() {
+    let mut run = setup().await;
+    run.env.state.runs = Arc::new(Shared::new(run.memory.clone(), Duration::from_secs(60)));
+    run.env.state.models.lock().await["codex probe"].lock().await.as_mut().unwrap().1.full_only = true;
+    let (id, name) = run.working(codex()).await;
+    run.answer(&name, "done");
+    run.reaches(id, "done").await;
+    run.mode("default").await;
+    let why = agent_runs::send(&run.env.state, run.thread, id, "write it").await.unwrap_err().to_string();
+    assert!(why.contains("access full, above what this conversation can give now: read"), "{why}");
+    assert_eq!((run.row(id).await.state.as_str(), run.env.engine.sent(&name).len()), ("done", 1));
+}
+
+#[tokio::test]
+async fn an_antigravity_child_is_full_or_nothing() {
+    let run = setup().await;
+    run.sql("UPDATE threads SET engine = 'codex'").await;
+    let why = refusal(agent_runs::start(&run.env.state, run.thread, agy(Some(Access::Work))).await);
+    assert!(why.ends_with("Antigravity cannot be limited: ask for full"), "{why}");
+    run.no_process();
+    let (id, name) = run.working(agy(None)).await;
+    let limits = run.env.engine.spec(&name).unwrap().limits.unwrap();
+    assert_eq!((limits.access, limits.network), (Access::Full, true));
+    run.answer(&name, "done");
+    run.reaches(id, "done").await;
+    wait_for("the process being stopped", async || !run.alive(&name).await).await;
+    run.sql("UPDATE threads SET engine = 'claude-code'").await;
+    let why = agent_runs::send(&run.env.state, run.thread, id, "more").await.unwrap_err().to_string();
+    assert!(why.ends_with("Antigravity cannot be limited: ask for full, which this conversation cannot give"), "{why}");
+}
+
+#[tokio::test]
+async fn a_blocked_start_of_a_sub_agent_says_the_computer_may_be_busy() {
+    let run = setup().await;
+    run.env.engine.set_block_start(true);
+    let started = run.start(codex()).await;
+    let row = run.reaches(started.id, "failed").await;
+    assert_eq!(row.fail_text.as_deref(), Some("worker produced no transcript (trust dialog or crash); the computer may be busy, try again"));
 }

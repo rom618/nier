@@ -2,6 +2,7 @@ import { type SideTab, parseSideViews, withSideView } from "../../logic/sideView
 import * as api from "../../api/client";
 import { getState, loadLocal, saveLocal, set } from "../store";
 import { fail, toast } from "./nav";
+import { t } from "../../lang";
 
 export interface SideSlice {
   side: { thread: number; question: string; answer?: string; error?: string } | null;
@@ -51,6 +52,6 @@ export async function stopAgent(id: string) {
   try {
     await api.stopSubAgent(id);
   } catch (e) {
-    toast(`Not stopped: ${fail(e)}`);
+    toast(t("Not stopped: {error}", { error: fail(e) }));
   }
 }

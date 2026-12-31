@@ -6,6 +6,7 @@ import { ageStr, minutesSince } from "../logic/format";
 import { openFile, openOnDesktop } from "../store/actions";
 import { useFilesStamp } from "../store/selectors";
 import { Btn, LinkBtn } from "./Primitives";
+import { t } from "../lang";
 
 type Lists = Partial<Record<FolderDir, FileEntry[]>>;
 
@@ -21,16 +22,16 @@ function Row({ topic, e, now }: { topic: number; e: FileEntry; now: number }) {
         {baseName(e.path)}
       </button>
       {notBackedUp(e) && (
-        <span className="nbk" title="Not backed up">
-          not backed up
+        <span className="nbk" title={t("Not backed up")}>
+          {t("not backed up")}
         </span>
       )}
       <span className="age" title={fmtSize(e.size)}>
         {ageStr(minutesSince(e.mtime, now))}
       </span>
       {previewable && (
-        <LinkBtn aria-label={`Open ${baseName(e.path)} on desktop`} data-topic={topic} onClick={() => openOnDesktop(topic, e.path)}>
-          Open
+        <LinkBtn aria-label={t("Open {name} on desktop", { name: baseName(e.path) })} data-topic={topic} onClick={() => openOnDesktop(topic, e.path)}>
+          {t("Open")}
         </LinkBtn>
       )}
     </li>
@@ -83,7 +84,7 @@ export function FilesPanel({ topic }: { topic: number }) {
     const clash: { name: string; data: ArrayBuffer }[] = [];
     for (const f of files) {
       if (!validUploadName(f.name)) {
-        setNote(`${f.name}: name not allowed`);
+        setNote(t("{name}: name not allowed", { name: f.name }));
         continue;
       }
       const data = await f.arrayBuffer();
@@ -123,17 +124,17 @@ export function FilesPanel({ topic }: { topic: number }) {
             <Row key={e.path} topic={topic} e={e} now={now} />
           ))}
         </ul>
-        {list && !list.length && <div className="swg">Empty</div>}
+        {list && !list.length && <div className="swg">{t("Empty")}</div>}
       </div>
     );
   };
 
   return (
     <div className="files" id="filesPanel">
-      {section("outputs", "Outputs")}
+      {section("outputs", t("Outputs##folder"))}
       {section(
         "in",
-        "In",
+        t("In##folder"),
         <div
           className={`fdrop${drag ? " over" : ""}`}
           id="fileDrop"
@@ -149,9 +150,9 @@ export function FilesPanel({ topic }: { topic: number }) {
             if (files.length) void upload(files);
           }}
         >
-          <span>{busy ? "Uploading" : "Drop files here"}</span>
+          <span>{busy ? t("Uploading") : t("Drop files here")}</span>
           <Btn small data-act="pick-files" onClick={() => picker.current?.click()}>
-            Choose files
+            {t("Choose files")}
           </Btn>
           <input
             ref={picker}
@@ -169,11 +170,11 @@ export function FilesPanel({ topic }: { topic: number }) {
       )}
       {conflict.map((c) => (
         <div className="fconf" key={c.name}>
-          <span>{c.name} exists</span>
+          <span>{t("{name} exists", { name: c.name })}</span>
           <LinkBtn data-act="replace" onClick={() => void replace(c)}>
-            Replace
+            {t("Replace")}
           </LinkBtn>
-          <LinkBtn onClick={() => setConflict((x) => x.filter((y) => y.name !== c.name))}>Keep</LinkBtn>
+          <LinkBtn onClick={() => setConflict((x) => x.filter((y) => y.name !== c.name))}>{t("Keep")}</LinkBtn>
         </div>
       ))}
       {note && <p className="note bad">{note}</p>}
@@ -182,7 +183,7 @@ export function FilesPanel({ topic }: { topic: number }) {
         open={workOpen}
         onToggle={(e) => setWorkOpen((e.currentTarget as HTMLDetailsElement).open)}
       >
-        <summary>Work</summary>
+        <summary>{t("Work##folder")}</summary>
         {workOpen && section("work", "")}
       </details>
     </div>

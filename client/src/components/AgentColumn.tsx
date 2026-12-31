@@ -13,6 +13,8 @@ import { FilesPanel } from "./FilesPanel";
 import { IconLeft } from "./Icon";
 import { IconBtn, Ind, useMobile, useNow } from "./Primitives";
 import { TaskSection } from "./TaskList";
+import { t } from "../lang";
+import { T } from "../lang/T";
 
 export const useThreadAgents = useCurrentAgents;
 
@@ -32,14 +34,14 @@ function AgentList({ agents, now }: { agents: SubAgent[]; now: number }) {
   const done = shellsFirst(roots.filter((n) => !runs(n)));
   return (
     <>
-      <div className="swg bgh">Background</div>
+      <div className="swg bgh">{t("Background")}</div>
       {running.map((n) => (
         <AgentEntry key={n.a.id} node={n} now={now} />
       ))}
-      {!running.length && <div className="swg">Nothing running</div>}
+      {!running.length && <div className="swg">{t("Nothing running")}</div>}
       {done.length > 0 && (
         <details className="agdone">
-          <summary>Finished ({done.length})</summary>
+          <summary>{t("Finished ({n})", { n: done.length })}</summary>
           {done.map((n) => (
             <AgentEntry key={n.a.id} node={n} now={now} />
           ))}
@@ -57,20 +59,20 @@ export function AgentColumn() {
   const tab = useSideView();
   const cur = useCurrent();
   return (
-    <aside className="agcol" id="agcol" aria-label="Tasks and background">
+    <aside className="agcol" id="agcol" aria-label={t("Tasks and background")}>
       <div className="agin" hidden={!open}>
         <div className="agtop2">
-          <div className="seg stabs" role="group" aria-label="Side column">
+          <div className="seg stabs" role="group" aria-label={t("Side column")}>
             <button id="tabAgents" aria-pressed={tab === "agents"} onClick={() => showSide("agents")}>
-              Tasks &amp; background
+              {t("Tasks & background")}
             </button>
             <button id="tabFiles" aria-pressed={tab === "files"} onClick={() => showSide("files")}>
-              Files
+              {t("Files")}
             </button>
           </div>
           <span className="sp" />
           {mobile && (
-            <IconBtn id="agClose" aria-label="Collapse" onClick={() => set({ agPhone: false, agSel: null })}>
+            <IconBtn id="agClose" aria-label={t("Collapse")} onClick={() => set({ agPhone: false, agSel: null })}>
               <IconLeft />
             </IconBtn>
           )}
@@ -81,7 +83,7 @@ export function AgentColumn() {
           ) : (
             <>
               {cur && <TaskSection thread={cur.thread.id} topic={cur.topic.id} />}
-              {agents.length ? <AgentList agents={agents} now={now} /> : <div className="swg">Nothing in the background</div>}
+              {agents.length ? <AgentList agents={agents} now={now} /> : <div className="swg">{t("Nothing in the background")}</div>}
             </>
           )}
         </div>
@@ -137,16 +139,13 @@ export function AgentView() {
         )}
         {parent && (
           <div className="agfrom">
-            Launched by{" "}
-            <button type="button" onClick={() => openAgent(parent.id)}>
-              {parent.desc}
-            </button>
+            <T k="Launched by <a>{desc}</a>" v={{ desc: parent.desc }} tags={{ a: (x) => <button type="button" onClick={() => openAgent(parent.id)}>{x}</button> }} />
           </div>
         )}
         {children.length > 0 && <AgentTable nodes={children} now={now} />}
         <details className="task">
-          <summary>Task</summary>
-          <p>{a.prompt || "Run a background command."}</p>
+          <summary>{t("Task")}</summary>
+          <p>{a.prompt || t("Run a background command.")}</p>
         </details>
         <div className="agtr2">
           {steps.map((x, i) =>
@@ -168,8 +167,8 @@ export function AgentView() {
               </div>
             ),
           )}
-          {!a.access && a.state === "failed" && <p className="atx bad">Failed.</p>}
-          {!a.access && a.state === "stopped" && <p className="atx halt">Stopped.</p>}
+          {!a.access && a.state === "failed" && <p className="atx bad">{t("Failed.")}</p>}
+          {!a.access && a.state === "stopped" && <p className="atx halt">{t("Stopped.")}</p>}
         </div>
       </div>
     </div>

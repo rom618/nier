@@ -1,7 +1,9 @@
 use std::path::{Path, PathBuf};
+use std::sync::Mutex;
 use std::time::{Duration, SystemTime};
-use tauri::Manager;
+use tauri::{Emitter, Manager};
 
+mod link;
 mod os;
 
 const SETTLE: Duration = Duration::from_secs(5);
@@ -37,6 +39,33 @@ fn resolve_http(env: Option<String>, file: Option<&std::path::Path>) -> String {
         .filter(|v| !v.is_empty())
         .or_else(|| file.and_then(http_from_file))
         .unwrap_or_else(|| DEFAULT_HTTP.to_string())
+}
+
+/// The topic of the last link clicked, until the window asks for it.
+static PENDING_TOPIC: Mutex<Option<i64>> = Mutex::new(None);
+
+/// Keeps the topic a command line's link names, for the window to ask when it can show it; true when it names one.
+fn keep_link<S: AsRef<std::ffi::OsStr>>(argv: &[S]) -> bool {
+    let Some(topic) = link::topic_of(argv) else { return false };
+    *PENDING_TOPIC.lock().unwrap_or_else(|e| e.into_inner()) = Some(topic);
+    true
+}
+
+#[tauri::command]
+fn pending_topic() -> Option<i64> {
+    PENDING_TOPIC.lock().unwrap_or_else(|e| e.into_inner()).take()
+}
+
+/// A notification whose click opens the topic, from the banner or the notification centre; false, showing nothing, when
+/// `nier:` is not Nier's.
+#[cfg(windows)]
+#[tauri::command]
+fn notify_topic(app: tauri::AppHandle, topic: i64, title: String, body: String) -> Result<bool, String> {
+    if !os::link_command().is_some_and(|command| link::opens_nier(&command)) {
+        return Ok(false);
+    }
+    os::toast(&app.config().identifier, &link::uri(topic), &title, &body).map_err(|e| format!("cannot show the notification: {e}"))?;
+    Ok(true)
 }
 
 #[tauri::command]
@@ -218,17 +247,21 @@ fn fit_to_work_area(window: &tauri::WebviewWindow, restored: bool) -> tauri::Res
 pub fn run() {
     os::startup();
     STARTED.get_or_init(SystemTime::now);
+    keep_link(&std::env::args_os().collect::<Vec<_>>());
     #[cfg_attr(not(windows), allow(unused_mut))]
     let mut context = tauri::generate_context!();
     // Shown by `setup` once placed: Windows paints a new window white until its web view exists.
     #[cfg(windows)]
     context.config_mut().app.windows.iter_mut().for_each(|w| w.visible = false);
     tauri::Builder::default()
-        .plugin(tauri_plugin_single_instance::init(|app, _args, _cwd| {
+        .plugin(tauri_plugin_single_instance::init(|app, args, _cwd| {
             if let Some(window) = app.get_webview_window("main") {
                 let _ = window.unminimize();
                 let _ = window.show();
                 let _ = window.set_focus();
+            }
+            if keep_link(&args) {
+                let _ = app.emit("open-topic", ());
             }
         }))
         .plugin(tauri_plugin_http::init())
@@ -251,14 +284,14 @@ pub fn run() {
             }
             Ok(())
         })
-        .invoke_handler(tauri::generate_handler![client_token, client_http, set_window_blur, client_update, client_relaunch, open_url_background])
+        .invoke_handler(tauri::generate_handler![client_token, client_http, set_window_blur, client_update, client_relaunch, open_url_background, pending_topic, #[cfg(windows)] notify_topic])
         .run(context)
         .expect("error while running the nier client");
 }
 
 #[cfg(test)]
 mod tests {
-    use super::{activate_dispatch, active_class, blur_dispatch, external_url, fitted, focus_own_dispatch, installed_newer, other_windows, read_token, resolve_http};
+    use super::{activate_dispatch, active_class, blur_dispatch, external_url, fitted, focus_own_dispatch, installed_newer, keep_link, other_windows, pending_topic, read_token, resolve_http};
 
     #[test]
     fn a_window_that_leaves_the_work_area_is_brought_into_it() {
@@ -271,6 +304,15 @@ mod tests {
         assert_eq!(fitted((1440, 900), (156, 142, 1456, 939), large, true), None, "where the person had it");
         assert_eq!(fitted((1440, 900), (156, 142, 1456, 939), area, true), Some(((1264, 713), (0, 0))));
         assert_eq!(fitted((1440, 900), (1950, 40, 1440, 900), (1920, 30, 1280, 770), false), Some(((1280, 770), (1920, 30))), "on the screen it is on");
+    }
+
+    #[test]
+    fn a_clicked_link_is_kept_until_the_window_asks_for_it_once() {
+        assert!(!keep_link(&["nier-client"]));
+        assert!(keep_link(&["nier-client", "--link", "nier:topic/12"]));
+        assert!(!keep_link(&["nier-client", "--link", "nier:send/1"]), "a refused link leaves the kept one");
+        assert_eq!(pending_topic(), Some(12));
+        assert_eq!(pending_topic(), None);
     }
 
     #[test]

@@ -1,6 +1,7 @@
 import { type KeyboardEvent, useEffect, useRef, useState } from "react";
 import { setFind } from "../store/actions";
 import { useStore } from "../store/store";
+import { t } from "../lang";
 
 interface HighlightApi {
   highlights?: Map<string, unknown>;
@@ -97,8 +98,8 @@ function FindBarOpen() {
         ref={input}
         id="findInput"
         value={query}
-        placeholder="Find in this conversation"
-        aria-label="Find in this conversation"
+        placeholder={t("Find in this conversation")}
+        aria-label={t("Find in this conversation")}
         onChange={(e) => {
           setQuery(e.target.value);
           setCur(0);
@@ -106,15 +107,15 @@ function FindBarOpen() {
         onKeyDown={onKey}
       />
       <span className="fcount" id="findCount">
-        {query ? (count ? `${Math.min(cur, count - 1) + 1} of ${count}` : "no matches") : ""}
+        {query ? (count ? t("{n} of {total}", { n: Math.min(cur, count - 1) + 1, total: count }) : t("no matches")) : ""}
       </span>
-      <button type="button" aria-label="Previous match" onClick={() => step(-1)}>
+      <button type="button" aria-label={t("Previous match")} onClick={() => step(-1)}>
         &uarr;
       </button>
-      <button type="button" aria-label="Next match" onClick={() => step(1)}>
+      <button type="button" aria-label={t("Next match")} onClick={() => step(1)}>
         &darr;
       </button>
-      <button type="button" aria-label="Close find" onClick={() => setFind(false)}>
+      <button type="button" aria-label={t("Close find")} onClick={() => setFind(false)}>
         &times;
       </button>
     </div>

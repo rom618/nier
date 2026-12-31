@@ -1,17 +1,22 @@
 pub use crate::platform::shared::ScriptRun;
 use super::handle;
+use crate::platform::line_script;
+use crate::platform::temp_file::TempFile;
+use crate::util::said::shown;
 use std::ffi::{OsStr, OsString};
 use std::fs::{File, OpenOptions};
 use std::io::{self, Seek, SeekFrom};
 use std::mem::{size_of, zeroed};
 use std::os::windows::ffi::OsStringExt;
 use std::os::windows::io::{AsRawHandle, OwnedHandle};
+use std::os::windows::process::CommandExt;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
-use std::ptr::null;
+use std::ptr::{null, null_mut};
 use std::sync::OnceLock;
 use tokio::process::Child;
 use windows_sys::Win32::Foundation::{ERROR_NO_ASSOCIATION, HANDLE};
+use windows_sys::Win32::Globalization::{CP_OEMCP, MultiByteToWideChar};
 use windows_sys::Win32::Storage::FileSystem::GetFinalPathNameByHandleW;
 use windows_sys::Win32::System::Com::{COINIT_APARTMENTTHREADED, COINIT_DISABLE_OLE1DDE, CoInitializeEx};
 use windows_sys::Win32::System::Threading::{CREATE_BREAKAWAY_FROM_JOB, CREATE_NEW_PROCESS_GROUP, CREATE_NO_WINDOW};
@@ -21,6 +26,8 @@ use windows_sys::Win32::UI::WindowsAndMessaging::{SW_HIDE, SW_SHOWNORMAL};
 /// ERROR_CANCELLED, what the administrator prompt returns when the person says no.
 pub const DISMISSED_CODE: i64 = 1223;
 pub const DISMISSED_LINE: &str = "The Windows administrator prompt was refused";
+/// Why a script that needs administrator rights cannot start here.
+pub const NO_ELEVATION: &str = shown!("no polkit authentication agent runs in this session; run the script in a terminal with sudo");
 
 /// Extensions whose "open" runs what the file holds.
 const PROGRAMS: &[&str] = &[
@@ -28,10 +35,14 @@ const PROGRAMS: &[&str] = &[
     "vbs", "website", "ws", "wsc", "wsf", "wsh",
 ];
 
+const BOM: &[u8] = b"\xef\xbb\xbf";
+
 static RUNNER: OnceLock<PathBuf> = OnceLock::new();
 
 pub fn tar() -> Command {
-    Command::new(system_root().join("System32").join("tar.exe"))
+    let mut command = Command::new(system_root().join("System32").join("tar.exe"));
+    command.creation_flags(super::service::no_new_window());
+    command
 }
 
 pub fn system_root() -> PathBuf {
@@ -112,6 +123,110 @@ pub fn open_file(p: &Path) -> io::Result<()> {
     std::thread::spawn(open).join().map_err(|_| io::Error::other("opening the file failed"))?
 }
 
+/// Git's bash, never the one of WSL in System32.
+fn git_bash() -> io::Result<PathBuf> {
+    let installed = ["ProgramW6432", "ProgramFiles", "ProgramFiles(x86)"].iter().filter_map(|k| std::env::var_os(k)).map(|d| PathBuf::from(d).join("Git"));
+    let own = std::env::var_os("LOCALAPPDATA").map(|d| PathBuf::from(d).join("Programs").join("Git"));
+    let path = std::env::var_os("PATH").unwrap_or_default();
+    let on_path = std::env::split_paths(&path).filter(|d| d.join("git.exe").is_file()).filter_map(|d| d.parent().map(Path::to_path_buf));
+    let found = installed.chain(own).chain(on_path).map(|git| git.join("bin").join("bash.exe")).find(|bash| bash.is_file());
+    found.ok_or_else(|| io::Error::new(io::ErrorKind::NotFound, "Git for Windows is not installed, and a .sh script needs its bash; write the script as .ps1"))
+}
+
+/// The program that runs `script`, followed by `more`.
+pub fn invocation(script: &Path, more: Option<&Path>) -> io::Result<Command> {
+    let extension = script.extension().map(|e| e.to_string_lossy().to_ascii_lowercase()).unwrap_or_default();
+    let mut command = match extension.as_str() {
+        "ps1" => {
+            let mut command = Command::new(system_root().join(r"System32\WindowsPowerShell\v1.0\powershell.exe"));
+            // A PowerShell 7 parent leaves a module path that Windows PowerShell cannot load from.
+            command.env_remove("PSModulePath").args(["-NoProfile", "-ExecutionPolicy", "Bypass", "-File"]).arg(script);
+            command.args(more);
+            command
+        }
+        // cmd reads its command line its own way; a path taken from a variable is expanded once and stays quoted.
+        "cmd" | "bat" => {
+            let mut command = Command::new(system_root().join(r"System32\cmd.exe"));
+            command.env("NIER_SCRIPT", script);
+            let mut line = String::from(r#"/d /v:off /c ""%NIER_SCRIPT%""#);
+            if let Some(more) = more {
+                command.env("NIER_SCRIPT_ARGUMENT", more);
+                line.push_str(r#" "%NIER_SCRIPT_ARGUMENT%""#);
+            }
+            line.push('"');
+            command.raw_arg(line);
+            command
+        }
+        "sh" => {
+            let mut command = Command::new(git_bash()?);
+            let forward = |p: &Path| p.to_string_lossy().replace('\\', "/");
+            command.arg(forward(script)).args(more.map(forward));
+            command
+        }
+        "exe" => {
+            let mut command = Command::new(script);
+            command.args(more);
+            command
+        }
+        _ => return Err(io::Error::new(io::ErrorKind::Unsupported, "Nier on Windows runs .ps1, .cmd, .bat, .sh and .exe scripts")),
+    };
+    command.stdin(Stdio::null());
+    Ok(command)
+}
+
+/// Windows PowerShell reads a script without a byte order mark in the ANSI code page.
+pub fn mark_utf8(script: &Path) -> io::Result<()> {
+    if !script.extension().is_some_and(|e| e.eq_ignore_ascii_case("ps1")) {
+        return Ok(());
+    }
+    let text = std::fs::read(script)?;
+    if text.starts_with(BOM) || text.is_ascii() || std::str::from_utf8(&text).is_err() {
+        return Ok(());
+    }
+    std::fs::write(script, [BOM, &text].concat())
+}
+
+/// What a command said: its UTF-8 lines as they are, and the others, as PowerShell's own errors, read in the console's code page.
+pub fn said(bytes: &[u8]) -> String {
+    said_in(CP_OEMCP, bytes)
+}
+
+fn said_in(page: u32, bytes: &[u8]) -> String {
+    let lines: Vec<&[u8]> = bytes.split_inclusive(|&b| b == b'\n').collect();
+    lines.iter().enumerate().map(|(i, line)| said_line(page, line, i == 0, i + 1 == lines.len())).collect()
+}
+
+fn said_line(page: u32, line: &[u8], first: bool, last: bool) -> String {
+    // A stream cut inside a character must not have a UTF-8 line read in the code page.
+    let begun = if first { line.iter().take(3).take_while(|&&b| b & 0xC0 == 0x80).count() } else { 0 };
+    let line_left = &line[begun..];
+    match std::str::from_utf8(line_left) {
+        Ok(text) => text.into(),
+        Err(e) if last && e.error_len().is_none() => String::from_utf8_lossy(&line_left[..e.valid_up_to()]).into_owned(),
+        Err(_) => from_page(page, line),
+    }
+}
+
+fn from_page(page: u32, bytes: &[u8]) -> String {
+    let length = bytes.len() as i32;
+    // SAFETY: `bytes` is `length` long; with no buffer only the size is asked.
+    let size = unsafe { MultiByteToWideChar(page, 0, bytes.as_ptr(), length, null_mut(), 0) };
+    let mut wide = vec![0u16; size as usize];
+    // SAFETY: the buffer is of the size given.
+    unsafe { MultiByteToWideChar(page, 0, bytes.as_ptr(), length, wide.as_mut_ptr(), size) };
+    String::from_utf16_lossy(&wide)
+}
+
+/// `text` as a command running a private Windows PowerShell script in `files`, which the caller keeps until the command ended: a
+/// script PowerShell cannot parse could not remove itself.
+pub fn line(text: &str, files: &Path) -> io::Result<(tokio::process::Command, Option<TempFile>)> {
+    let script = TempFile::new(files, "line", "ps1", line_script::script(text).as_bytes())?;
+    mark_utf8(script.path())?;
+    let mut command = tokio::process::Command::from(invocation(script.path(), None)?);
+    command.creation_flags(CREATE_NO_WINDOW);
+    Ok((command, Some(script)))
+}
+
 pub fn display_available() -> bool {
     true
 }
@@ -176,5 +291,21 @@ pub fn script(run: &ScriptRun<'_>) -> io::Result<Child> {
             command.creation_flags(flags).spawn()
         }
         started => started,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_line_that_is_not_utf8_is_read_in_the_code_page_and_a_utf8_one_stays() {
+        assert_eq!(said_in(850, b"Au caract\x8are\r\nd\xc3\xa9j\xc3\xa0 \xe2\x82\xac\r\n"), "Au caract\u{e8}re\r\nd\u{e9}j\u{e0} \u{20ac}\r\n");
+    }
+
+    #[test]
+    fn a_character_cut_at_either_end_is_left_out() {
+        let whole = "\u{e9} d\u{e9}j\u{e0} \u{20ac}".as_bytes();
+        assert_eq!(said_in(850, &whole[1..whole.len() - 1]), " d\u{e9}j\u{e0} ");
     }
 }

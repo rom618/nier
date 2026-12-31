@@ -10,7 +10,6 @@ use std::time::{Duration, Instant};
 use utoipa::ToSchema;
 
 const COMMAND_TIMEOUT: Duration = Duration::from_secs(10);
-const AGY_COMMAND_TIMEOUT: Duration = Duration::from_secs(30);
 const ERROR_TTL: Duration = Duration::from_secs(300);
 
 const CLAUDE_MAIN: &[(&str, &str)] = &[("opus", "Opus 5.6"), ("sonnet", "Sonnet 5.6"), ("haiku", "Haiku 5.5"), ("fable", "Fable 5.2")];
@@ -36,27 +35,17 @@ pub type Slot = Arc<tokio::sync::Mutex<Option<(Instant, Answer)>>>;
 
 pub type Cache = tokio::sync::Mutex<HashMap<String, Slot>>;
 
+/// Which stored answer will do: one not yet stale, only a good one, or none.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Take {
+    Cached,
+    GoodOnly,
+    Refresh,
+}
+
 pub fn claude_models() -> Vec<ModelChoice> {
     let choice = |group: &str, (id, label): &(&str, &str)| ModelChoice { id: id.to_string(), label: label.to_string(), group: group.into(), provider: None };
     CLAUDE_MAIN.iter().map(|m| choice("main", m)).chain(CLAUDE_OLDER.iter().map(|m| choice("older", m))).collect()
-}
-
-/// Reads `agy models`: one `id<TAB>label` line per model, other lines ignored; the effort suffix is dropped and ids deduplicated.
-pub fn parse_agy(out: &str) -> Result<Vec<ModelChoice>, String> {
-    let mut list: Vec<ModelChoice> = Vec::new();
-    for (id, label) in out.lines().filter_map(|line| line.split_once('\t')) {
-        let id = id.trim();
-        let label = label.trim().strip_suffix(&format!(" ({id})")).unwrap_or(label.trim());
-        let base = crate::engine::profile::agy_base_model(id);
-        let label = if base == id { label } else { label.rsplit_once(" (").map_or(label, |(head, _)| head) };
-        if !list.iter().any(|m| m.id == base) {
-            list.push(ModelChoice { id: base.to_string(), label: label.to_string(), group: "main".into(), provider: None });
-        }
-    }
-    if list.is_empty() {
-        return Err("agy listed no models".into());
-    }
-    Ok(list)
 }
 
 pub fn parse(engine: &str, out: &str) -> Result<Vec<ModelChoice>, String> {
@@ -83,33 +72,25 @@ pub fn parse(engine: &str, out: &str) -> Result<Vec<ModelChoice>, String> {
 
 async fn run(command: &[String], engine: &str) -> Result<Vec<ModelChoice>, String> {
     let (program, args) = command.split_first().ok_or("the models command is empty")?;
-    let agy = EngineKind::parse(engine) == Some(EngineKind::Agy);
     let mut cmd = tokio::process::Command::new(program);
-    cmd.args(args);
-    if agy {
-        cmd.arg("models");
-    } else {
-        cmd.args(["--tool", engine, "--json"]);
-    }
-    let limit = if agy { AGY_COMMAND_TIMEOUT } else { COMMAND_TIMEOUT };
+    cmd.args(args).args(["--tool", engine, "--json"]);
     let child = cmd.stdin(std::process::Stdio::null()).stdout(std::process::Stdio::piped()).stderr(std::process::Stdio::null()).kill_on_drop(true).output();
-    let out = tokio::time::timeout(limit, child).await.map_err(|_| format!("`{program}` took over {} s to list the {engine} models", limit.as_secs()))?.map_err(|e| format!("`{program}` did not start: {e}"))?;
+    let out = tokio::time::timeout(COMMAND_TIMEOUT, child).await.map_err(|_| format!("`{program}` took over {} s to list the {engine} models", COMMAND_TIMEOUT.as_secs()))?.map_err(|e| format!("`{program}` did not start: {e}"))?;
     if !out.status.success() {
         return Err(format!("`{program}` failed listing the {engine} models ({})", out.status));
     }
-    let stdout = String::from_utf8_lossy(&out.stdout);
-    if agy { parse_agy(&stdout) } else { parse(engine, &stdout) }
+    parse(engine, &String::from_utf8_lossy(&out.stdout))
 }
 
-async fn cached(state: &AppState, key: &str, refresh: bool, read: impl Future<Output = Answer>) -> Answer {
+async fn cached(state: &AppState, key: &str, take: Take, read: impl Future<Output = Answer>) -> Answer {
     let slot = state.models.lock().await.entry(key.to_string()).or_default().clone();
     let mut entry = slot.lock().await;
-    if refresh {
+    if take == Take::Refresh {
         *entry = None;
     }
     if let Some((at, known)) = entry.as_ref() {
         let good = known.models.is_ok() && known.state == EngineState::Ready;
-        if good || at.elapsed() < ERROR_TTL {
+        if good || (take == Take::Cached && at.elapsed() < ERROR_TTL) {
             return known.clone();
         }
     }
@@ -118,10 +99,13 @@ async fn cached(state: &AppState, key: &str, refresh: bool, read: impl Future<Ou
     fresh
 }
 
-fn choices(found: Vec<Found>) -> Vec<ModelChoice> {
+fn choices(kind: EngineKind, found: Vec<Found>) -> Vec<ModelChoice> {
+    let prefixed = profile(kind).provider_prefixed_models;
     let choice = |f: Found| {
-        let group = if f.label != f.id { "main" } else { "older" };
-        ModelChoice { id: f.id, label: f.label, group: group.into(), provider: None }
+        // agy names a model after its id when it has no other name: none of them is an older one.
+        let group = if f.label != f.id || kind == EngineKind::Agy { "main" } else { "older" };
+        let provider = f.id.split_once('/').filter(|_| prefixed).map(|(provider, _)| provider.to_string());
+        ModelChoice { id: f.id, label: f.label, group: group.into(), provider }
     };
     found.into_iter().map(choice).collect()
 }
@@ -131,7 +115,8 @@ async fn ask_engine(state: &AppState, kind: EngineKind) -> Answer {
     let probed = match kind {
         EngineKind::ClaudeCode => probe::claude(&state.config.claude_bin).await,
         EngineKind::Codex => probe::codex(&state.config.codex_bin).await,
-        EngineKind::Pi | EngineKind::Agy => Err(format!("Nier cannot read {label}'s state yet.")),
+        EngineKind::Agy => probe::agy(&state.config.agy_bin).await,
+        EngineKind::Pi => probe::pi(&state.config.pi_bin).await,
     };
     let (engine_state, found, full_only) = match probed {
         Ok((engine_state, found, full_only)) => (engine_state, Ok(found), full_only),
@@ -139,40 +124,42 @@ async fn ask_engine(state: &AppState, kind: EngineKind) -> Answer {
     };
     let models = match (kind, &engine_state) {
         // Claude Code keeps its fixed list when the engine gives none.
-        (EngineKind::ClaudeCode, _) => Ok(found.ok().filter(|f| !f.is_empty()).map_or_else(claude_models, choices)),
+        (EngineKind::ClaudeCode, _) => Ok(found.ok().filter(|f| !f.is_empty()).map_or_else(claude_models, |f| choices(kind, f))),
         (_, EngineState::NotInstalled) => Err(format!("{label} is not installed on this computer.")),
         (_, EngineState::SignedOut { how }) => Err(format!("{label} is signed out. The person must sign in: `{how}`.")),
-        _ => found.map(choices),
+        _ => found.map(|f| choices(kind, f)),
     };
     Answer { state: engine_state, models, full_only }
 }
 
-async fn probed(state: &AppState, kind: EngineKind, refresh: bool) -> Answer {
-    cached(state, &format!("{} probe", kind.id()), refresh, ask_engine(state, kind)).await
+async fn probed(state: &AppState, kind: EngineKind, take: Take) -> Answer {
+    cached(state, &format!("{} probe", kind.id()), take, ask_engine(state, kind)).await
 }
 
-pub async fn state(state: &AppState, engine: EngineKind, refresh: bool) -> EngineState {
-    probed(state, engine, refresh).await.state
+pub async fn state(state: &AppState, engine: EngineKind, take: Take) -> EngineState {
+    probed(state, engine, take).await.state
 }
 
 pub async fn full_only(state: &AppState, engine: EngineKind) -> bool {
-    probed(state, engine, false).await.full_only
+    probed(state, engine, Take::Cached).await.full_only
 }
 
-pub async fn list(state: &AppState, engine: &str, refresh: bool) -> Result<Vec<ModelChoice>, String> {
-    let kind = EngineKind::parse(engine);
+pub async fn list(state: &AppState, engine: &str, take: Take) -> Result<Vec<ModelChoice>, String> {
     let command = &state.config.models_command;
-    match kind {
-        Some(kind @ (EngineKind::ClaudeCode | EngineKind::Codex)) if command.is_none() => return probed(state, kind, refresh).await.models,
+    match EngineKind::parse(engine) {
+        Some(EngineKind::Agy) => return probed(state, EngineKind::Agy, take).await.models,
+        Some(kind) if command.is_none() => return probed(state, kind, take).await.models,
         Some(EngineKind::ClaudeCode) => return Ok(claude_models()),
-        Some(EngineKind::Pi | EngineKind::Codex | EngineKind::Agy) | None => {}
+        Some(EngineKind::Pi | EngineKind::Codex) | None => {}
     }
-    let command = match command {
-        _ if kind == Some(EngineKind::Agy) => vec![state.config.agy_bin.clone()],
-        Some(command) => command.clone(),
-        None => return Ok(Vec::new()),
-    };
-    cached(state, engine, refresh, async { Answer { state: EngineState::Ready, models: run(&command, engine).await, full_only: false } }).await.models
+    let Some(command) = command else { return Ok(Vec::new()) };
+    cached(state, engine, take, async { Answer { state: EngineState::Ready, models: run(command, engine).await, full_only: false } }).await.models
+}
+
+/// The list a start checks its model against, after `state`: a list with its own slot may still hold an old failure.
+pub async fn list_to_start(state: &AppState, engine: EngineKind) -> Result<Vec<ModelChoice>, String> {
+    let own_slot = engine != EngineKind::Agy && state.config.models_command.is_some();
+    list(state, engine.id(), if own_slot { Take::GoodOnly } else { Take::Cached }).await
 }
 
 #[cfg(test)]
@@ -235,7 +222,7 @@ gemini-3.8-flash-tiered\tgemini-3.8-flash-tiered\n\
 
     #[test]
     fn agy_lines_are_id_tab_label_and_a_repeated_id_is_dropped_from_the_label() {
-        let list = parse_agy(AGY).unwrap();
+        let list = choices(EngineKind::Agy, probe::parse_agy(AGY).unwrap());
         let view: Vec<(&str, &str)> = list.iter().map(|m| (m.id.as_str(), m.label.as_str())).collect();
         assert_eq!(view, [
             ("gemini-4-neon", "Gemini 4 Neon"), ("gemini-4-carbon", "Gemini 4 Carbon"), ("gemini-4-hydrogen", "Gemini 4 Hydrogen"),
@@ -243,7 +230,7 @@ gemini-3.8-flash-tiered\tgemini-3.8-flash-tiered\n\
             ("claude-opus-5-5", "Claude Opus 5.5"), ("claude-sonnet-5-5", "Claude Sonnet 5.5"),
             ("gemini-3.5-flash-lite", "Gemini 3.5 Flash Lite"), ("gemini-3.8-flash-tiered", "gemini-3.8-flash-tiered")]);
         assert!(list.iter().all(|m| m.group == "main" && m.provider.is_none()));
-        assert!(parse_agy("Fetching available models...\n").unwrap_err().contains("no models"));
+        assert!(probe::parse_agy("Fetching available models...\n").unwrap_err().contains("no models"));
     }
 
     #[test]

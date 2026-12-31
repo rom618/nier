@@ -1,3 +1,4 @@
+use crate::util::said::shown;
 use crate::AppState;
 use crate::config::Config;
 use crate::db::{now_ms, phones as q};
@@ -69,13 +70,13 @@ pub struct PhonesView {
 
 pub fn computer_only(person: &Person) -> ServiceResult<()> {
     if person.session != auth::CLIENT_SESSION {
-        return Err(ServiceError::Forbidden("only the computer manages phones".into()));
+        return Err(ServiceError::Forbidden(shown!("only the computer manages phones").into()));
     }
     Ok(())
 }
 
 fn address(config: &Config) -> ServiceResult<&str> {
-    config.phone_address().ok_or_else(|| ServiceError::Forbidden("phone access is off: NIER_PHONE_URL is not set to an https:// address without a path".into()))
+    config.phone_address().ok_or_else(|| ServiceError::Forbidden(shown!("phone access is off: NIER_PHONE_URL is not set to an https:// address without a path").into()))
 }
 
 pub fn pair(state: &AppState) -> ServiceResult<PairView> {
@@ -94,7 +95,7 @@ pub async fn connect(state: &AppState, code: &str, name: &str, device: Option<Ip
     address(&state.config)?;
     let name = name.trim();
     if name.is_empty() {
-        return Err(ServiceError::BadRequest("the phone needs a name".into()));
+        return Err(ServiceError::BadRequest(shown!("the phone needs a name").into()));
     }
     if !state.phones.take(code) {
         return Err(ServiceError::Unauthorized);
@@ -115,7 +116,7 @@ async fn addresses_of(state: &AppState, device: IpAddr) -> ServiceResult<String>
     let found = state.tailnet.device(device).await.map_err(asked)?;
     let ours = state.tailnet.own_user().await.map_err(asked)?;
     if found.user.is_none() || found.user != ours {
-        return Err(ServiceError::Forbidden("this device belongs to another Tailscale user than this computer, or one of the two is tagged: only your own phone can connect".into()));
+        return Err(ServiceError::Forbidden(shown!("this device belongs to another Tailscale user than this computer, or one of the two is tagged: only your own phone can connect").into()));
     }
     let mut all = found.addresses;
     if !all.contains(&device) {
@@ -138,7 +139,7 @@ pub async fn admit(state: &AppState, id: i64, from: Option<IpAddr>) -> ServiceRe
         q::refused(&state.pool, id, from.as_deref(), now).await?;
         let origin = from.as_deref().unwrap_or("this computer, without the proxy");
         bugs::report(state, BugKind::ClientTokenFromAgent, Some("phone"), &format!("the key of phone {id} was refused from another device: {origin}")).await;
-        return Err(ServiceError::Forbidden("this phone's key is tied to another device, or the phone's Tailscale address changed: at the computer, remove the phone and add it again".into()));
+        return Err(ServiceError::Forbidden(shown!("this phone's key is tied to another device, or the phone's Tailscale address changed: at the computer, remove the phone and add it again").into()));
     }
     if now - device.last_seen >= SEEN_EVERY_MS {
         q::touch(&state.pool, id, now).await?;
