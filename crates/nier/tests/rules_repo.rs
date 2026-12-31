@@ -87,8 +87,8 @@ async fn pages_read_on_demand_are_named_and_not_given() {
         .file("guidelines/more/logs.md", "Logs go to one place.\n");
     let env = env_of(&repo).await;
     let sent = started(&env, "beds").await;
-    let root = repo.path().canonicalize().unwrap();
-    let apps = format!("- Apps: How an app is named. ({})", root.join("guidelines/apps.md").display());
+    let root = dunce::canonicalize(repo.path()).unwrap();
+    let apps = format!("- Apps: How an app is named. ({})", root.join("guidelines").join("apps.md").display());
     assert!(sent.contains(&apps) && sent.contains("- logs: Logs go to one place."), "{sent}");
     assert!(!sent.contains("A long body"), "{sent}");
     assert_eq!(rule(&rules(&env).await, "repo-guides")["title"], "Guidelines, 2 pages");

@@ -693,7 +693,7 @@ async fn on_demand_pages_can_be_read_without_asking() {
     start_message(&env, thread).await;
     let worker = workers_q::live_for_thread(&env.state.pool, thread).await.unwrap().unwrap();
     let allowed = env.engine.spec(&worker.tmux_name).unwrap().allow_rules;
-    let folder = std::fs::canonicalize(repo.path()).unwrap().join("guidelines");
+    let folder = dunce::canonicalize(repo.path()).unwrap().join("guidelines");
     let wanted = format!("Read(/{}/**)", nier::util::winpath::posix(&folder.to_string_lossy()));
     assert_eq!(allowed.iter().filter(|r| r.starts_with("Read(")).collect::<Vec<_>>(), [&wanted]);
 }

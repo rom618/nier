@@ -8,7 +8,7 @@ const MAX_FN_LINES: usize = 80;
 const FILES_OVER: &[(&str, usize)] = &[
     ("services/migrate.rs", 664),
     ("services/reader.rs", 722),
-    ("services/topic_change/mod.rs", 738),
+    ("services/topic_change/mod.rs", 737),
     ("services/transcripts.rs", 748),
 ];
 

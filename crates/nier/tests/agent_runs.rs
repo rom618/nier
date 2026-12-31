@@ -847,6 +847,7 @@ async fn an_engine_signed_in_since_a_stored_refusal_starts_at_the_first_call() {
     })
     .await;
     env.state.agent_rules = Arc::new(agent_rules::parse(r#"{"settings": {"subagents.ask": "never"}}"#).unwrap());
+    env.state.runs = Arc::new(Shared::new(Arc::new(FakeMemory { available: AtomicU64::new(1 << 39), used: AtomicU64::new(0) }), LINGER));
     let refused = Answer { state: EngineState::SignedOut { how: "codex login".into() }, models: Err("signed out".into()), full_only: false };
     env.state.models.lock().await.insert("codex probe".into(), Arc::new(tokio::sync::Mutex::new(Some((Instant::now(), refused)))));
     seed(&env, "claude-code probe", &["sonnet"]).await;
