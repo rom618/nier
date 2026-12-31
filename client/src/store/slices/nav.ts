@@ -32,6 +32,7 @@ import { rt } from "../runtime";
 import { attachmentName } from "../../logic/attach";
 import { imageType, previewKind } from "../../logic/files";
 import { getState, loadLastThreads, saveLocal, set } from "../store";
+import { t as tr } from "../../lang";
 
 export interface NavSlice {
   events: Record<number, ConversationEvent[]>;
@@ -93,7 +94,7 @@ export function navInitial(): NavSlice {
   };
 }
 
-export type Modal = null | "switcher" | "newTopic" | "help" | "history" | "rewind" | "info" | "meta" | "move" | "perms" | "side" | "split" | "rename" | "closed" | "options" | "addPhone";
+export type Modal = null | "switcher" | "newTopic" | "help" | "history" | "rewind" | "info" | "meta" | "move" | "perms" | "side" | "split" | "rename" | "closed" | "options" | "addPhone" | "listeners";
 
 export interface ToastAction {
   label: string;
@@ -145,7 +146,7 @@ export async function uploadAttachments(topic: number, files: File[]): Promise<s
     for (let attempt = 0; attempt < 5; attempt++) {
       const name = attachmentName(f, new Date(), attempt);
       if (!name) {
-        toast(`${f.name}: name not allowed`);
+        toast(tr("{name}: name not allowed", { name: f.name }));
         break;
       }
       try {
@@ -154,7 +155,7 @@ export async function uploadAttachments(topic: number, files: File[]): Promise<s
         break;
       } catch (e) {
         if (!(e instanceof api.ApiError && e.status === 409)) {
-          toast(`${name}: ${e instanceof Error ? e.message : "upload failed"}`);
+          toast(`${name}: ${e instanceof Error ? e.message : tr("upload failed")}`);
           break;
         }
       }
@@ -180,7 +181,7 @@ export interface FileView {
 }
 
 export function openOnDesktop(topic: number, path: string): void {
-  void api.openFolderFile(topic, path).catch((e: unknown) => toast(e instanceof api.ApiError && e.status === 409 ? "No display on the Nier machine" : `Could not open: ${fail(e)}`));
+  void api.openFolderFile(topic, path).catch((e: unknown) => toast(e instanceof api.ApiError && e.status === 409 ? tr("No display on the Nier machine") : tr("Could not open: {error}", { error: fail(e) })));
 }
 
 export function openFile(topic: number, path: string): void {
@@ -197,7 +198,7 @@ export async function loadFileView(topic: number, path: string): Promise<FileVie
     const text = await blob.text();
     return kind === "md" ? { md: text } : { text };
   } catch (e) {
-    return { error: e instanceof api.ApiError && e.status === 413 ? "Too large to preview. Open it on desktop." : fail(e) };
+    return { error: e instanceof api.ApiError && e.status === 413 ? tr("Too large to preview. Open it on desktop.") : fail(e) };
   }
 }
 
@@ -219,7 +220,7 @@ export async function loadOlder(id: number): Promise<number> {
     if (older.length) set((st) => ({ events: { ...st.events, [id]: older.concat((st.events[id] ?? []).filter((e) => e.seq >= first)) } }));
     return older.length;
   } catch (e) {
-    toast(`Could not load earlier messages: ${fail(e)}`);
+    toast(tr("Could not load earlier messages: {error}", { error: fail(e) }));
     return -1;
   }
 }
@@ -235,7 +236,7 @@ export async function loadThread(id: number, force = false) {
       const events = await api.listEvents(id);
       set((st) => ({ events: { ...st.events, [id]: mergeLoaded(events, st.events[id] ?? []) }, fetched: { ...st.fetched, [id]: true } }));
     } catch (e) {
-      toast(`Could not load the conversation: ${fail(e)}`);
+      toast(tr("Could not load the conversation: {error}", { error: fail(e) }));
     }
   }
   api
@@ -387,7 +388,7 @@ export async function openTarget(t: OpenTarget) {
   const topic = s.topics.find((x) => x.id === t.topic_id);
   const moved = topic?.moved_to?.thread_id;
   if (topic && (topic.threads.length || (moved && findThread(s.topics, moved)))) openTopic(topic.id);
-  else toast(`${t.topic} can no longer be opened`);
+  else toast(tr("{name} can no longer be opened", { name: t.topic }));
 }
 
 export function openSlot(index: number) {

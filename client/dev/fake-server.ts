@@ -1,4 +1,6 @@
 import { randomBytes } from "node:crypto";
+import { FAKE_CHANGES, FAKE_ROWS, fakeAnswer, fakeCard, fakeUndo } from "./fake-updates";
+import type { UpdatePrompt } from "../src/api/types";
 import { createReadStream, existsSync, statSync } from "node:fs";
 import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
 import { extname, join, normalize } from "node:path";
@@ -31,7 +33,8 @@ import type {
 import { caseThreads, headerCase } from "./fake-usage";
 import { fakeOptions, unticked, readOptions, resetOptions, saveFakeOption, setOptions } from "./fake-options";
 import { addPhone, connectRoute, phonesRoute, resetPhones, setPhones } from "./fake-phones";
-import { fakeRules, readRules, resetRules, saveFakeRule } from "./fake-rules";
+import { fakeListeners, listenersRoute, resetListeners, setListeners } from "./fake-listeners";
+import { fakeRules, plugFakeRepo, readFakeRepo, readRules, resetRules, saveFakeRule, unplugFakeRepo } from "./fake-rules";
 
 const PORT = Number(process.env.PORT ?? 7341);
 const AUTO = process.env.FAKE_AUTO !== "0";
@@ -106,6 +109,7 @@ interface Db {
   events: Record<number, RawEvent[]>;
   items: Item[];
   slots: (number | null)[];
+  updates: UpdatePrompt[];
   pinned: boolean[];
   proposals: ProposalView[];
   applied: AppliedView[];
@@ -636,6 +640,7 @@ function seed(): Db {
     events,
     items,
     slots,
+    updates: [],
     pinned: slots.map((x) => x !== null),
     applied,
     writes,
@@ -1274,6 +1279,20 @@ function serveStatic(req: IncomingMessage, res: ServerResponse) {
   createReadStream(p).pipe(res);
 }
 
+/** The nier-update topic and the conversation of its version, made once per reset. */
+function updateConversation(): number {
+  const found = db.topics.find((t) => t.name === "nier-update");
+  if (found) return found.threads[0].id;
+  const id = db.topics.reduce((n, t) => Math.max(n, t.id), 0) + 1;
+  const tid = db.topics.flatMap((t) => t.threads).reduce((n, t) => Math.max(n, t.id), 0) + 1;
+  db.topics.push(topic(id, "nier-update", "active", [thread(tid, id, "Update 0.2.1", "active", "")]));
+  db.events[tid] = [];
+  const free = db.slots.indexOf(null);
+  if (free >= 0) db.slots[free] = id;
+  emit("slots", { type: "slots", slots: db.slots, pinned: db.pinned });
+  return tid;
+}
+
 async function handle(req: IncomingMessage, res: ServerResponse) {
   const url = new URL(req.url ?? "/", "http://x");
   const path = url.pathname;
@@ -1320,6 +1339,7 @@ async function handle(req: IncomingMessage, res: ServerResponse) {
       resetOptions();
       resetPhones();
       resetRules();
+      resetListeners();
       held = [];
       heldId = 1;
       failing.clear();
@@ -1343,11 +1363,23 @@ async function handle(req: IncomingMessage, res: ServerResponse) {
       setPhones(b);
       return json(res, 200, { ok: true });
     }
+    if (path === "/dev/listeners") {
+      setListeners(b);
+      // A merge moves listeners and only says that the topics changed.
+      if (b.merged) emit("topics", { type: "topics" });
+      else for (const topic of new Set(fakeListeners.list.map((l) => l.topic_id))) emit("listeners", { type: "listeners", topic_id: topic });
+      return json(res, 200, { sent: fakeListeners.sent, pasted: fakeListeners.pasted });
+    }
     if (path === "/dev/options") {
       setOptions(b);
       return json(res, 200, { saved: fakeOptions.saved, options: fakeOptions.list });
     }
     if (path === "/dev/rules") return json(res, 200, { saved: fakeRules.saved });
+    if (path === "/dev/rules-read") {
+      readFakeRepo(b.read === true);
+      emit("rules", {});
+      return json(res, 200, {});
+    }
     if (path === "/dev/boot") {
       if (b.off) {
         boot = null;
@@ -1447,6 +1479,25 @@ async function handle(req: IncomingMessage, res: ServerResponse) {
       db.items.unshift(item);
       publish(item);
       return json(res, 200, { id: item.id });
+    }
+    if (path === "/dev/updates") {
+      const at = updateConversation();
+      db.updates = (b.cards as Partial<UpdatePrompt>[]).map((c) => ({ ...fakeCard(), ...c, thread_id: at }));
+      const first = db.updates[0];
+      const topicOf = db.topics.find((t) => t.name === "nier-update")!.id;
+      const item: Item = {
+        id: db.itemId++, kind: "decision", text: first.title, short: first.title, body: JSON.stringify({ id: first.id, verb: "update-prompt" }), topic_id: topicOf, thread_id: at, blocking: true, created: Date.now(), state: "open",
+        choices: [{ id: "accept", label: "Accept" }, { id: "later", label: "Later" }, { id: "skip", label: "Skip" }], allow_other: false, sudo: false, topic_closed: false, selected: null,
+      };
+      first.item_id = item.id;
+      db.items.unshift(item);
+      publish(item);
+      if (b.talk) {
+        addEvent(at, "user_text", { text: "Update of Nier: Sort the old Later tasks (run 1)\nDo it.", delivery: "delivered", sent_text: "x" }, "user", { kind: "app" });
+        addEvent(at, "assistant_text", { text: "I read the 14 tasks and what they came from. 6 are clearly over: I close them with the proof in each note." }, "assistant");
+      }
+      emit("topics", { type: "topics" });
+      return json(res, 200, { thread_id: at });
     }
     if (path === "/dev/steal-held") {
       held = [];
@@ -1622,9 +1673,20 @@ async function handle(req: IncomingMessage, res: ServerResponse) {
   if (path === "/api/me" && m === "GET") return json(res, 200, me);
   const phones = phonesRoute(m, path);
   if (phones) return json(res, ...phones);
+  if (/^\/api\/(hook-address|listeners\/|(topics|threads)\/\d+\/listeners)/.test(path)) {
+    const sent = m === "PUT" || m === "POST" ? await body(req) : {};
+    const answer = listenersRoute(m, url, sent, (thread) => db.topics.find((t) => t.threads.some((x) => x.id === thread))?.id);
+    if (answer) {
+      json(res, answer.code, answer.data);
+      if (answer.topic !== undefined) emit("listeners", { type: "listeners", topic_id: answer.topic });
+      return;
+    }
+  }
   if (path === "/api/options" && m === "GET") return json(res, ...readOptions());
   if ((r = /^\/api\/options\/([a-z-]+)$/.exec(path)) && m === "PUT") return json(res, ...saveFakeOption(r[1], await body(req)));
   if (path === "/api/rules" && m === "GET") return json(res, ...readRules());
+  if (path === "/api/rules/repo" && m === "POST") return json(res, ...plugFakeRepo(await body(req)));
+  if (path === "/api/rules/repo" && m === "DELETE") return json(res, ...unplugFakeRepo());
   if ((r = /^\/api\/rules\/([a-z0-9-]+)$/.exec(path)) && m === "PUT") return json(res, ...saveFakeRule(r[1], await body(req)));
   if (path === "/api/roadmap" && m === "GET") {
     const topic = url.searchParams.get("topic");
@@ -1813,6 +1875,22 @@ async function handle(req: IncomingMessage, res: ServerResponse) {
     f.topic.state = f.topic.threads.every((t) => t.state === "done") ? "done" : "active";
     const row: ThreadRow = { id: f.thread.id, topic_id: f.thread.topic_id, parent_thread_id: f.thread.parent, title: f.thread.title, state: f.thread.state, depth: f.thread.depth, created: 0, engine: f.thread.engine };
     return json(res, 200, row);
+  }
+  if (path === "/api/update-prompts" && m === "GET") return json(res, 200, db.updates);
+  if ((r = /^\/api\/update-prompts\/([\w-]+)\/(rows|answer|changes|undo)$/.exec(path))) {
+    const card = db.updates.find((u) => u.id === r![1]);
+    if (!card) return json(res, 404, { error: "not found" });
+    if (r[2] === "rows") return json(res, 200, FAKE_ROWS.map((label, id) => ({ subject: "item", id, label })));
+    if (r[2] === "changes") return json(res, 200, FAKE_CHANGES.map((summary, applied_id) => ({ applied_id, summary, undone: false })));
+    const b = await body(req);
+    if (r[2] === "undo") {
+      const out = fakeUndo(card, b.dry_run !== false);
+      if (!out.dry_run) emit("topics", { type: "topics" });
+      return json(res, 200, out);
+    }
+    fakeAnswer(card, String(b.choice), typeof b.words === "string" ? b.words : null);
+    emit("topics", { type: "topics" });
+    return json(res, 200, card);
   }
   if (path === "/api/items/closed" && m === "GET") {
     const topic = url.searchParams.get("topic");

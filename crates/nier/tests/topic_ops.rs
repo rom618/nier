@@ -1,5 +1,6 @@
 use nier::engine::Engine;
 mod common;
+use nier::services::models::Take;
 use nier::engine::{EngineEvent, EngineEventKind, FailKind};
 use serde_json::{Value, json};
 
@@ -260,7 +261,7 @@ async fn engines_list_their_capabilities() {
     for cap in ["resume", "fork", "compact", "background", "tasks", "forms", "statusline", "permission_hold", "permission_modes", "warming", "models", "effort", "session_id"] {
         assert!(caps(0).contains(&cap.to_string()), "{cap}");
     }
-    assert_eq!(caps(1), ["session_id", "models", "effort", "steer", "jump"]);
+    assert_eq!(caps(1), ["session_id", "models", "effort", "steer", "jump", "first_message"]);
     assert_eq!(caps(2), ["session_id", "resume", "compact", "models", "effort", "steer"]);
     assert_eq!(caps(3), ["session_id", "resume", "compact", "models", "effort", "steps"]);
     assert_eq!((v[3]["label"].as_str(), v[3]["default_model"].as_str(), v[3]["default_effort"].as_str()), (Some("Antigravity"), Some("gemini-4-neon"), Some("medium")));
@@ -330,11 +331,19 @@ async fn a_model_outside_the_engine_list_is_400() {
 }
 
 #[tokio::test]
-async fn without_a_models_command_pi_has_no_list_and_no_error() {
-    let env = common::env_with(|c| c.models_command = None).await;
+async fn without_a_models_command_pi_is_asked_itself_and_no_model_means_signed_out() {
+    let dir = tempfile::tempdir().unwrap();
+    let body = r#"read -r line
+echo '{"id":"1","type":"response","command":"get_available_models","success":true,"data":{"models":[]}}'"#;
+    let pi = common::fake_program(dir.path(), "pi", body).display().to_string();
+    let env = common::env_with(|c| {
+        c.models_command = None;
+        c.pi_bin = pi;
+    })
+    .await;
     let (_, v) = env.call("GET", "/api/engines", None).await;
     let engine = v.as_array().unwrap().iter().find(|e| e["name"] == "pi").unwrap();
-    assert_eq!((&engine["models"], &engine["models_error"]), (&json!([]), &json!(null)), "{engine}");
+    assert_eq!((&engine["models"], &engine["models_error"]), (&json!([]), &json!("pi is signed out. The person must sign in: `pi, then /login`.")), "{engine}");
 }
 
 #[tokio::test]
@@ -387,14 +396,14 @@ async fn a_slow_engine_listing_its_models_does_not_block_a_cached_one() {
         c.models_command = Some(models);
     })
     .await;
-    nier::services::models::list(&env.state, "pi", false).await.unwrap();
+    nier::services::models::list(&env.state, "pi", Take::Cached).await.unwrap();
     let slow = tokio::spawn({
         let state = env.state.clone();
-        async move { nier::services::models::list(&state, "agy", false).await }
+        async move { nier::services::models::list(&state, "agy", Take::Cached).await }
     });
     tokio::time::sleep(std::time::Duration::from_millis(500)).await;
     let started = std::time::Instant::now();
-    nier::services::models::list(&env.state, "pi", false).await.unwrap();
+    nier::services::models::list(&env.state, "pi", Take::Cached).await.unwrap();
     assert!(started.elapsed() < std::time::Duration::from_secs(2), "{:?}", started.elapsed());
     assert!(!slow.is_finished());
     slow.await.unwrap().unwrap();

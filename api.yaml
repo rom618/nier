@@ -5,7 +5,7 @@ info:
   license:
     name: MIT
     identifier: MIT
-  version: 0.3.0
+  version: 0.4.0
 paths:
   /api/accounts/threads:
     get:
@@ -1161,6 +1161,40 @@ paths:
         '404': {}
         '409':
           description: a later change depends on it, or it was undone
+  /api/agent/update/left:
+    get:
+      tags:
+      - agent
+      operationId: agent_update_left
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/UpdateLeftOut'
+        '403':
+          description: not the agent of a running update
+  /api/agent/update/reviewed:
+    post:
+      tags:
+      - agent
+      operationId: agent_update_reviewed
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ReviewedIn'
+        required: true
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ReviewedOut'
+        '400':
+          description: reason not 1 to 300 characters
+        '403':
+          description: not a row of the run
   /api/agent/usage:
     get:
       tags:
@@ -1277,6 +1311,40 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/HealthOut'
+  /api/hook-address:
+    get:
+      tags:
+      - http::listeners
+      operationId: address
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HookAddressOut'
+    put:
+      tags:
+      - http::listeners
+      operationId: address_set
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/HookAddressIn'
+        required: true
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HookAddressOut'
+        '400': {}
+    delete:
+      tags:
+      - http::listeners
+      operationId: address_remove
+      responses:
+        '204': {}
   /api/items:
     get:
       tags:
@@ -1446,6 +1514,185 @@ paths:
                 $ref: '#/components/schemas/ItemView'
         '404': {}
         '409': {}
+  /api/listeners/{id}:
+    put:
+      tags:
+      - http::listeners
+      operationId: update
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: integer
+          format: int64
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ListenerIn'
+        required: true
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ListenerView'
+        '400': {}
+        '404': {}
+    delete:
+      tags:
+      - http::listeners
+      operationId: remove
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: integer
+          format: int64
+      responses:
+        '204': {}
+        '404': {}
+  /api/listeners/{id}/check:
+    post:
+      tags:
+      - http::listeners
+      operationId: check
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: integer
+          format: int64
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ListenerView'
+        '404': {}
+        '409': {}
+  /api/listeners/{id}/secret:
+    get:
+      tags:
+      - http::listeners
+      summary: A read-only view must not get what lets a caller signal the listener.
+      operationId: secret_show
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: integer
+          format: int64
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SecretOut'
+        '403': {}
+        '404': {}
+        '409': {}
+    put:
+      tags:
+      - http::listeners
+      summary: 'Read by hand: a refused `Json` body is logged with what it holds, and here that is a secret.'
+      operationId: secret_paste
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: integer
+          format: int64
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/SecretIn'
+        required: true
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ListenerView'
+        '400': {}
+        '404': {}
+        '409': {}
+    post:
+      tags:
+      - http::listeners
+      operationId: secret_new
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: integer
+          format: int64
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SecretOut'
+        '404': {}
+        '409': {}
+  /api/listeners/{id}/signals:
+    get:
+      tags:
+      - http::listeners
+      operationId: signals
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: integer
+          format: int64
+      - name: before
+        in: query
+        required: false
+        schema:
+          type: integer
+          format: int64
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SignalsOut'
+        '404': {}
+  /api/listeners/{id}/state:
+    post:
+      tags:
+      - http::listeners
+      operationId: switch
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: integer
+          format: int64
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/SwitchIn'
+        required: true
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ListenerView'
+        '400': {}
+        '404': {}
   /api/me:
     get:
       tags:
@@ -1795,6 +2042,39 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/ToldRules'
+  /api/rules/repo:
+    post:
+      tags:
+      - http::rules
+      operationId: plug
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/RepoIn'
+        required: true
+      responses:
+        '200':
+          description: the repository is plugged in, in place of the one before
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ToldRules'
+        '400':
+          description: it cannot be read, or a rules text is already set beside it; nothing changed
+    delete:
+      tags:
+      - http::rules
+      operationId: unplug
+      responses:
+        '200':
+          description: its rules leave new conversations; what was ticked is kept
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ToldRules'
+        '400':
+          description: set by the configuration
   /api/rules/{id}:
     put:
       tags:
@@ -2516,6 +2796,33 @@ paths:
         '200': {}
         '409':
           description: no worker running
+  /api/threads/{id}/listeners:
+    post:
+      tags:
+      - http::listeners
+      operationId: create
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: integer
+          format: int64
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ListenerIn'
+        required: true
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ListenerView'
+        '400': {}
+        '404': {}
+        '409': {}
   /api/threads/{id}/messages:
     post:
       tags:
@@ -3283,6 +3590,25 @@ paths:
         '400':
           description: the general topic keeps its kind
         '404': {}
+  /api/topics/{id}/listeners:
+    get:
+      tags:
+      - http::listeners
+      operationId: list
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: integer
+          format: int64
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ListenersOut'
+        '404': {}
   /api/topics/{id}/outbox:
     get:
       tags:
@@ -3480,6 +3806,117 @@ paths:
           description: this machine does not update itself
         '409':
           description: an update is already running
+  /api/update-prompts:
+    get:
+      tags:
+      - http::update_prompts
+      operationId: list
+      responses:
+        '200':
+          description: the cards, oldest first
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: '#/components/schemas/UpdatePromptView'
+  /api/update-prompts/{id}/answer:
+    post:
+      tags:
+      - http::update_prompts
+      operationId: answer
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: string
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/UpdateAnswerIn'
+        required: true
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/UpdatePromptView'
+        '400':
+          description: words over 2000 characters
+        '404': {}
+        '409':
+          description: not possible in this state
+  /api/update-prompts/{id}/changes:
+    get:
+      tags:
+      - http::update_prompts
+      operationId: changes
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: string
+      responses:
+        '200':
+          description: what its runs changed, newest first
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: '#/components/schemas/UpdateChange'
+        '404': {}
+  /api/update-prompts/{id}/rows:
+    get:
+      tags:
+      - http::update_prompts
+      operationId: rows
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: string
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: '#/components/schemas/UpdateRow'
+        '404': {}
+        '409':
+          description: this version no longer has the prompt
+  /api/update-prompts/{id}/undo:
+    post:
+      tags:
+      - http::update_prompts
+      operationId: undo_all
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: string
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/UpdateUndoIn'
+        required: true
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/UpdateUndoOut'
+        '404': {}
+        '409':
+          description: a run is open, or nothing to undo
   /api/upkeep/culled:
     post:
       tags:
@@ -3650,6 +4087,10 @@ components:
           format: int64
         result:
           type: string
+        said:
+          oneOf:
+          - $ref: '#/components/schemas/Said'
+          - type: 'null'
         target:
           type:
           - string
@@ -4182,6 +4623,10 @@ components:
           - integer
           - 'null'
           format: int64
+        said:
+          oneOf:
+          - $ref: '#/components/schemas/Said'
+          - type: 'null'
         summary:
           type: string
         target:
@@ -4341,6 +4786,15 @@ components:
           type: array
           items:
             type: string
+        plan_said:
+          type: array
+          items:
+            $ref: '#/components/schemas/Said'
+          description: How the window says each line of `plan`; not sent to agents.
+        said:
+          oneOf:
+          - $ref: '#/components/schemas/Said'
+          - type: 'null'
         summary:
           type: string
         topic_id:
@@ -4389,6 +4843,10 @@ components:
           type: string
         label:
           type: string
+        said:
+          oneOf:
+          - $ref: '#/components/schemas/Said'
+          - type: 'null'
     CloseIn:
       type: object
       properties:
@@ -4439,6 +4897,10 @@ components:
           description: 'What closing it did ("applied: ...", "sent to art", "replied"); `dismissed` for an item dismissed without one.'
         owner:
           type: string
+        said:
+          oneOf:
+          - $ref: '#/components/schemas/ItemSaid'
+          - type: 'null'
         short:
           type: string
         state:
@@ -4831,6 +5293,10 @@ components:
           type:
           - string
           - 'null'
+        why_said:
+          oneOf:
+          - $ref: '#/components/schemas/Said'
+          - type: 'null'
     EngineView:
       type: object
       required:
@@ -5101,6 +5567,56 @@ components:
         user_msgs:
           type: integer
           format: int64
+    HookAddressIn:
+      type: object
+      required:
+      - url
+      properties:
+        url:
+          type: string
+    HookAddressOut:
+      type: object
+      required:
+      - port
+      - app_port
+      - status
+      properties:
+        app_port:
+          type: integer
+          format: int32
+          description: 'The port of the whole app: a tunnel must never lead there.'
+          minimum: 0
+        error:
+          type:
+          - string
+          - 'null'
+        port:
+          type: integer
+          format: int32
+          minimum: 0
+        status:
+          type: string
+          description: closed, open or error
+        url:
+          type:
+          - string
+          - 'null'
+    HookCheck:
+      type: object
+      description: 'A proof set by hand: the header that carries it, how it is made, and the text the site signs.'
+      required:
+      - header
+      - kind
+      properties:
+        header:
+          type: string
+        kind:
+          type: string
+          description: plain, sha256, sha1, sha512 or ed25519
+        text:
+          type:
+          - string
+          - 'null'
     ImportIn:
       type: object
       properties:
@@ -5298,6 +5814,10 @@ components:
           type:
           - string
           - 'null'
+        said:
+          oneOf:
+          - $ref: '#/components/schemas/Said'
+          - type: 'null'
         summary:
           type: string
         thread_id:
@@ -5310,6 +5830,18 @@ components:
           - integer
           - 'null'
           format: int64
+    ItemSaid:
+      type: object
+      description: How the window says an item's text and closing line, when Nier wrote them with values.
+      properties:
+        closed_line:
+          oneOf:
+          - $ref: '#/components/schemas/Said'
+          - type: 'null'
+        text:
+          oneOf:
+          - $ref: '#/components/schemas/Said'
+          - type: 'null'
     ItemView:
       type: object
       required:
@@ -5382,7 +5914,6 @@ components:
           description: '`auto` for an item Nier made from a question or to-do left in a reply (the reply''s event is `event_id`, the sentence is `body`), `task` for a task from a checklist; null otherwise.'
         owner:
           type: string
-          description: '`person`: the person''s to-do (Later, needs you); `agent`: a session''s own to-do, shown with the topic''s tasks.'
         plain:
           type:
           - string
@@ -5418,6 +5949,11 @@ components:
           type:
           - string
           - 'null'
+        said:
+          oneOf:
+          - $ref: '#/components/schemas/ItemSaid'
+            description: '`person`: the person''s to-do (Later, needs you); `agent`: a session''s own to-do, shown with the topic''s tasks.'
+          - type: 'null'
         selected:
           oneOf:
           - $ref: '#/components/schemas/Selected'
@@ -5468,6 +6004,13 @@ components:
           type:
           - string
           - 'null'
+    Kind:
+      type: string
+      enum:
+      - tasks
+      - goals
+      - topics
+      - threads
     KindIn:
       type: object
       required:
@@ -5516,6 +6059,17 @@ components:
           type: array
           items:
             $ref: '#/components/schemas/LargeMove'
+    LastSignal:
+      type: object
+      required:
+      - ts
+      - summary
+      properties:
+        summary:
+          type: string
+        ts:
+          type: integer
+          format: int64
     LeftStatus:
       type: string
       enum:
@@ -5539,6 +6093,230 @@ components:
         used_pct:
           type: number
           format: double
+    ListenerIn:
+      type: object
+      required:
+      - name
+      - source
+      - effect
+      - effect_text
+      - with_text
+      properties:
+        check:
+          oneOf:
+          - $ref: '#/components/schemas/HookCheck'
+          - type: 'null'
+        effect:
+          type: string
+          description: prompt or command
+        effect_text:
+          type: string
+        every_min:
+          type:
+          - integer
+          - 'null'
+          format: int64
+        field:
+          type:
+          - string
+          - 'null'
+        field_values:
+          type:
+          - array
+          - 'null'
+          items:
+            type: string
+        name:
+          type: string
+        proof:
+          type:
+          - string
+          - 'null'
+          description: given, pasted or address; a webhook only, given when absent
+        source:
+          type: string
+          description: webhook, command or file
+        target:
+          type:
+          - string
+          - 'null'
+        with_text:
+          type: boolean
+    ListenerRow:
+      type: object
+      required:
+      - id
+      - thread_id
+      - name
+      - source
+      - effect
+      - effect_text
+      - with_text
+      - made_by
+      - agreed_at
+      - created
+      - fails
+      - lost
+      properties:
+        agreed_at:
+          type: integer
+          format: int64
+        created:
+          type: integer
+          format: int64
+        effect:
+          type: string
+        effect_text:
+          type: string
+        every_min:
+          type:
+          - integer
+          - 'null'
+          format: int64
+        fails:
+          type: integer
+          format: int64
+        field:
+          type:
+          - string
+          - 'null'
+        held_at:
+          type:
+          - integer
+          - 'null'
+          format: int64
+        held_by:
+          type:
+          - string
+          - 'null'
+        hook_id:
+          type:
+          - string
+          - 'null'
+        id:
+          type: integer
+          format: int64
+        last_call:
+          type:
+          - integer
+          - 'null'
+          format: int64
+        last_call_note:
+          type:
+          - string
+          - 'null'
+        last_check:
+          type:
+          - integer
+          - 'null'
+          format: int64
+        last_error:
+          type:
+          - string
+          - 'null'
+        last_good:
+          type:
+          - integer
+          - 'null'
+          format: int64
+        lost:
+          type: integer
+          format: int64
+        made_by:
+          type: string
+        name:
+          type: string
+        next_check:
+          type:
+          - integer
+          - 'null'
+          format: int64
+        off_by:
+          type:
+          - string
+          - 'null'
+        proof:
+          type:
+          - string
+          - 'null'
+          description: 'How a webhook proves itself: given, pasted or address.'
+        proof_seen:
+          type:
+          - string
+          - 'null'
+        source:
+          type: string
+        target:
+          type:
+          - string
+          - 'null'
+        thread_id:
+          type: integer
+          format: int64
+        with_text:
+          type: boolean
+    ListenerView:
+      allOf:
+      - $ref: '#/components/schemas/ListenerRow'
+      - type: object
+        required:
+        - secret_set
+        - status
+        - waiting
+        - today
+        properties:
+          check:
+            oneOf:
+            - $ref: '#/components/schemas/HookCheck'
+            - type: 'null'
+          field_values:
+            type:
+            - array
+            - 'null'
+            items:
+              type: string
+          last_signal:
+            oneOf:
+            - $ref: '#/components/schemas/LastSignal'
+            - type: 'null'
+          local_url:
+            type:
+            - string
+            - 'null'
+            description: Null for a proof by address, which is a secret.
+          outside_url:
+            type:
+            - string
+            - 'null'
+          port_error:
+            type:
+            - string
+            - 'null'
+            description: Why the port that takes webhooks from outside cannot be used.
+          reason:
+            type:
+            - string
+            - 'null'
+            description: Why signals wait.
+          secret_set:
+            type: boolean
+            description: The secret the site gave is stored.
+          status:
+            $ref: '#/components/schemas/Status'
+          today:
+            $ref: '#/components/schemas/Today'
+          waiting:
+            type: integer
+            format: int64
+    ListenersOut:
+      type: object
+      required:
+      - listeners
+      properties:
+        listeners:
+          type: array
+          items:
+            $ref: '#/components/schemas/ListenerView'
     LowDiskReport:
       type: object
       required:
@@ -5854,6 +6632,10 @@ components:
           - string
           - 'null'
           description: Why it cannot run here.
+        unavailable_said:
+          oneOf:
+          - $ref: '#/components/schemas/Said'
+          - type: 'null'
     OptionsView:
       type: object
       required:
@@ -6422,6 +7204,14 @@ components:
         dry_run:
           type: boolean
       additionalProperties: false
+    RepoIn:
+      type: object
+      required:
+      - address
+      properties:
+        address:
+          type: string
+          description: A git address or a folder.
     RepoIndex:
       type: object
       required:
@@ -6447,6 +7237,34 @@ components:
           type: string
         name:
           type: string
+    RepoView:
+      type: object
+      required:
+      - name
+      - title
+      - address
+      - set_by_config
+      - company
+      properties:
+        address:
+          type: string
+        company:
+          type: boolean
+        error:
+          type:
+          - string
+          - 'null'
+        name:
+          type: string
+        read_at:
+          type:
+          - integer
+          - 'null'
+          format: int64
+        set_by_config:
+          type: boolean
+        title:
+          type: string
     RetentionIn:
       type: object
       properties:
@@ -6466,6 +7284,31 @@ components:
             $ref: '#/components/schemas/Deletion'
         dry_run:
           type: boolean
+    ReviewedIn:
+      type: object
+      required:
+      - subject
+      - id
+      - reason
+      properties:
+        dry_run:
+          type: boolean
+        id:
+          type: integer
+          format: int64
+        reason:
+          type: string
+        subject:
+          $ref: '#/components/schemas/UpdateSubject'
+      additionalProperties: false
+    ReviewedOut:
+      type: object
+      required:
+      - left
+      properties:
+        left:
+          type: integer
+          minimum: 0
     RewindIn:
       type: object
       required:
@@ -6671,6 +7514,22 @@ components:
           - 'null'
         state:
           type: string
+    Said:
+      type: object
+      description: 'A sentence with values: the English, the catalogue key and what fills it.'
+      required:
+      - text
+      - key
+      properties:
+        args:
+          type: object
+          additionalProperties: {}
+          propertyNames:
+            type: string
+        key:
+          type: string
+        text:
+          type: string
     Saved:
       type: object
       required:
@@ -6754,6 +7613,25 @@ components:
         ts:
           type: integer
           format: int64
+    SecretIn:
+      type: object
+      required:
+      - secret
+      properties:
+        secret:
+          type: string
+    SecretOut:
+      type: object
+      required:
+      - address
+      properties:
+        address:
+          type: string
+          description: What the site is told to call.
+        secret:
+          type:
+          - string
+          - 'null'
     Selected:
       type: object
       properties:
@@ -6765,6 +7643,56 @@ components:
           type:
           - string
           - 'null'
+    SignalRow:
+      type: object
+      required:
+      - id
+      - ts
+      - summary
+      - state
+      properties:
+        acted_at:
+          type:
+          - integer
+          - 'null'
+          format: int64
+        body:
+          type:
+          - string
+          - 'null'
+        event_id:
+          type:
+          - integer
+          - 'null'
+          format: int64
+        exit_code:
+          type:
+          - integer
+          - 'null'
+          format: int64
+        id:
+          type: integer
+          format: int64
+        result:
+          type:
+          - string
+          - 'null'
+        state:
+          type: string
+        summary:
+          type: string
+        ts:
+          type: integer
+          format: int64
+    SignalsOut:
+      type: object
+      required:
+      - signals
+      properties:
+        signals:
+          type: array
+          items:
+            $ref: '#/components/schemas/SignalRow'
     SimilarTopic:
       type: object
       required:
@@ -6834,6 +7762,14 @@ components:
           type: array
           items:
             type: string
+        plan_said:
+          type: array
+          items:
+            $ref: '#/components/schemas/Said'
+        said:
+          oneOf:
+          - $ref: '#/components/schemas/Said'
+          - type: 'null'
         summary:
           type: string
         topics:
@@ -7132,6 +8068,10 @@ components:
           format: double
         hint:
           type: string
+        hint_said:
+          oneOf:
+          - $ref: '#/components/schemas/Said'
+          - type: 'null'
         label:
           type: string
         pct:
@@ -7303,6 +8243,17 @@ components:
             - stats
           page:
             $ref: '#/components/schemas/StatsPage'
+    Status:
+      type: string
+      enum:
+      - off
+      - topic_paused
+      - needs_secret
+      - on_hold
+      - failing
+      - waiting
+      - running
+      - listening
     StatusView:
       type: object
       required:
@@ -7588,6 +8539,28 @@ components:
             enum:
             - topics
       - type: object
+        description: The listeners of this topic, their signals or their state changed.
+        required:
+        - topic_id
+        - type
+        properties:
+          topic_id:
+            type: integer
+            format: int64
+          type:
+            type: string
+            enum:
+            - listeners
+      - type: object
+        description: What the Rules screen shows may have changed.
+        required:
+        - type
+        properties:
+          type:
+            type: string
+            enum:
+            - rules
+      - type: object
         description: The person had a conversation in front of them, in this window or another.
         required:
         - thread_id
@@ -7861,6 +8834,19 @@ components:
         topic_id:
           type: integer
           format: int64
+    Switch:
+      type: string
+      enum:
+      - on
+      - hold
+      - off
+    SwitchIn:
+      type: object
+      required:
+      - to
+      properties:
+        to:
+          $ref: '#/components/schemas/Switch'
     Target:
       type: object
       required:
@@ -8109,6 +9095,22 @@ components:
             type:
             - string
             - 'null'
+    Today:
+      type: object
+      required:
+      - signals
+      - prompts
+      - runs
+      properties:
+        prompts:
+          type: integer
+          format: int64
+        runs:
+          type: integer
+          format: int64
+        signals:
+          type: integer
+          format: int64
     TodoImportIn:
       type: object
       properties:
@@ -8136,8 +9138,10 @@ components:
       enum:
       - topic
       - needed
+      - repo
       - habit
       - coding
+      - outside
     ToldRule:
       type: object
       required:
@@ -8153,6 +9157,9 @@ components:
       - why
       - tick
       - depends
+      - engines
+      - company
+      - given
       properties:
         always:
           type: boolean
@@ -8160,12 +9167,29 @@ components:
         bytes:
           type: integer
           minimum: 0
+        changed_at:
+          type:
+          - integer
+          - 'null'
+          format: int64
+          description: When the repository last changed the text of this rule.
+        company:
+          type: boolean
+          description: A rule of the company's repository.
         depends:
           type: array
           items:
             type: string
+        engines:
+          type: array
+          items:
+            type: string
+          description: The engines concerned, when only some are.
         from:
           type: string
+        given:
+          type: boolean
+          description: The organisation's installer already gives this text to some engines.
         id:
           type: string
         kind:
@@ -8180,8 +9204,13 @@ components:
         order:
           type: integer
           format: int32
-          description: The lower number wins.
+          description: The lower number wins; 0 has no rank.
           minimum: 0
+        replaced_by:
+          type:
+          - string
+          - 'null'
+          description: The repository whose rule is sent instead.
         text:
           type: string
           description: What a new conversation receives.
@@ -8202,6 +9231,10 @@ components:
       required:
       - rules
       properties:
+        repo:
+          oneOf:
+          - $ref: '#/components/schemas/RepoView'
+          - type: 'null'
         rules:
           type: array
           items:
@@ -8236,6 +9269,11 @@ components:
           type:
           - string
           - 'null'
+        id:
+          type:
+          - integer
+          - 'null'
+          format: int64
         plan:
           type: array
           items:
@@ -8388,6 +9426,10 @@ components:
           type: string
         why:
           type: string
+        why_said:
+          oneOf:
+          - $ref: '#/components/schemas/Said'
+          - type: 'null'
     UndoBody:
       type: object
       properties:
@@ -8414,6 +9456,11 @@ components:
           type: array
           items:
             type: string
+        changes_said:
+          type: array
+          items:
+            $ref: '#/components/schemas/Said'
+          description: How the window says each line of `changes`; not sent to agents.
         dry_run:
           type: boolean
         hint:
@@ -8422,6 +9469,56 @@ components:
           - 'null'
         undone:
           type: boolean
+    UpdateAnswerIn:
+      type: object
+      required:
+      - choice
+      properties:
+        choice:
+          $ref: '#/components/schemas/UpdateChoice'
+        words:
+          type:
+          - string
+          - 'null'
+          description: 'What the person adds to the prompt: null leaves what is kept, "" clears it.'
+    UpdateChange:
+      type: object
+      required:
+      - applied_id
+      - summary
+      - undone
+      properties:
+        applied_id:
+          type: integer
+          format: int64
+        summary:
+          type: string
+        undone:
+          type: boolean
+    UpdateChanger:
+      type: string
+      enum:
+      - you
+      - agent
+      - unknown
+    UpdateChoice:
+      type: string
+      enum:
+      - accept
+      - later
+      - skip
+      - stop
+    UpdateCount:
+      type: object
+      required:
+      - action
+      - count
+      properties:
+        action:
+          type: string
+        count:
+          type: integer
+          format: int64
     UpdateItemIn:
       type: object
       properties:
@@ -8448,6 +9545,225 @@ components:
           - 'null'
           description: topic id or name to move the item to.
       additionalProperties: false
+    UpdateKept:
+      type: object
+      required:
+      - subject
+      - id
+      - label
+      - reason
+      properties:
+        id:
+          type: integer
+          format: int64
+        label:
+          type: string
+        reason:
+          type: string
+        subject:
+          $ref: '#/components/schemas/UpdateSubject'
+    UpdateLeft:
+      type: object
+      required:
+      - subject
+      - id
+      - label
+      properties:
+        id:
+          type: integer
+          format: int64
+        label:
+          type: string
+        subject:
+          $ref: '#/components/schemas/UpdateSubject'
+        topic_id:
+          type:
+          - integer
+          - 'null'
+          format: int64
+    UpdateLeftOut:
+      type: object
+      required:
+      - run
+      - prompt
+      - may_change
+      - total
+      - reviewed
+      - left
+      properties:
+        left:
+          type: array
+          items:
+            $ref: '#/components/schemas/UpdateLeft'
+        may_change:
+          type: array
+          items:
+            $ref: '#/components/schemas/Kind'
+        prompt:
+          type: string
+        reviewed:
+          type: integer
+          format: int64
+        run:
+          type: integer
+          format: int64
+        total:
+          type: integer
+          format: int64
+    UpdatePromptView:
+      type: object
+      description: One card; when this build no longer has the file, only the title and the state are filled.
+      required:
+      - id
+      - title
+      - why
+      - state
+      - found
+      - may_change
+      - condition
+      - never_touches
+      - model
+      - effort
+      - prompt
+      properties:
+        condition:
+          type: string
+        effort:
+          type: string
+        found:
+          type: integer
+          format: int64
+          description: What the question finds now while the card waits for an answer, else what it found at first.
+        id:
+          type: string
+        item_id:
+          type:
+          - integer
+          - 'null'
+          format: int64
+        may_change:
+          type: array
+          items:
+            $ref: '#/components/schemas/Kind'
+        model:
+          type: string
+        never_touches:
+          type: string
+        prompt:
+          type: string
+        run:
+          oneOf:
+          - $ref: '#/components/schemas/UpdateRunView'
+          - type: 'null'
+        state:
+          type: string
+        subject:
+          oneOf:
+          - $ref: '#/components/schemas/UpdateSubject'
+          - type: 'null'
+        thread_id:
+          type:
+          - integer
+          - 'null'
+          format: int64
+        title:
+          type: string
+        waits:
+          oneOf:
+          - $ref: '#/components/schemas/UpdateWaits'
+          - type: 'null'
+        why:
+          type: string
+        words:
+          type:
+          - string
+          - 'null'
+    UpdateRefusal:
+      type: object
+      required:
+      - what
+      - why
+      properties:
+        by:
+          oneOf:
+          - $ref: '#/components/schemas/UpdateChanger'
+            description: Who changed it since, or null when it was refused for another reason, then said by `why`.
+          - type: 'null'
+        what:
+          type: string
+        why:
+          type: string
+    UpdateRow:
+      type: object
+      required:
+      - subject
+      - id
+      - label
+      properties:
+        id:
+          type: integer
+          format: int64
+        label:
+          type: string
+        subject:
+          $ref: '#/components/schemas/UpdateSubject'
+    UpdateRunView:
+      type: object
+      description: The last run of a prompt, with what all of its runs changed.
+      required:
+      - id
+      - started
+      - total
+      - left
+      - kept
+      - changes
+      - standing
+      properties:
+        changes:
+          type: array
+          items:
+            $ref: '#/components/schemas/UpdateCount'
+        ended:
+          type:
+          - integer
+          - 'null'
+          format: int64
+        id:
+          type: integer
+          format: int64
+        kept:
+          type: array
+          items:
+            $ref: '#/components/schemas/UpdateKept'
+          description: The rows left as they are on purpose, with the agent's reason.
+        left:
+          type: array
+          items:
+            $ref: '#/components/schemas/UpdateLeft'
+        reason:
+          type:
+          - string
+          - 'null'
+        result:
+          type:
+          - string
+          - 'null'
+        standing:
+          type: integer
+          format: int64
+          description: The changes not undone.
+        started:
+          type: integer
+          format: int64
+        total:
+          type: integer
+          format: int64
+          description: The rows the run may touch, and of them those not settled.
+        undone:
+          type:
+          - integer
+          - 'null'
+          format: int64
     UpdateState:
       type: object
       required:
@@ -8469,6 +9785,48 @@ components:
           $ref: '#/components/schemas/Phase'
         step:
           type: string
+    UpdateSubject:
+      type: string
+      enum:
+      - item
+      - topic
+    UpdateUndoIn:
+      type: object
+      properties:
+        dry_run:
+          type: boolean
+      additionalProperties: false
+    UpdateUndoOut:
+      type: object
+      required:
+      - dry_run
+      - undone
+      - changes
+      - refused
+      properties:
+        changes:
+          type: array
+          items:
+            $ref: '#/components/schemas/UpdateCount'
+          description: The same changes, counted by action.
+        dry_run:
+          type: boolean
+        refused:
+          type: array
+          items:
+            $ref: '#/components/schemas/UpdateRefusal'
+        undone:
+          type: array
+          items:
+            type: string
+    UpdateWaits:
+      type: string
+      description: Why an accepted or running prompt does not move.
+      enum:
+      - other
+      - usage
+      - network
+      - you
     UsageFrom:
       type: string
       enum:

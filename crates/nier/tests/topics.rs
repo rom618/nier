@@ -123,7 +123,7 @@ async fn folder_history_and_longest_prefix_lookup() {
     nier::db::topics::insert_folder(pool, idb, "/old/issues/a/sub", "legacy", Some(moved)).await.unwrap();
     let hit = |p: &str| {
         let p = p.to_string();
-        async move { nier::db::topics::topic_by_folder_prefix(pool, &p).await.unwrap().map(|t| t.id) }
+        async move { nier::services::transcripts::topic_for_cwd(&p, &nier::services::transcripts::Folders::of_topics(pool).await.unwrap()) }
     };
     assert_eq!(hit("/old/issues/a").await, Some(ida));
     assert_eq!(hit("/old/issues/a/x/y").await, Some(ida));

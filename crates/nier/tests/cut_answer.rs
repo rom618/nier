@@ -26,8 +26,7 @@ async fn named_thread(env: &common::Env, topic: &str) -> (i64, String) {
     let before = env.engine.names();
     let thread = env.new_thread(topic).await;
     send(env, thread, "hi").await;
-    env.wait_events(thread, 2).await;
-    env.settle(thread).await;
+    env.idle(thread).await;
     let name = env.engine.names().into_iter().find(|n| !before.contains(n)).unwrap();
     env.engine.set_no_echo(true);
     (thread, name)
@@ -42,6 +41,7 @@ async fn errors(env: &common::Env, thread: i64) -> Vec<Value> {
 }
 
 async fn cut_by(env: &common::Env, thread: i64, name: &str, error: &str) -> i64 {
+    env.settle(thread).await;
     let before = errors(env, thread).await.len();
     env.engine.push(name, EngineEventKind::ToolCall { id: "t1".into(), name: "Read".into(), input: json!({}) });
     env.engine.push(name, EngineEventKind::ToolResult { tool_use_id: "t1".into(), content: "x".into(), is_error: false });
@@ -181,6 +181,7 @@ async fn an_answer_that_goes_through_gives_the_tries_back() {
     common::wait_for("told the network is back", async || woken(&env, thread).await == 1).await;
     cut_by(&env, thread, &name, OUT_OF_REACH).await;
     common::wait_for("a try", async || told(&env, thread).await == 1).await;
+    env.settle(thread).await;
     env.engine.push(&name, EngineEventKind::AssistantText { text: "Done.".into(), message_id: None, stop_reason: None });
     env.engine.push(&name, EngineEventKind::TurnEnd);
     common::wait_for("the answer", async || env.events(thread).await.iter().any(|e| e["body"]["text"] == "Done.") && !env.state.turn_active(thread)).await;
@@ -528,7 +529,7 @@ async fn writing(env: &common::Env, thread: i64, name: &str, text: &str) {
     send(env, thread, text).await;
     env.settle(thread).await;
     env.engine.push(name, EngineEventKind::UserText { text: text.into() });
-    common::wait_for("the turn open", async || env.state.turn_active(thread)).await;
+    env.wait_echoed(thread, text).await;
 }
 
 #[tokio::test]

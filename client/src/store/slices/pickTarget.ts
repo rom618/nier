@@ -7,6 +7,7 @@ import { getState, set } from "../store";
 import { fail, toast } from "./nav";
 import { applyItem } from "./items";
 import { resultToast } from "./picks";
+import { t } from "../../lang";
 
 export interface PickTargetSlice {
   pickTarget: PickTarget | null;
@@ -35,14 +36,14 @@ export function startRoutePick(item: Item, text?: string) {
 }
 
 export async function sendRoute(item: Item, topicId?: number, text?: string) {
-  set((s) => ({ picks: setPick(s.picks, item.id, { ans: "send", label: "Send", note: "", pending: true }), pickTarget: null, modal: s.pickTarget ? null : s.modal }));
+  set((s) => ({ picks: setPick(s.picks, item.id, { ans: "send", label: t("Send"), note: "", pending: true }), pickTarget: null, modal: s.pickTarget ? null : s.modal }));
   try {
     const done = await api.answerItem(item.id, routeAnswer(topicId, text));
     applyItem(done);
     resultToast(done);
   } catch (e) {
     set((s) => ({ picks: clearPick(s.picks, item.id) }));
-    toast(`Not sent: ${fail(e)}`);
+    toast(t("Not sent: {error}", { error: fail(e) }));
   }
 }
 
@@ -60,6 +61,6 @@ export async function chooseMoveTarget(topic: Topic) {
     set({ move: { thread: pt.thread, topicId: topic.id, topicName: topic.name, out }, pickTarget: null, modal: "move" });
   } catch (e) {
     set({ pickTarget: null, modal: null });
-    toast(`Cannot move: ${fail(e)}`);
+    toast(t("Cannot move: {error}", { error: fail(e) }));
   }
 }

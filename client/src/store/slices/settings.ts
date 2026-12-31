@@ -1,16 +1,20 @@
+import { type Lang, type LanguageChoice, load } from "../../lang";
 import { DEFAULT_PREFS, type Prefs, GLASS, TEXT_PX, parsePrefs } from "../../logic/prefs";
 import * as api from "../../api/client";
 import { getState, loadLocal, saveLocal, set } from "../store";
+import { toldItem } from "../../logic/said";
 
 export interface SettingsSlice {
   theme: ThemeChoice;
   prefs: Prefs;
+  lang: Lang;
 }
 
 export function settingsInitial(): SettingsSlice {
   return {
     theme: "auto",
     prefs: { ...DEFAULT_PREFS },
+    lang: "en",
   };
 }
 
@@ -22,6 +26,12 @@ export function setTheme(t: ThemeChoice) {
   if (t === "auto") root.removeAttribute("data-theme");
   else root.setAttribute("data-theme", t);
   saveLocal("nier-theme", t);
+}
+
+export async function setLanguage(choice: LanguageChoice) {
+  const lang = await load(choice);
+  document.documentElement.lang = lang;
+  set((s) => ({ lang, items: s.items.map(toldItem), previews: {} }));
 }
 
 export function loadTheme() {
@@ -53,6 +63,7 @@ export function setPref<K extends keyof Prefs>(key: K, value: Prefs[K]) {
   set(key === "detailOpen" ? { prefs, detail: value as boolean } : { prefs });
   applyPrefs(prefs);
   saveLocal("nier-prefs", JSON.stringify(prefs));
+  if (key === "language") void setLanguage(prefs.language);
 }
 
 export function toggleWideChat() {

@@ -1,5 +1,4 @@
-use super::{Holder, Holders, How, is_cargo_family};
-use crate::platform::dirs;
+use super::{Holder, Holders, How, Scan, is_cargo_family};
 use std::collections::HashMap;
 use std::ffi::OsStr;
 use std::io::ErrorKind;
@@ -8,7 +7,6 @@ use std::os::unix::fs::MetadataExt;
 use std::path::{Path, PathBuf};
 
 const DELETED: &str = " (deleted)";
-const TARGET_DIR_KEYS: [&str; 3] = ["CARGO_TARGET_DIR=", "CARGO_BUILD_TARGET_DIR=", "build.target-dir="];
 
 fn undeleted(path: &[u8]) -> PathBuf {
     PathBuf::from(OsStr::from_bytes(path.strip_suffix(DELETED.as_bytes()).unwrap_or(path)))
@@ -26,55 +24,9 @@ fn denied<T>(result: &std::io::Result<T>) -> bool {
     result.as_ref().is_err_and(|e| e.kind() == ErrorKind::PermissionDenied)
 }
 
-fn arg_names(arg: &str, path: &str) -> bool {
-    arg.match_indices(path).any(|(i, _)| arg[i + path.len()..].chars().next().is_none_or(|c| c == '/'))
-}
-
-fn option<'a>(args: &'a [String], i: usize, name: &str) -> Option<&'a str> {
-    if args[i] == name { args.get(i + 1).map(String::as_str) } else { args[i].strip_prefix(name)?.strip_prefix('=') }
-}
-
-fn resolve(value: &str, cwd: Option<&Path>) -> Option<PathBuf> {
-    let p = Path::new(value);
-    let joined = if p.is_absolute() { p.to_path_buf() } else { cwd?.join(p) };
-    Some(dirs::canonical(&joined).unwrap_or(joined))
-}
-
 fn nul_fields(path: &Path) -> Vec<String> {
     let Ok(raw) = std::fs::read(path) else { return Vec::new() };
     raw.split(|b| *b == 0).filter(|f| !f.is_empty()).map(|f| String::from_utf8_lossy(f).into_owned()).collect()
-}
-
-struct Scan<'a> {
-    scope: &'a Path,
-    paths: &'a [PathBuf],
-    hits: HashMap<usize, How>,
-}
-
-impl Scan<'_> {
-    fn hit(&mut self, i: usize, how: How) {
-        let slot = self.hits.entry(i).or_insert(how);
-        *slot = (*slot).min(how);
-    }
-
-    /// A build run for `at` writes into the `target` of its folder or of one above, often with no file open there.
-    fn project(&mut self, at: &Path, how: How) {
-        let builds_into = |p: &Path| p.file_name().is_some_and(|n| n == "target") && p.parent().is_some_and(|project| at.starts_with(project));
-        let matched: Vec<usize> = self.paths.iter().enumerate().filter(|(_, p)| builds_into(p)).map(|(i, _)| i).collect();
-        for i in matched {
-            self.hit(i, how);
-        }
-    }
-
-    fn link(&mut self, link: &Path, how: How) {
-        if !link.starts_with(self.scope) {
-            return;
-        }
-        let matched: Vec<usize> = self.paths.iter().enumerate().filter(|(_, p)| link.starts_with(p)).map(|(i, _)| i).collect();
-        for i in matched {
-            self.hit(i, how);
-        }
-    }
 }
 
 fn scan_process(dir: &Path, comm: &str, scope: &Path, paths: &[PathBuf]) -> (HashMap<usize, How>, bool) {
@@ -101,30 +53,7 @@ fn scan_process(dir: &Path, comm: &str, scope: &Path, paths: &[PathBuf]) -> (Has
         scan.link(&file, How::Map);
     }
     if is_cargo_family(comm) {
-        if let Some(c) = cwd.as_deref().filter(|_| comm != "rust-analyzer") {
-            scan.project(c, How::Cwd);
-        }
-        let args = nul_fields(&dir.join("cmdline"));
-        for (i, arg) in args.iter().enumerate() {
-            let keyed = TARGET_DIR_KEYS.iter().find_map(|key| arg.split_once(key)).map(|(_, v)| v.trim_matches(['"', '\'']));
-            if let Some(t) = option(&args, i, "--target-dir").or(keyed).and_then(|v| resolve(v, cwd.as_deref())) {
-                scan.link(&t, How::Arg);
-            }
-            if let Some(manifest) = option(&args, i, "--manifest-path").and_then(|v| resolve(v, cwd.as_deref())) {
-                scan.project(&manifest, How::Arg);
-            }
-            for (idx, p) in paths.iter().enumerate() {
-                if arg_names(arg, &p.to_string_lossy()) {
-                    scan.hit(idx, How::Arg);
-                }
-            }
-        }
-        for var in nul_fields(&dir.join("environ")) {
-            let value = var.strip_prefix("CARGO_TARGET_DIR=").or_else(|| var.strip_prefix("CARGO_BUILD_TARGET_DIR="));
-            if let Some(t) = value.and_then(|v| resolve(v, cwd.as_deref())) {
-                scan.link(&t, How::Env);
-            }
-        }
+        scan.cargo(comm, cwd.as_deref(), &nul_fields(&dir.join("cmdline")), &nul_fields(&dir.join("environ")));
     }
     (scan.hits, blind)
 }
@@ -159,6 +88,7 @@ pub fn holders(proc_root: &Path, scope: &Path, paths: &[PathBuf]) -> std::io::Re
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::platform::dirs;
     use std::os::unix::fs::symlink;
 
     struct Fake {

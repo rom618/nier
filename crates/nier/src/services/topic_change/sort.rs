@@ -1,4 +1,7 @@
+use axum::http::StatusCode;
+use crate::util::said::shown;
 use crate::AppState;
+use crate::util::said::{Said, said};
 use crate::util::text::clip_chars;
 use crate::db::sort::{self as q, ProposalRow};
 pub use crate::db::sort::RunRow;
@@ -155,7 +158,7 @@ pub async fn propose(state: &AppState) -> ServiceResult<RunRow> {
 
 pub async fn propose_for(state: &AppState, only: Option<&std::collections::HashSet<i64>>, kind: &str) -> ServiceResult<RunRow> {
     if let Some(running) = q::runs(&state.pool).await?.into_iter().find(|r| r.state == "running") {
-        return Err(ServiceError::Conflict(format!("sort run {} is still running", running.id)));
+        return Err(ServiceError::Told(StatusCode::CONFLICT, said!("sort run {run} is still running", run = running.id)));
     }
     let name = format!("sort-{}", now_ms());
     let view = crate::services::topics::create(state, &name, TopicKind::Task, None).await?;
@@ -176,7 +179,7 @@ async fn topic_by_folder_name(state: &AppState, name: &str) -> ServiceResult<Top
     if let Some(t) = topics_q::get_topic_by_name(&state.pool, name).await? {
         return Ok(t);
     }
-    topics_q::list_topics(&state.pool).await?.into_iter().find(|t| Path::new(&t.folder).file_name().is_some_and(|n| n.to_string_lossy() == name)).ok_or_else(|| ServiceError::BadRequest(format!("unknown folder {name}")))
+    topics_q::list_topics(&state.pool).await?.into_iter().find(|t| Path::new(&t.folder).file_name().is_some_and(|n| n.to_string_lossy() == name)).ok_or_else(|| ServiceError::Told(StatusCode::BAD_REQUEST, said!("unknown folder {name}", name = name)))
 }
 
 pub fn validate_action(action: &str, target: Option<&str>) -> Result<(), String> {
@@ -198,7 +201,7 @@ pub async fn record_proposal(state: &AppState, worker_thread: i64, text: &str, d
     validate_action(action, get("target")).map_err(ServiceError::BadRequest)?;
     let topic = topic_by_folder_name(state, folder).await?;
     if topic.id == thread.topic_id {
-        return Err(ServiceError::BadRequest("the scratch topic is not sorted".into()));
+        return Err(ServiceError::BadRequest(shown!("the scratch topic is not sorted").into()));
     }
     let id = q::upsert_proposal(&state.pool, run.id, topic.id, action, get("target"), text, now_ms()).await?;
     Ok(json!({"shown": true, "proposal_id": id}))
@@ -257,7 +260,7 @@ pub struct AcceptOut {
 pub async fn accept_as(state: &AppState, id: i64, edits: Edits, actor: &str, dry_run: bool) -> ServiceResult<AcceptOut> {
     let p = q::get(&state.pool, id).await?.ok_or(ServiceError::NotFound)?;
     if p.state != "pending" {
-        return Err(ServiceError::Conflict("already decided".into()));
+        return Err(ServiceError::Conflict(shown!("already decided").into()));
     }
     let action = edits.action.clone().unwrap_or_else(|| p.action.clone());
     let target = edits.target.clone().or(p.target.clone());
@@ -282,17 +285,21 @@ pub struct AcceptAllLine {
     pub action: String,
     pub target: Option<String>,
     pub result: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub said: Option<Said>,
 }
 
 pub async fn accept_all(state: &AppState, run_id: Option<i64>, actor: &str, dry_run: bool) -> ServiceResult<Vec<AcceptAllLine>> {
     let mut lines = Vec::new();
     for p in q::pending_of_run(&state.pool, run_id).await? {
-        let result = match accept_as(state, p.id, Edits::default(), actor, dry_run).await {
-            Ok(out) if dry_run => format!("would apply: {}", out.change.summary),
-            Ok(out) => format!("applied: {}", out.change.summary),
-            Err(e) => format!("failed: {e}"),
+        let line = match accept_as(state, p.id, Edits::default(), actor, dry_run).await {
+            Ok(out) => {
+                let summary = out.change.said.clone().unwrap_or_else(|| Said::words(out.change.summary.clone()));
+                if dry_run { said!("would apply: {summary}", summary = summary) } else { said!("applied: {summary}", summary = summary) }
+            }
+            Err(e) => said!("failed: {error}", error = e.to_string()),
         };
-        lines.push(AcceptAllLine { proposal_id: p.id, action: p.action, target: p.target, result });
+        lines.push(AcceptAllLine { proposal_id: p.id, action: p.action, target: p.target, result: line.text.clone(), said: Some(line) });
     }
     Ok(lines)
 }
@@ -312,12 +319,12 @@ pub async fn refuse_with(state: &AppState, id: i64, reason: Option<&str>, dry_ru
     let p = q::get(&state.pool, id).await?.ok_or(ServiceError::NotFound)?;
     if dry_run {
         if p.state != "pending" {
-            return Err(ServiceError::Conflict("already decided".into()));
+            return Err(ServiceError::Conflict(shown!("already decided").into()));
         }
         return view_of(state, id).await;
     }
     if !q::decide(&state.pool, id, "refused", &p.action, p.target.as_deref(), reason, now_ms()).await? {
-        return Err(ServiceError::Conflict("already decided".into()));
+        return Err(ServiceError::Conflict(shown!("already decided").into()));
     }
     view_of(state, id).await
 }

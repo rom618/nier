@@ -34,6 +34,7 @@ import { blockersOf, formPlaced } from "../selectors";
 import { getState } from "../store";
 import { formOf, setForm } from "./nav";
 import { commitAnswer, dismissItem, setSending } from "./items";
+import { type PlainKey, t } from "../../lang";
 
 export interface PromptSlice {
   forms: Record<number, FormState>;
@@ -54,12 +55,12 @@ function promptCtx() {
   return { th, list, form, item: list[form.idx] as Item | undefined };
 }
 
-const NEED_TEXT = "Type your answer first, or pick an option";
+const NEED_TEXT: PlainKey = "Type your answer first, or pick an option";
 
 function advanceForm(th: number, list: Item[], next: FormState) {
   const item = list[next.idx];
   if (item && !isAnswered(item, next) && wantsFree(item, next)) {
-    setForm(th, next, NEED_TEXT);
+    setForm(th, next, t(NEED_TEXT));
     return;
   }
   if (item?.form && sendsAlone(item) && !noteOf(list, next)) {
@@ -92,7 +93,7 @@ export function promptCommentEnter() {
     return;
   }
   if (c.item && isAnswered(c.item, c.form)) void sendAnswers();
-  else setForm(c.th, c.form, "Pick an option first");
+  else setForm(c.th, c.form, t("Pick an option first"));
 }
 
 export function promptTab(idx: number) {
@@ -175,7 +176,7 @@ export function promptFreeConfirm() {
   const c = promptCtx();
   if (!c?.item) return;
   if (!(c.form.answers[c.item.id]?.free ?? "").trim()) {
-    setForm(c.th, c.form, NEED_TEXT);
+    setForm(c.th, c.form, t(NEED_TEXT));
     return;
   }
   advanceForm(c.th, c.list, c.form);
@@ -213,7 +214,7 @@ export function promptSubmit() {
     void sendAnswers();
     return;
   }
-  setForm(th, goTo(form, list.length, gap), "Answer this question first");
+  setForm(th, goTo(form, list.length, gap), t("Answer this question first"));
 }
 
 export function promptClamp() {
@@ -284,7 +285,7 @@ export async function promptChat(item: Item) {
   const ids = expandForms([parent]).map((p) => p.id);
   const form = th === null ? null : formOf(th);
   if (th !== null && form) setForm(th, afterSend(form, ids));
-  const sent = await commitAnswer(parent, { ans: "", label: "Chat about this", note: "" }, { note: CHAT_TEXT });
+  const sent = await commitAnswer(parent, { ans: "", label: t("Chat about this"), note: "" }, { note: CHAT_TEXT });
   if (!sent && th !== null && form) giveAnswersBack(th, form, ids);
   setTimeout(() => document.getElementById("msgbox")?.focus(), 0);
 }
@@ -331,6 +332,6 @@ async function declineForm(th: number, parentId: number) {
   const form = formOf(th);
   const ids = expandForms([parent]).map((p) => p.id);
   setForm(th, afterSend(form, ids));
-  if (!(await commitAnswer(parent, { ans: "", label: "Declined", note: "" }, { answers: {} }))) giveAnswersBack(th, form, ids);
+  if (!(await commitAnswer(parent, { ans: "", label: t("Declined"), note: "" }, { answers: {} }))) giveAnswersBack(th, form, ids);
   setTimeout(() => (document.getElementById("prompt") ?? document.getElementById("msgbox"))?.focus(), 0);
 }

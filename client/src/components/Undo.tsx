@@ -1,6 +1,7 @@
 import { useState } from "react";
 import * as api from "../api/client";
 import { Btn, LinkBtn } from "./Primitives";
+import { t, told } from "../lang";
 
 function msg(e: unknown): string {
   return e instanceof Error ? e.message : String(e);
@@ -16,7 +17,7 @@ export function UndoControl({ id, onDone }: { id: number; onDone: () => void }) 
     setError("");
     try {
       const out = await api.undoApplied(id, true);
-      setPlan(out.changes);
+      setPlan(out.changes.map((c, i) => told(out.changes_said?.[i], c)));
     } catch (e) {
       setError(msg(e));
     }
@@ -40,18 +41,18 @@ export function UndoControl({ id, onDone }: { id: number; onDone: () => void }) 
     <div className="undo" data-undo={id}>
       {plan === null ? (
         <Btn small data-act="undo" loading={busy} onClick={() => void preview()}>
-          Undo
+          {t("Undo")}
         </Btn>
       ) : (
         <div className="uplan">
           <ul>
-            {plan.length ? plan.map((c, i) => <li key={i}>{c}</li>) : <li>Nothing to change</li>}
+            {plan.length ? plan.map((c, i) => <li key={i}>{c}</li>) : <li>{t("Nothing to change")}</li>}
           </ul>
           <div className="acts">
             <Btn small variant="primary" data-act="undo-confirm" loading={busy} onClick={() => void confirm()}>
-              Confirm undo
+              {t("Confirm undo")}
             </Btn>
-            <LinkBtn onClick={() => setPlan(null)}>Cancel</LinkBtn>
+            <LinkBtn onClick={() => setPlan(null)}>{t("Cancel")}</LinkBtn>
           </div>
         </div>
       )}

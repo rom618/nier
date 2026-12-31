@@ -2,6 +2,7 @@ import { fillComposer, openRewindAt, startSplit, toast } from "../store/actions"
 import { rangeLabel } from "../logic/split";
 import { useStore } from "../store/store";
 import { MenuWrap } from "./Primitives";
+import { t } from "../lang";
 
 export interface MsgMenuProps {
   text: string;
@@ -22,17 +23,17 @@ export function MsgMenu({ text, rewindId, user, app, split }: MsgMenuProps) {
   const readOnly = useStore((s) => s.readOnly);
   const copy = () => {
     const done = navigator.clipboard?.writeText(text);
-    if (!done) return toast("Copy is not available here");
+    if (!done) return toast(t("Copy is not available here"));
     done.then(
-      () => toast("Copied"),
-      () => toast("Copy failed"),
+      () => toast(t("Copied")),
+      () => toast(t("Copy failed")),
     );
   };
   return (
     <MenuWrap
       menuClass="msgm"
       trigger={({ open, toggle }) => (
-        <button type="button" className="mdots" aria-label="Message options" aria-haspopup="true" aria-expanded={open} onClick={toggle}>
+        <button type="button" className="mdots" aria-label={t("Message options")} aria-haspopup="true" aria-expanded={open} onClick={toggle}>
           <span aria-hidden="true">{"⋯"}</span>
         </button>
       )}
@@ -48,7 +49,7 @@ export function MsgMenu({ text, rewindId, user, app, split }: MsgMenuProps) {
                 openRewindAt(rewindId);
               }}
             >
-              {user || app ? "Rewind to before this" : "Rewind to here"}
+              {user || app ? t("Rewind to before this") : t("Rewind to here")}
             </button>
           )}
           <button
@@ -59,7 +60,7 @@ export function MsgMenu({ text, rewindId, user, app, split }: MsgMenuProps) {
               copy();
             }}
           >
-            Copy text
+            {t("Copy text")}
           </button>
           {!readOnly && (
           <button
@@ -70,7 +71,7 @@ export function MsgMenu({ text, rewindId, user, app, split }: MsgMenuProps) {
               window.dispatchEvent(new CustomEvent("nier-quote-composer", { detail: quote(text) }));
             }}
           >
-            Quote in reply
+            {t("Quote in reply")}
           </button>
           )}
           {split && !readOnly && (
@@ -82,7 +83,7 @@ export function MsgMenu({ text, rewindId, user, app, split }: MsgMenuProps) {
                 startSplit(split.topic, { thread_id: split.thread, from_event: split.event, label: rangeLabel(text) });
               }}
             >
-              Split from here...
+              {t("Split from here...")}
             </button>
           )}
           {user && !readOnly && (
@@ -94,7 +95,7 @@ export function MsgMenu({ text, rewindId, user, app, split }: MsgMenuProps) {
                 fillComposer(text);
               }}
             >
-              Send again (put in box)
+              {t("Send again (put in box)")}
             </button>
           )}
         </>

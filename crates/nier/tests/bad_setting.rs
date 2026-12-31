@@ -1,5 +1,6 @@
 use nier::config::BAD_SETTING_EXIT;
-use std::process::Command;
+use std::process::{Command, Stdio};
+use std::time::{Duration, Instant};
 
 const UNIT: &str = include_str!("../../../deploy/nier.service");
 
@@ -10,7 +11,14 @@ fn serve_with(setting: &str, value: &str) -> (Option<i32>, String) {
     for name in ["NIER_USAGE", "NIER_READER_REPOS", "NIER_PERMISSION_JUDGE", "NIER_CCFLARE_URL", "NIER_METER_URL"] {
         cmd.env_remove(name);
     }
-    let out = cmd.env(setting, value).output().unwrap();
+    let mut child = cmd.env(setting, value).stdout(Stdio::null()).stderr(Stdio::piped()).spawn().unwrap();
+    // A setting that is accepted leaves Nier serving: the test must end all the same.
+    let until = Instant::now() + Duration::from_secs(30);
+    while child.try_wait().unwrap().is_none() && Instant::now() < until {
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    let _ = child.kill();
+    let out = child.wait_with_output().unwrap();
     (out.status.code(), String::from_utf8(out.stderr).unwrap())
 }
 
@@ -27,6 +35,9 @@ fn a_bad_setting_ends_with_one_plain_line_and_its_own_exit_code() {
         ("NIER_HTTP", "127.0.0.1", "host:port"),
         ("NIER_HTTP", "127.0.0.1:99999", "host:port"),
         ("NIER_HTTP", "999.0.0.1:7340", "host:port"),
+        ("NIER_RULES_REPO", "https://me:sk-test-0123456789abcdef@127.0.0.1:1/rules.git", "git's own sign-in"),
+        ("NIER_RULES_REPO", "http:///me:sk-test-0123456789abcdef@127.0.0.1:1/rules.git", "git's own sign-in"),
+        ("NIER_RULES_REPO", "https://127.0.0.1:1/rules.git?private_token=sk-test-0123456789abcdef", "git's own sign-in"),
     ] {
         let (code, err) = serve_with(setting, value);
         assert_eq!(code, Some(BAD_SETTING_EXIT), "{setting}: {err}");

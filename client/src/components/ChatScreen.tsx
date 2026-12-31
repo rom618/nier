@@ -14,6 +14,7 @@ import { Btn } from "./Primitives";
 import { Rail } from "./Rail";
 import { SentStrip } from "./SentStrip";
 import { WalkBar } from "./WalkBar";
+import { t } from "../lang";
 
 export function ChatScreen() {
   const cur = useCurrent();
@@ -34,7 +35,7 @@ export function ChatScreen() {
   return (
     <section className="view" id="v-chat" data-rail={rail ? "open" : "closed"} data-ag={agOpen ? "open" : "closed"}>
       <AgentColumn />
-      <section className={`convo${agSel ? " viewing" : ""}`} aria-label="Conversation">
+      <section className={`convo${agSel ? " viewing" : ""}`} aria-label={t("Conversation")}>
         <ChatHead />
         <WalkBar />
         {cur && isChatTopic(cur.topic) && !agSel && <SentStrip />}
@@ -44,16 +45,16 @@ export function ChatScreen() {
         ) : first ? (
           <div className="thread nothing" id="thread">
             <div className="firsttopic">
-              <div className="sysline">A topic is one piece of work, with its own conversation and files.</div>
+              <div className="sysline">{t("A topic is one piece of work, with its own conversation and files.")}</div>
               <Btn variant="primary" id="firstTopic" onClick={() => setModal("newTopic")}>
-                Create your first topic
+                {t("Create your first topic")}
               </Btn>
             </div>
           </div>
         ) : (
           <div className="thread" id="thread">
             <div className="inner">
-              <div className="sysline">{loadError ? `Cannot reach the backend: ${loadError}` : loaded ? "No topic selected" : "Loading"}</div>
+              <div className="sysline">{loadError ? t("Cannot reach the backend: {error}", { error: loadError }) : loaded ? t("No topic selected") : t("Loading")}</div>
             </div>
           </div>
         )}

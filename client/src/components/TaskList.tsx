@@ -3,9 +3,11 @@ import type { Item, TaskLine } from "../api/types";
 import { sendComposer, showRoadmap } from "../store/actions";
 import { loadLocal, saveLocal, useStore } from "../store/store";
 import { doneTasks, progressTitle, taskLine, topicTasks } from "../logic/tasks";
+import { isMac, keyLabel } from "../logic/os";
 import { ItemRow } from "./ItemRow";
 import { useNow } from "./Primitives";
 import { ProgressBars, TaskMark } from "./TaskMarks";
+import { t } from "../lang";
 
 const OPEN_KEY = "nier-tasks-open";
 
@@ -25,9 +27,9 @@ function DoneRow({ line }: { line: TaskLine }) {
 function OpenTasks({ list, active }: { list: Item[]; active: boolean }) {
   const now = useNow(30000);
   return (
-    <ul className="rl tkopen" id="tasklist" aria-label="Tasks of this conversation">
-      {list.map((t) => (
-        <ItemRow key={t.id} item={t} now={now} task={{ line: taskLine(t), active }} />
+    <ul className="rl tkopen" id="tasklist" aria-label={t("Tasks of this conversation")}>
+      {list.map((x) => (
+        <ItemRow key={x.id} item={x} now={now} task={{ line: taskLine(x), active }} />
       ))}
     </ul>
   );
@@ -46,31 +48,31 @@ export function TaskSection({ thread, topic }: { thread: number; topic: number }
     setOpen(!open);
   };
   return (
-    <section className="tks" id="tasks" aria-label="Tasks">
+    <section className="tks" id="tasks" aria-label={t("Tasks")}>
       <div className="tkhr">
-        <button className="tkh" id="tasksHead" aria-expanded={open} title="The open tasks of this topic (Alt T)" onClick={toggle}>
+        <button className="tkh" id="tasksHead" aria-expanded={open} title={keyLabel(t("The open tasks of this topic (Alt T)"), isMac())} onClick={toggle}>
           <span className="tkch" aria-hidden="true">{String.fromCharCode(open ? 0x25be : 0x25b8)}</span>
-          <span>Tasks</span>
+          <span>{t("Tasks")}</span>
           <span className="tkc">{now.length}</span>
         </button>
-        <button className="tkrev" data-act="roadmap" title="See the order of the tasks" onClick={() => showRoadmap(true)}>
-          Road map
+        <button className="tkrev" data-act="roadmap" title={t("See the order of the tasks")} onClick={() => showRoadmap(true)}>
+          {t("Road map")}
         </button>
         {lines.length > 0 && (
-          <button className="tkrev" data-act="review-tasks" title="Ask the agent to check every task and say what is done, stuck or needs you" onClick={() => sendComposer(REVIEW_PROMPT, false)}>
-            Review
+          <button className="tkrev" data-act="review-tasks" title={t("Ask the agent to check every task and say what is done, stuck or needs you")} onClick={() => sendComposer(REVIEW_PROMPT, false)}>
+            {t("Review##tasks")}
           </button>
         )}
       </div>
       {open && now.length > 0 && <OpenTasks list={now} active={active} />}
       {open && more > 0 && (
-        <button className="tkmore" data-act="roadmap-more" title="Parked, waiting for a date or another task, or asked in another conversation" onClick={() => showRoadmap(true)}>
-          {more} more on the road map
+        <button className="tkmore" data-act="roadmap-more" title={t("Parked, waiting for a date or another task, or asked in another conversation")} onClick={() => showRoadmap(true)}>
+          {t("{n} more on the road map", { n: more })}
         </button>
       )}
       {open && done.length > 0 && (
         <details className="agdone tkdone">
-          <summary>Done ({done.length})</summary>
+          <summary>{t("Done ({n})", { n: done.length })}</summary>
           <ul className="tkl">
             {done.map((x) => (
               <DoneRow key={x.id} line={x} />

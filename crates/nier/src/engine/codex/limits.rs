@@ -21,6 +21,7 @@ pub fn settings(limits: &Limits, cwd: &Path) -> Vec<String> {
     let works = limits.access == Access::Work;
     let base = if works { ":workspace" } else { ":read-only" };
     set.push(format!("permissions.{PROFILE}.extends=\"{base}\""));
+    set.push(format!("default_permissions=\"{PROFILE}\""));
     let mut files: Vec<String> = limits.deny_read.iter().map(|p| format!("{}=\"deny\"", key(p))).collect();
     if works {
         files.extend([":slash_tmp", ":tmpdir"].map(|temp| format!("\"{temp}\"=\"read\"")));
@@ -47,7 +48,7 @@ mod tests {
 
     fn limits(access: Access, network: bool, writable: &[&str], deny_read: &[&str]) -> Limits {
         let paths = |list: &[&str]| list.iter().map(Into::into).collect();
-        Limits { access, network, writable: paths(writable), deny_read: paths(deny_read) }
+        Limits { access, network, writable: paths(writable), deny_read: paths(deny_read), managed: false }
     }
 
     fn of(limits: Limits) -> Vec<String> {
@@ -65,6 +66,7 @@ mod tests {
                 r#"web_search="disabled""#,
                 TRUST,
                 r#"permissions.nier_sub.extends=":read-only""#,
+                r#"default_permissions="nier_sub""#,
                 r#"permissions.nier_sub.filesystem={"/h/key"="deny","/h/token"="deny"}"#,
                 "permissions.nier_sub.network.enabled=false",
             ]
@@ -79,6 +81,7 @@ mod tests {
                 "agents.enabled=false",
                 TRUST,
                 r#"permissions.nier_sub.extends=":workspace""#,
+                r#"default_permissions="nier_sub""#,
                 r#"permissions.nier_sub.filesystem={"/h/key"="deny",":slash_tmp"="read",":tmpdir"="read"}"#,
                 r#"permissions.nier_sub.workspace_roots={"/t/topic"=true,"/t/scratch"=true}"#,
                 "permissions.nier_sub.network.enabled=true",

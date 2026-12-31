@@ -3,13 +3,14 @@ use super::start::{self, Conversation};
 use crate::AppState;
 use crate::db::agent_runs::{self as q, RunRow};
 use crate::db::now_ms;
+use crate::engine::limits::unlimited;
 use crate::engine::profile::probe::EngineState;
 use crate::engine::profile::profile;
-use crate::engine::{Access, EngineEventKind, EngineKind};
+use crate::engine::{EngineEventKind, EngineKind};
 use crate::error::{ServiceError, ServiceResult};
 use crate::services::agent_rules::{Need, need};
-use crate::services::models as engine_models;
-use crate::services::run_view::network_of;
+use crate::services::models::{self as engine_models, Take};
+use crate::services::run_view::{answered_by, network_of};
 use crate::util::text::clip_bytes_cut;
 use std::time::Duration;
 use tokio::time::Instant;
@@ -34,7 +35,7 @@ pub(super) async fn answer_of(state: &AppState, id: i64) -> ServiceResult<String
 
 pub(super) fn title_of(run: &RunRow) -> String {
     let label = EngineKind::parse(&run.engine).map_or(run.engine.as_str(), |k| profile(k).label);
-    let reported = run.reported_model.as_ref().filter(|m| **m != run.model).map(|m| format!(", answered by {m}")).unwrap_or_default();
+    let reported = answered_by(run).map(|m| format!(", answered by {m}")).unwrap_or_default();
     let network = run.applied_network.map(|on| format!(", {}", network_words(on))).unwrap_or_default();
     let managed = run.managed_profile.as_ref().map(|name| format!(", {label}'s managed profile \"{name}\"{network}")).unwrap_or_default();
     format!("sub-agent {} \"{}\" ({label}, {}{reported}{managed})", run.id, clip_bytes_cut(&run.title, HEAD_BYTES), run.model)
@@ -44,7 +45,6 @@ pub(super) fn title_of(run: &RunRow) -> String {
 pub(super) fn result_of(run: &RunRow, answer: &str) -> String {
     let end = match run.state.as_str() {
         "failed" => format!("failed ({}): {}", run.fail_kind.as_deref().unwrap_or("other"), clip_bytes_cut(run.fail_text.as_deref().unwrap_or(""), HEAD_BYTES)),
-        "stopped" => "stopped by the person".to_string(),
         other => other.to_string(),
     };
     let answer = if answer.is_empty() { String::new() } else { format!("\n{answer}") };
@@ -110,28 +110,29 @@ pub async fn wait(state: &AppState, thread_id: i64, ids: Option<Vec<i64>>, secon
 async fn engine_part(state: &AppState, asking: &Conversation, kind: EngineKind) -> ServiceResult<String> {
     let p = profile(kind);
     let head = format!("{} (engine \"{}\")", p.label, p.id);
-    let highest = match start::highest(state, asking, kind) {
+    let highest = match start::highest(state, asking, kind).await {
         Ok(highest) => highest,
         Err(why) => return Ok(format!("{head}: {why}")),
     };
-    let ready = match engine_models::state(state, kind, false).await {
+    let ready = match engine_models::state(state, kind, Take::GoodOnly).await {
         EngineState::NotInstalled => return Ok(format!("{head}: not installed on this computer")),
         EngineState::SignedOut { how } => return Ok(format!("{head}: signed out, the person must sign in with `{how}`")),
         EngineState::Ready => "ready".to_string(),
         EngineState::Unknown { why } => format!("state unknown: {why}"),
     };
-    let list = match engine_models::list(state, p.id, false).await {
+    let list = match engine_models::list(state, p.id, Take::Cached).await {
         Ok(list) => list,
         Err(why) => return Ok(format!("{head}: {why}")),
     };
     let (parent, agreed) = start::agreed_so_far(state, asking).await?;
     let rules = &state.agent_rules;
-    let access = if engine_models::full_only(state, kind).await {
-        let cannot = if highest == Access::Full { "" } else { ", which this conversation cannot give" };
-        format!("{} on this computer only runs with its managed profile: `full` only{cannot}", p.label)
-    } else {
-        let network = if rules.network { "network on request" } else { "no network below full" };
-        format!("highest access from here: {}; {network}", highest.as_str())
+    let access = match unlimited(kind) {
+        Some(only_full) => only_full,
+        None if engine_models::full_only(state, kind).await => start::managed_only(p.label, "`full` only", highest),
+        None => {
+            let network = if rules.network && kind != EngineKind::Pi { "network on request" } else { "no network below full" };
+            format!("highest access from here: {}; {network}", highest.as_str())
+        }
     };
     let ids: Vec<&str> = list.iter().map(|m| m.id.as_str()).collect();
     let mut lines = vec![format!("{head}: {ready}"), format!("  models: {}", ids.join(", ")), format!("  efforts: {}", p.efforts.join(", ")), format!("  {access}")];
@@ -149,7 +150,7 @@ async fn engine_part(state: &AppState, asking: &Conversation, kind: EngineKind) 
 /// What `agent_models` answers: each engine the rules allow, or the one asked for.
 pub async fn models(state: &AppState, thread_id: i64, engine: Option<&str>) -> ServiceResult<String> {
     let asking = start::conversation(state, thread_id).await?;
-    let asked = engine.map(|e| EngineKind::parse(e).ok_or_else(|| ServiceError::BadRequest(format!("{e} is not an engine")))).transpose()?;
+    let asked = engine.map(EngineKind::said).transpose().map_err(ServiceError::BadRequest)?;
     let rules = &state.agent_rules;
     let mut parts = Vec::new();
     for kind in EngineKind::ALL.into_iter().filter(|k| rules.engines.contains(k) && asked.is_none_or(|a| a == *k)) {

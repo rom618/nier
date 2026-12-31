@@ -120,7 +120,7 @@ type Table = Record<string, number>;
 const BIG_FILES: Table = {
 };
 const BIG_FUNCTIONS: Table = {
-  "App.tsx:App": 101,
+  "App.tsx:App": 100,
   "keyboard.ts:onKeyDown": 103,
   "logic/events.ts:groupEvents": 90,
 };

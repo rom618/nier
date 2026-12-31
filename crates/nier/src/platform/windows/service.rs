@@ -10,7 +10,7 @@ use std::ptr::null_mut;
 use std::time::Duration;
 use windows_sys::Win32::Foundation::{ERROR_ACCESS_DENIED, HANDLE_FLAG_INHERIT, SetHandleInformation, WAIT_OBJECT_0};
 use windows_sys::Win32::Security::{TOKEN_DUPLICATE, TOKEN_QUERY};
-use windows_sys::Win32::System::Console::{GetStdHandle, STD_ERROR_HANDLE, STD_INPUT_HANDLE, STD_OUTPUT_HANDLE};
+use windows_sys::Win32::System::Console::{GetConsoleCP, GetStdHandle, STD_ERROR_HANDLE, STD_INPUT_HANDLE, STD_OUTPUT_HANDLE};
 use windows_sys::Win32::System::Environment::{CreateEnvironmentBlock, DestroyEnvironmentBlock};
 use windows_sys::Win32::System::Threading::{
     CREATE_BREAKAWAY_FROM_JOB, CREATE_NEW_PROCESS_GROUP, DETACHED_PROCESS, GetCurrentProcess, OpenProcess, OpenProcessToken, PROCESS_QUERY_LIMITED_INFORMATION, PROCESS_SYNCHRONIZE, PROCESS_TERMINATE, TerminateProcess, WaitForSingleObject,
@@ -19,6 +19,13 @@ use windows_sys::Win32::System::Threading::{
 /// A console program started with this gets a console of its own that shows no window.
 pub use windows_sys::Win32::System::Threading::CREATE_NO_WINDOW;
 
+/// Without a console, each console program we start would open one on screen. With one, the program must stay in it:
+/// given another, what it prints no longer reaches the person.
+pub fn no_new_window() -> u32 {
+    // SAFETY: no precondition; zero means this process has no console.
+    if unsafe { GetConsoleCP() } == 0 { CREATE_NO_WINDOW } else { 0 }
+}
+
 /// This very release, not the `current` link: an update that switches the link still restarts and rolls back with it.
 pub fn default_bin() -> String {
     std::env::current_exe().map_or_else(|_| "nier.exe".into(), |exe| dirs::canonical(&exe).unwrap_or(exe).to_string_lossy().into_owned())
@@ -26,7 +33,7 @@ pub fn default_bin() -> String {
 
 pub fn command(bin: &str, args: &[&str]) -> Command {
     let mut command = Command::new(bin);
-    command.arg("service").args(args);
+    command.arg("service").args(args).creation_flags(no_new_window());
     command
 }
 
@@ -102,4 +109,51 @@ pub fn end_process(pid: u32, started: u64, wait: Duration) -> io::Result<bool> {
         return Err(io::Error::other(format!("process {pid} did not end")));
     }
     Ok(true)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use windows_sys::Win32::System::Console::{AttachConsole, FreeConsole, GetConsoleProcessList, GetConsoleWindow};
+    use windows_sys::Win32::UI::WindowsAndMessaging::IsWindowVisible;
+
+    const NAME: &str = "platform::windows::service::tests::what_the_updater_starts_opens_no_window_and_stays_in_a_console_we_have";
+    const WITHOUT: &str = "NIER_TEST_WITHOUT_CONSOLE";
+
+    fn started(looked_at: impl Fn(&str, u32)) {
+        let mut tar = crate::platform::shell::tar();
+        tar.args(["-tf", "-"]);
+        for (name, mut command) in [("tar", tar), ("nier service", command("cmd.exe", &[]))] {
+            let mut child = command.stdin(Stdio::piped()).stdout(Stdio::null()).stderr(Stdio::null()).spawn().unwrap();
+            std::thread::sleep(Duration::from_secs(2));
+            looked_at(name, child.id());
+            assert!(child.try_wait().unwrap().is_none(), "{name} ended before it was looked at");
+            child.kill().unwrap();
+            child.wait().unwrap();
+        }
+    }
+
+    #[test]
+    fn what_the_updater_starts_opens_no_window_and_stays_in_a_console_we_have() {
+        // SAFETY (all the calls below): none has a precondition, and the buffer is given with its length.
+        if std::env::var_os(WITHOUT).is_some() {
+            assert_eq!(unsafe { GetConsoleCP() }, 0, "this run must have no console");
+            return started(|name, pid| {
+                assert_ne!(unsafe { AttachConsole(pid) }, 0, "{name} has no console");
+                let window = unsafe { GetConsoleWindow() };
+                let visible = !window.is_null() && unsafe { IsWindowVisible(window) } != 0;
+                unsafe { FreeConsole() };
+                assert!(!visible, "{name} opened a window");
+            });
+        }
+        // What the programs print reaches a person only in their own console.
+        started(|name, pid| {
+            let mut pids = [0u32; 256];
+            let n = unsafe { GetConsoleProcessList(pids.as_mut_ptr(), pids.len() as u32) };
+            assert!(pids[..(n as usize).min(pids.len())].contains(&pid), "{name} left our console");
+        });
+        let again = Command::new(std::env::current_exe().unwrap()).args(["--exact", NAME]).env(WITHOUT, "1").creation_flags(DETACHED_PROCESS).output().unwrap();
+        let said = String::from_utf8_lossy(&again.stdout);
+        assert!(again.status.success() && said.contains("1 passed"), "{said}");
+    }
 }

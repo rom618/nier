@@ -183,9 +183,9 @@ bash ~/.local/lib/nier/current/install.sh uninstall --dry-run    # look first
 bash ~/.local/lib/nier/current/install.sh uninstall
 ```
 
-Windows: Settings > Apps, or `nier setup uninstall`. Adding `--purge` also deletes your data.
+Windows: Settings > Apps, or `nier setup uninstall`. On Windows only, adding `--purge` also deletes your data.
 
-Without `--purge`, your topics, database, settings and Claude Code conversations stay on both systems; the program, the
+Without it, your topics, database, settings and Claude Code conversations stay on both systems; the program, the
 desktop window's caches and an empty `~/.cache/nier` go. A `~/.cache/nier` that still holds work folders or repository
 clones stays.
 

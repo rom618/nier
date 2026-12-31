@@ -1,12 +1,13 @@
 import type { Item, Topic } from "../api/types";
 import { forPerson } from "./closed";
 import { topicState } from "./threads";
+import { type PlainKey, t } from "../lang";
 
 export function isChatTopic(topic: Topic): boolean {
   return topic.kind === "chat";
 }
 
-export const CHAT_NOT_READY = "Chat is not available yet: Nier creates it when it starts";
+export const CHAT_NOT_READY = "Chat is not available yet: Nier creates it when it starts" satisfies PlainKey;
 
 export function chatMissing(list: Topic[], loaded: boolean): boolean {
   return loaded && !list.some(isChatTopic);
@@ -47,7 +48,7 @@ export function filterNeeds(list: Topic[], items: Item[], on: boolean): Topic[] 
 }
 
 export function topicLabel(topic: Topic): string | null {
-  return topic.started ? null : "not started";
+  return topic.started ? null : t("not started");
 }
 
 export function sourceLabel(file: string): string {
@@ -64,8 +65,8 @@ export function todoGroups(list: Item[]): { label: string; items: Item[] }[] {
   const checks = list.filter((i) => i.kind === "check");
   const later = list.filter((i) => i.kind !== "check");
   return [
-    { label: "Later", items: later },
-    { label: "Checks", items: checks },
+    { label: t("Later"), items: later },
+    { label: t("Checks"), items: checks },
   ].filter((g) => g.items.length);
 }
 

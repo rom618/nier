@@ -1,5 +1,7 @@
 use super::{AgentJson, WriteKey, actor, done, write};
 use crate::AppState;
+use crate::services::update_prompts::limits::Gate;
+use axum::Extension;
 use crate::error::AgentError;
 use crate::services::agent::{self, AgentItem, ItemOut, Owner};
 use crate::services::agent_lists::{self, ItemFilter};
@@ -85,8 +87,8 @@ pub struct OwnerIn {
 }
 
 #[utoipa::path(get, path = "/api/agent/items", tag = "agent", operation_id = "agent_items_list", params(ItemsQuery), responses((status = 200, body = Vec<AgentItem>), (status = 400), (status = 409, description = "ambiguous topic name")))]
-pub async fn list(State(state): State<AppState>, Query(q): Query<ItemsQuery>) -> Result<Json<Vec<AgentItem>>, AgentError> {
-    let filter = ItemFilter { topic: q.topic, state: q.state, kind: q.kind, owner: q.owner, created_before: q.created_before, imported: q.imported, private: q.private, limit: q.limit };
+pub async fn list(State(state): State<AppState>, Extension(gate): Extension<Gate>, Query(q): Query<ItemsQuery>) -> Result<Json<Vec<AgentItem>>, AgentError> {
+    let filter = ItemFilter { topic: q.topic, state: q.state, kind: q.kind, owner: q.owner, created_before: q.created_before, imported: q.imported, private: if gate == Gate::Free { q.private } else { Some(false) }, limit: q.limit };
     Ok(Json(agent_lists::item_list(&state, &filter).await?))
 }
 

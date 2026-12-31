@@ -1,4 +1,8 @@
-pub mod archive; pub mod move_events; pub mod sort; pub mod sort_sessions; pub mod split; pub mod thread_ops; pub mod transcript_change; mod worktree_moves; mod fixed;
+pub mod archive; pub mod move_events; pub mod sort; pub mod sort_sessions; pub mod split; pub mod thread_ops; pub mod transcript_change; mod worktree_moves; mod fixed; mod undo_spans; mod views;
+pub use views::{AppliedView, ChangeOut, UndoOut};
+use axum::http::StatusCode;
+use crate::util::said::shown;
+use crate::util::said::{Said, said};
 use crate::AppState;
 use crate::db::agent::{self as aq, AppliedRow};
 use crate::db::now_ms;
@@ -12,10 +16,11 @@ use crate::services::{topic_files, topics};
 use serde::{Deserialize, Serialize};
 use std::collections::{HashMap, HashSet};
 use std::path::Path;
-use utoipa::ToSchema;
 use crate::services::ports::WorkerControl;
 use crate::services::ports::not_stopped;
 use worktree_moves::undo_moves;
+use undo_spans::undo_spans;
+use thread_ops::{Write, write_logged};
 
 pub const MOVE_FOLDER_DIRS: [&str; 3] = [topic_files::IN, topic_files::OUT, topic_files::PENDING];
 pub const MOVE_SCRATCH_DIRS: [&str; 2] = [topic_files::WORK, topic_files::OUT];
@@ -51,45 +56,6 @@ impl Change {
     }
 }
 
-#[derive(Clone, Debug, Serialize, ToSchema)]
-pub struct ChangeOut {
-    pub id: Option<i64>,
-    pub dry_run: bool,
-    pub changed: bool,
-    pub action: String,
-    pub topic_id: Option<i64>,
-    pub summary: String,
-    pub plan: Vec<String>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub hint: Option<String>,
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub transcript_ids: Vec<i64>,
-}
-
-#[derive(Clone, Debug, Serialize, ToSchema)]
-pub struct UndoOut {
-    pub applied_id: i64,
-    pub dry_run: bool,
-    pub undone: bool,
-    pub changes: Vec<String>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub hint: Option<String>,
-}
-
-#[derive(Clone, Debug, Serialize, ToSchema)]
-pub struct AppliedView {
-    pub id: i64,
-    pub proposal_id: Option<i64>,
-    pub action: String,
-    pub topic_id: Option<i64>,
-    pub topic: Option<String>,
-    pub target: Option<String>,
-    pub actor: String,
-    pub applied: i64,
-    pub undone: Option<i64>,
-    pub summary: String,
-}
-
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
 pub struct FileMove {
     pub from: String,
@@ -113,7 +79,7 @@ struct Before {
 async fn ensure_idle(state: &AppState, topic_id: i64) -> ServiceResult<()> {
     let threads = tq::threads_of_topic(&state.pool, topic_id).await?;
     if threads.iter().any(|t| busy(state, t.id)) {
-        return Err(ServiceError::Conflict("a worker of that topic is busy; try again when it is idle".into()));
+        return Err(ServiceError::Conflict(shown!("a worker of that topic is busy; try again when it is idle").into()));
     }
     Ok(())
 }
@@ -122,7 +88,7 @@ pub async fn quiesce(state: &AppState, topic_id: i64) -> ServiceResult<Vec<i64>>
     ensure_idle(state, topic_id).await?;
     let threads = tq::threads_of_topic(&state.pool, topic_id).await?;
     for t in &threads {
-        state.stop_thread(t.id).await.map_err(|e| not_stopped("a worker of that topic", e))?;
+        state.stop_thread(t.id).await.map_err(|e| not_stopped(shown!("a worker of that topic"), e))?;
     }
     Ok(threads.iter().map(|t| t.id).collect())
 }
@@ -146,7 +112,7 @@ pub fn plan_file_moves(src: &topic_files::Areas, dst: &topic_files::Areas, sourc
             for name in names {
                 let to = target_dir.join(&name);
                 if std::fs::symlink_metadata(&to).is_ok() {
-                    return Err(ServiceError::Conflict(format!("{dir}/from-{source_id}/ already holds an entry with the same name in the target folder")));
+                    return Err(ServiceError::Told(StatusCode::CONFLICT, said!("{dir}/from-{source_id}/ already holds an entry with the same name in the target folder", dir = dir, source_id = source_id)));
                 }
                 out.push(FileMove { from: sdir.join(&name).to_string_lossy().into_owned(), to: to.to_string_lossy().into_owned() });
             }
@@ -217,20 +183,20 @@ fn check_moves_back(moves: &[FileMove]) -> ServiceResult<Vec<&FileMove>> {
         match (to_here, from_here) {
             (true, false) => todo.push(m),
             (false, true) => {}
-            (true, true) => return Err(ServiceError::Conflict("a moved entry exists in both places; resolve it by hand before undoing".into())),
-            (false, false) => return Err(ServiceError::Conflict("a moved entry is missing; undo refused".into())),
+            (true, true) => return Err(ServiceError::Conflict(shown!("a moved entry exists in both places; resolve it by hand before undoing").into())),
+            (false, false) => return Err(ServiceError::Conflict(shown!("a moved entry is missing; undo refused").into())),
         }
     }
     Ok(todo)
 }
 
-fn out(topic: &TopicRow, change: &Change, dry_run: bool, id: Option<i64>, changed: bool, summary: String, plan: Vec<String>) -> ChangeOut {
+fn out(topic: &TopicRow, change: &Change, dry_run: bool, id: Option<i64>, changed: bool, summary: Said, plan: Vec<String>) -> ChangeOut {
     let hint = match (dry_run, id) {
-        (true, _) if changed => Some("nothing changed yet; send dry_run false to apply".to_string()),
+        (true, _) if changed => Some(shown!("nothing changed yet; send dry_run false to apply").to_string()),
         (false, Some(id)) => Some(format!("undo with POST /api/agent/undo/{id} (dry_run false to apply)")),
         _ => None,
     };
-    ChangeOut { id, dry_run, changed, action: change.action().into(), topic_id: Some(topic.id), summary, plan, hint, transcript_ids: Vec::new() }
+    ChangeOut { id, dry_run, changed, action: change.action().into(), topic_id: Some(topic.id), summary: summary.text.clone(), said: Some(summary), plan, plan_said: Vec::new(), hint, transcript_ids: Vec::new() }
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -266,39 +232,38 @@ pub async fn apply(state: &AppState, topic_id: i64, change: Change, actor: &str,
 async fn rename(state: &AppState, topic: &TopicRow, change: &Change, name: &str, actor: &str, proposal_id: Option<i64>, dry_run: bool) -> ServiceResult<ChangeOut> {
     let new = topics::valid_name(name)?;
     if new == topic.name {
-        return Ok(out(topic, change, dry_run, None, false, format!("name is already {new}"), vec![]));
+        return Ok(out(topic, change, dry_run, None, false, said!("name is already {new}", new = new), vec![]));
     }
     if tq::get_topic_by_name(&state.pool, &new).await?.is_some() {
-        return Err(ServiceError::Conflict("a topic with that name exists".into()));
+        return Err(ServiceError::Conflict(shown!("a topic with that name exists").into()));
     }
-    let summary = format!("renamed to {new}");
+    let summary = said!("renamed to {new}", new = new);
     let plan = vec![format!("rename {} to {new}", topic.name), "the folder keeps its path".into()];
     if dry_run {
         return Ok(out(topic, change, true, None, true, summary, plan));
     }
-    tq::rename(&state.pool, topic.id, &new, now_ms()).await?;
-    let after = After { summary: summary.clone(), touched: vec![topic.id], name: Some(new.clone()), kind: None };
-    let id = record(state, topic, change, Some(&new), &base_before(topic), &after, actor, proposal_id).await?;
+    let after = After { summary: summary.text.clone(), said: Some(summary.clone()), touched: vec![topic.id], name: Some(new.clone()), kind: None };
+    let id = write_logged(state, topic, change, Write::Rename(&new), Some(&new), (&base_before(topic), &after), (actor, proposal_id)).await?;
     Ok(out(topic, change, false, Some(id), true, summary, plan))
 }
 
 async fn set_kind(state: &AppState, topic: &TopicRow, change: &Change, kind: &str, actor: &str, proposal_id: Option<i64>, dry_run: bool) -> ServiceResult<ChangeOut> {
     if !matches!(kind, "area" | "task") {
-        return Err(ServiceError::BadRequest("kind must be area or task".into()));
+        return Err(ServiceError::BadRequest(shown!("kind must be area or task").into()));
     }
     if topic.kind == "general" || topic.kind == "chat" {
-        return Err(ServiceError::BadRequest(format!("the {} topic keeps its kind", topic.kind)));
+        return Err(ServiceError::Told(StatusCode::BAD_REQUEST, said!("the {kind} topic keeps its kind", kind = Said::word(&topic.kind))));
     }
     if topic.kind == kind {
-        return Ok(out(topic, change, dry_run, None, false, format!("kind is already {kind}"), vec![]));
+        return Ok(out(topic, change, dry_run, None, false, said!("kind is already {kind}", kind = Said::word(kind)), vec![]));
     }
-    let summary = format!("kind set to {kind}");
+    let summary = said!("kind set to {kind}", kind = Said::word(kind));
     let plan = vec![format!("change kind from {} to {kind}", topic.kind)];
     if dry_run {
         return Ok(out(topic, change, true, None, true, summary, plan));
     }
     tq::set_kind(&state.pool, topic.id, kind, now_ms()).await?;
-    let after = After { summary: summary.clone(), touched: vec![topic.id], name: None, kind: Some(kind.into()) };
+    let after = After { summary: summary.text.clone(), said: Some(summary.clone()), touched: vec![topic.id], name: None, kind: Some(kind.into()) };
     let id = record(state, topic, change, Some(kind), &base_before(topic), &after, actor, proposal_id).await?;
     Ok(out(topic, change, false, Some(id), true, summary, plan))
 }
@@ -306,10 +271,10 @@ async fn set_kind(state: &AppState, topic: &TopicRow, change: &Change, kind: &st
 async fn archive(state: &AppState, topic: &TopicRow, change: &Change, archived: bool, actor: &str, proposal_id: Option<i64>, dry_run: bool) -> ServiceResult<ChangeOut> {
     let is_archived = topic.state == "archived";
     if is_archived == archived {
-        let word = if archived { "archived" } else { "not archived" };
-        return Ok(out(topic, change, dry_run, None, false, format!("topic is already {word}"), vec![]));
+        let summary = if archived { said!("topic is already archived") } else { said!("topic is already not archived") };
+        return Ok(out(topic, change, dry_run, None, false, summary, vec![]));
     }
-    let summary = if archived { "archived" } else { "unarchived" }.to_string();
+    let summary = if archived { said!("archived") } else { said!("unarchived") };
     let plan = if archived { vec!["archive the topic, stop its workers, release its slot".to_string(), "move the entries of scratch tmp/ to scratch trash/".to_string()] } else { vec!["make the topic active again".to_string()] };
     if archived {
         ensure_idle(state, topic.id).await?;
@@ -322,7 +287,7 @@ async fn archive(state: &AppState, topic: &TopicRow, change: &Change, archived: 
     }
     let trashed = archive::change_archived(state, topic.id, archived).await?;
     let before = Before { files: trashed, ..base_before(topic) };
-    let after = After { summary: summary.clone(), touched: vec![topic.id], name: None, kind: None };
+    let after = After { summary: summary.text.clone(), said: Some(summary.clone()), touched: vec![topic.id], name: None, kind: None };
     let id = record(state, topic, change, None, &before, &after, actor, proposal_id).await?;
     Ok(out(topic, change, false, Some(id), true, summary, plan))
 }
@@ -331,13 +296,13 @@ async fn archive(state: &AppState, topic: &TopicRow, change: &Change, archived: 
 async fn thread_of(state: &AppState, topic: &TopicRow, change: &Change, area_id: i64, thread_name: Option<&str>, actor: &str, proposal_id: Option<i64>, dry_run: bool) -> ServiceResult<ChangeOut> {
     let area = tq::get_topic(&state.pool, area_id).await?.ok_or(ServiceError::NotFound)?;
     if area.id == topic.id || area.kind != "area" {
-        return Err(ServiceError::BadRequest("the target must be another topic of kind area; accept its area proposal first".into()));
+        return Err(ServiceError::BadRequest(shown!("the target must be another topic of kind area; accept its area proposal first").into()));
     }
     let thread_name = thread_name.map(topics::valid_name).transpose()?;
     if let Some(name) = &thread_name
         && tq::threads_of_topic(&state.pool, area.id).await?.iter().any(|t| &t.title == name)
     {
-        return Err(ServiceError::Conflict(format!("{} already has a thread {name}", area.name)));
+        return Err(ServiceError::Told(StatusCode::CONFLICT, said!("{topic} already has a thread {name}", topic = area.name, name = name)));
     }
     ensure_idle(state, topic.id).await?;
     let threads = sq::thread_snaps(&state.pool, topic.id).await?;
@@ -349,7 +314,7 @@ async fn thread_of(state: &AppState, topic: &TopicRow, change: &Change, area_id:
     let items = sq::item_ids_of_topic(&state.pool, topic.id).await?;
     let src_areas = topic_files::Areas::of(&state.config, topic.id, &topic.folder);
     let files = plan_file_moves(&src_areas, &topic_files::Areas::of(&state.config, area.id, &area.folder), topic.id)?;
-    let summary = format!("threads moved under {}", area.name);
+    let summary = said!("threads moved under {area}", area = area.name);
     let mut plan = vec![format!("move {} thread(s) and {} item(s) of {} under {}", threads.len(), items.len(), topic.name, area.name), "archive the source topic".to_string()];
     if let Some((_, old, new)) = &renamed {
         plan.push(format!("name the moved thread {new} instead of {old}"));
@@ -379,7 +344,7 @@ async fn thread_of(state: &AppState, topic: &TopicRow, change: &Change, area_id:
         }
     }
     plan.extend(worktree_moves::repair_moved_worktrees(worktree_moves::work_pairs(&files, false)).await);
-    let after = After { summary: summary.clone(), touched: vec![topic.id, area.id], name: None, kind: None };
+    let after = After { summary: summary.text.clone(), said: Some(summary.clone()), touched: vec![topic.id, area.id], name: None, kind: None };
     let id = record(state, topic, change, Some(&area.name), &before, &after, actor, proposal_id).await?;
     Ok(out(topic, change, false, Some(id), true, summary, plan))
 }
@@ -389,21 +354,20 @@ async fn rename_thread(state: &AppState, topic: &TopicRow, change: &Change, thre
     let thread = tq::get_thread(&state.pool, thread_id).await?.filter(|t| t.topic_id == topic.id).ok_or(ServiceError::NotFound)?;
     let new = topics::valid_name(title)?;
     if new == thread.title {
-        return Ok(out(topic, change, dry_run, None, false, format!("the thread is already named {new}"), vec![]));
+        return Ok(out(topic, change, dry_run, None, false, said!("the thread is already named {new}", new = new), vec![]));
     }
     if tq::threads_of_topic(&state.pool, topic.id).await?.iter().any(|t| t.id != thread.id && t.title == new) {
-        return Err(ServiceError::Conflict(format!("{} already has a thread {new}", topic.name)));
+        return Err(ServiceError::Told(StatusCode::CONFLICT, said!("{topic} already has a thread {new}", topic = topic.name, new = new)));
     }
-    let summary = format!("thread {} renamed to {new}", thread.title);
+    let summary = said!("thread {title} renamed to {new}", title = thread.title, new = new);
     let plan = vec![format!("rename the thread {} of {} to {new}", thread.title, topic.name)];
     if dry_run {
         return Ok(out(topic, change, true, None, true, summary, plan));
     }
     let snap = sq::thread_snaps(&state.pool, topic.id).await?.into_iter().filter(|t| t.id == thread.id).collect::<Vec<_>>();
-    tq::set_thread_title(&state.pool, thread.id, &new).await?;
     let before = Before { threads: snap, thread_title: Some(thread.title.clone()), ..base_before(topic) };
-    let after = After { summary: summary.clone(), touched: vec![topic.id], name: Some(new.clone()), kind: None };
-    let id = record(state, topic, change, Some(&new), &before, &after, actor, proposal_id).await?;
+    let after = After { summary: summary.text.clone(), said: Some(summary.clone()), touched: vec![topic.id], name: Some(new.clone()), kind: None };
+    let id = write_logged(state, topic, change, Write::ThreadTitle(thread.id, &new), Some(&new), (&before, &after), (actor, proposal_id)).await?;
     Ok(out(topic, change, false, Some(id), true, summary, plan))
 }
 
@@ -411,13 +375,13 @@ async fn rename_thread(state: &AppState, topic: &TopicRow, change: &Change, thre
 async fn archive_thread(state: &AppState, topic: &TopicRow, change: &Change, thread_id: i64, archived: bool, actor: &str, proposal_id: Option<i64>, dry_run: bool) -> ServiceResult<ChangeOut> {
     let thread = tq::get_thread(&state.pool, thread_id).await?.filter(|t| t.topic_id == topic.id).ok_or(ServiceError::NotFound)?;
     if thread.archived == archived {
-        let word = if archived { "archived" } else { "not archived" };
-        return Ok(out(topic, change, dry_run, None, false, format!("the thread {} is already {word}", thread.title), vec![]));
+        let summary = if archived { said!("the thread {title} is already archived", title = thread.title) } else { said!("the thread {title} is already not archived", title = thread.title) };
+        return Ok(out(topic, change, dry_run, None, false, summary, vec![]));
     }
     if archived && busy(state, thread.id) {
-        return Err(ServiceError::Conflict(format!("the thread {} has a running session; try again when it is idle", thread.title)));
+        return Err(ServiceError::Told(StatusCode::CONFLICT, said!("the thread {title} has a running session; try again when it is idle", title = thread.title)));
     }
-    let summary = format!("thread {} {}", thread.title, if archived { "archived" } else { "unarchived" });
+    let summary = if archived { said!("thread {title} archived", title = thread.title) } else { said!("thread {title} unarchived", title = thread.title) };
     let plan = if archived {
         vec![format!("archive the thread {} of {}: hidden from the thread list, kept under archived threads", thread.title, topic.name), "stop its idle worker".to_string()]
     } else {
@@ -427,32 +391,31 @@ async fn archive_thread(state: &AppState, topic: &TopicRow, change: &Change, thr
         return Ok(out(topic, change, true, None, true, summary, plan));
     }
     if archived {
-        state.stop_thread(thread.id).await.map_err(|e| not_stopped("the worker of that thread", e))?;
+        state.stop_thread(thread.id).await.map_err(|e| not_stopped(shown!("the worker of that thread"), e))?;
     }
-    tq::set_thread_archived(&state.pool, thread.id, archived).await?;
     let snap = sq::thread_snaps(&state.pool, topic.id).await?.into_iter().filter(|t| t.id == thread.id).collect::<Vec<_>>();
     let before = Before { threads: snap, ..base_before(topic) };
-    let after = After { summary: summary.clone(), touched: vec![topic.id], name: Some(thread.title.clone()), kind: None };
-    let id = record(state, topic, change, Some(&thread.title), &before, &after, actor, proposal_id).await?;
+    let after = After { summary: summary.text.clone(), said: Some(summary.clone()), touched: vec![topic.id], name: Some(thread.title.clone()), kind: None };
+    let id = write_logged(state, topic, change, Write::ThreadArchived(thread.id, archived), Some(&thread.title), (&before, &after), (actor, proposal_id)).await?;
     Ok(out(topic, change, false, Some(id), true, summary, plan))
 }
 
 async fn merge_into(state: &AppState, topic: &TopicRow, change: &Change, into_id: i64, actor: &str, proposal_id: Option<i64>, dry_run: bool) -> ServiceResult<ChangeOut> {
     let into = tq::get_topic(&state.pool, into_id).await?.ok_or(ServiceError::NotFound)?;
     if into.id == topic.id {
-        return Err(ServiceError::BadRequest("a topic cannot merge into itself".into()));
+        return Err(ServiceError::BadRequest(shown!("a topic cannot merge into itself").into()));
     }
     ensure_idle(state, topic.id).await?;
     ensure_idle(state, into.id).await?;
     let from_threads = sq::thread_snaps(&state.pool, topic.id).await?;
-    let into_thread = tq::threads_of_topic(&state.pool, into.id).await?.iter().map(|t| t.id).min().ok_or_else(|| ServiceError::BadRequest("the target topic has no thread".into()))?;
+    let into_thread = tq::threads_of_topic(&state.pool, into.id).await?.iter().map(|t| t.id).min().ok_or_else(|| ServiceError::BadRequest(shown!("the target topic has no thread").into()))?;
     let from_ids: Vec<i64> = from_threads.iter().map(|t| t.id).collect();
     let mut all_ids = from_ids.clone();
     all_ids.push(into_thread);
     let items = sq::item_ids_of_topic(&state.pool, topic.id).await?;
     let src_areas = topic_files::Areas::of(&state.config, topic.id, &topic.folder);
     let files = plan_file_moves(&src_areas, &topic_files::Areas::of(&state.config, into.id, &into.folder), topic.id)?;
-    let summary = format!("conversation merged into {}", into.name);
+    let summary = said!("conversation merged into {into}", into = into.name);
     let events = sq::count_events(&state.pool, &all_ids).await?;
     let mut plan = vec![format!("merge {events} event(s) of {} and {} by time into thread {into_thread}", topic.name, into.name), format!("move {} item(s) to {}", items.len(), into.name), "archive the source topic".to_string(), "move the entries of its scratch tmp/ to scratch trash/".to_string()];
     plan.extend(file_plan_lines(&src_areas, &files, topic.id));
@@ -472,7 +435,7 @@ async fn merge_into(state: &AppState, topic: &TopicRow, change: &Change, into_id
         }
     }
     let before = Before { threads: from_threads, items, events: event_snaps, into_topic: Some(into.id), into_thread: Some(into_thread), files: moved.clone(), ..base_before(topic) };
-    let after = After { summary: summary.clone(), touched: vec![topic.id, into.id], name: None, kind: None };
+    let after = After { summary: summary.text.clone(), said: Some(summary.clone()), touched: vec![topic.id, into.id], name: None, kind: None };
     let written = async {
         let before_json = serde_json::to_string(&before).map_err(|e| ServiceError::Internal(e.to_string()))?;
         let after_json = serde_json::to_string(&after).map_err(|e| ServiceError::Internal(e.to_string()))?;
@@ -498,48 +461,48 @@ async fn move_thread(state: &AppState, topic: &TopicRow, change: &Change, thread
     let thread = tq::get_thread(&state.pool, thread_id).await?.filter(|t| t.topic_id == topic.id).ok_or(ServiceError::NotFound)?;
     let to = tq::get_topic(&state.pool, to_id).await?.ok_or(ServiceError::NotFound)?;
     if to.id == topic.id {
-        return Err(ServiceError::Conflict("the thread is already in that topic".into()));
+        return Err(ServiceError::Conflict(shown!("the thread is already in that topic").into()));
     }
     if to.state == "archived" {
-        return Err(ServiceError::Conflict("the target topic is archived".into()));
+        return Err(ServiceError::Conflict(shown!("the target topic is archived").into()));
     }
     if tq::threads_of_topic(&state.pool, topic.id).await?.len() < 2 {
-        return Err(ServiceError::Conflict("move the topic instead (merge)".into()));
+        return Err(ServiceError::Conflict(shown!("move the topic instead (merge)").into()));
     }
     if busy(state, thread.id) {
-        return Err(ServiceError::Conflict("the thread is working; move it when it is idle".into()));
+        return Err(ServiceError::Conflict(shown!("the thread is working; move it when it is idle").into()));
     }
     if crate::db::pending::count_open_for_thread(&state.pool, thread.id).await? > 0 {
-        return Err(ServiceError::Conflict("the thread waits for an answer; answer it first".into()));
+        return Err(ServiceError::Conflict(shown!("the thread waits for an answer; answer it first").into()));
     }
-    let summary = format!("moved {} from {} to {}", thread.title, topic.name, to.name);
+    let summary = said!("moved {thread} from {from} to {to}", thread = thread.title, from = topic.name, to = to.name);
     let items = sq::item_ids_of_thread(&state.pool, thread.id).await?;
-    let plan = vec![format!("move {} from {} to {} with {} item(s)", thread.title, topic.name, to.name, items.len()), "the worker restarts in the new topic folder with a handoff".to_string()];
+    let lines = vec![said!("move {thread} from {from} to {to} with {n} item(s)", thread = thread.title, from = topic.name, to = to.name, n = items.len()), said!("the worker restarts in the new topic folder with a handoff")];
+    let planned = |id, dry_run| out(topic, change, dry_run, id, true, summary.clone(), lines.iter().map(Said::to_string).collect()).saying(lines.clone());
     if dry_run {
-        return Ok(out(topic, change, true, None, true, summary, plan));
+        return Ok(planned(None, true));
     }
     let snap = sq::thread_snaps(&state.pool, topic.id).await?.into_iter().filter(|t| t.id == thread.id).collect::<Vec<_>>();
-    state.stop_thread(thread.id).await.map_err(|e| not_stopped("the worker of that thread", e))?;
-    carry_handoff(Path::new(&topic.folder), Path::new(&to.folder), thread.id);
-    tq::move_thread(&state.pool, thread.id, to.id).await?;
+    state.stop_thread(thread.id).await.map_err(|e| not_stopped(shown!("the worker of that thread"), e))?;
     let before = Before { threads: snap, items, into_topic: Some(to.id), ..base_before(topic) };
-    let after = After { summary: summary.clone(), touched: vec![topic.id, to.id], name: None, kind: None };
-    let id = record(state, topic, change, Some(&to.name), &before, &after, actor, proposal_id).await?;
-    Ok(out(topic, change, false, Some(id), true, summary, plan))
+    let after = After { summary: summary.text.clone(), said: Some(summary.clone()), touched: vec![topic.id, to.id], name: None, kind: None };
+    let id = write_logged(state, topic, change, Write::Move(thread.id, to.id), Some(&to.name), (&before, &after), (actor, proposal_id)).await?;
+    carry_handoff(Path::new(&topic.folder), Path::new(&to.folder), thread.id);
+    Ok(planned(Some(id), false))
 }
 
-async fn undo_move_thread(state: &AppState, topic: &TopicRow, before: &Before, dry_run: bool, changes: &mut Vec<String>) -> ServiceResult<()> {
+async fn undo_move_thread(state: &AppState, topic: &TopicRow, before: &Before, dry_run: bool, changes: &mut Vec<Said>) -> ServiceResult<()> {
     let (Some(to_id), Some(snap)) = (before.into_topic, before.threads.first()) else {
         return Err(ServiceError::Internal("move record has no thread".into()));
     };
     let thread = tq::get_thread(&state.pool, snap.id).await?.ok_or(ServiceError::NotFound)?;
     if thread.topic_id != to_id {
-        return Err(ServiceError::Conflict("the thread was moved again since; undo refused".into()));
+        return Err(ServiceError::Conflict(shown!("the thread was moved again since; undo refused").into()));
     }
     if busy(state, thread.id) {
-        return Err(ServiceError::Conflict("the thread is working; try again when it is idle".into()));
+        return Err(ServiceError::Conflict(shown!("the thread is working; try again when it is idle").into()));
     }
-    changes.push(format!("move {} back to {}", thread.title, topic.name));
+    changes.push(said!("move {thread} back to {topic}", thread = thread.title, topic = topic.name));
     if dry_run {
         return Ok(());
     }
@@ -560,35 +523,20 @@ async fn ensure_nothing_stands_after(state: &AppState, row: &AppliedRow, touched
     for later in aq::standing_after(&state.pool, row.id).await? {
         let theirs: After = parse(&later.after_json)?;
         if theirs.touched.iter().any(|t| touched.contains(t)) {
-            return Err(ServiceError::Conflict(format!("change {} on the same topic stands; undo it first", later.id)));
+            return Err(ServiceError::Told(StatusCode::CONFLICT, said!("change {change} on the same topic stands; undo it first", change = later.id)));
         }
     }
     Ok(())
 }
 
-async fn undo_spans(state: &AppState, row: &AppliedRow, applied_id: i64, dry_run: bool) -> ServiceResult<UndoOut> {
-    let mut changes = Vec::new();
-    match row.action.as_str() {
-        "split" => crate::services::split::undo(state, row, dry_run, &mut changes).await?,
-        "attach_session" | "cull_session" => crate::services::transcript_change::undo(state, row, dry_run, &mut changes).await?,
-        _ => crate::services::move_events::undo(state, row, dry_run, &mut changes).await?,
-    }
-    if !dry_run {
-        aq::mark_undone(&state.pool, applied_id, now_ms()).await?;
-        state.bus.send(StreamMsg::Topics);
-    }
-    let hint = dry_run.then(|| "nothing changed yet; send dry_run false to undo".to_string());
-    Ok(UndoOut { applied_id, dry_run, undone: !dry_run, changes, hint })
-}
-
 pub async fn undo(state: &AppState, applied_id: i64, dry_run: bool) -> ServiceResult<UndoOut> {
     let row = aq::get_applied(&state.pool, applied_id).await?.ok_or(ServiceError::NotFound)?;
     if row.undone.is_some() {
-        return Err(ServiceError::Conflict("already undone".into()));
+        return Err(ServiceError::Conflict(shown!("already undone").into()));
     }
     let after: After = parse(&row.after_json)?;
     ensure_nothing_stands_after(state, &row, &after.touched).await?;
-    if matches!(row.action.as_str(), "attach_session" | "cull_session" | "split") || row.action == crate::services::move_events::ACTION {
+    if matches!(row.action.as_str(), "attach_session" | "cull_session" | "split" | crate::services::info_change::ACTION) || row.action == crate::services::move_events::ACTION {
         return undo_spans(state, &row, applied_id, dry_run).await;
     }
     if row.action.starts_with("item_") {
@@ -596,15 +544,15 @@ pub async fn undo(state: &AppState, applied_id: i64, dry_run: bool) -> ServiceRe
         crate::services::item_change::undo(state, &row, dry_run, &mut changes).await?;
         if !dry_run {
             if !aq::mark_undone(&state.pool, applied_id, now_ms()).await? {
-                return Err(ServiceError::Conflict("already undone".into()));
+                return Err(ServiceError::Conflict(shown!("already undone").into()));
             }
             state.bus.send(StreamMsg::Topics);
         }
         let hint = dry_run.then(|| "nothing changed yet; send dry_run false to undo".to_string());
-        return Ok(UndoOut { applied_id, dry_run, undone: !dry_run, changes, hint });
+        return Ok(UndoOut { applied_id, dry_run, undone: !dry_run, changes: changes.iter().map(Said::to_string).collect(), changes_said: changes, hint });
     }
     if row.action == "trim_mirror" {
-        return Err(ServiceError::Conflict("a mirror trim is not undone; the scan keeps mirrors out of the conversation".into()));
+        return Err(ServiceError::Conflict(shown!("a mirror trim is not undone; the scan keeps mirrors out of the conversation").into()));
     }
     let before: Before = parse(&row.before_json)?;
     let topic_id = row.topic_id.ok_or_else(|| ServiceError::Internal("applied record has no topic".into()))?;
@@ -613,45 +561,45 @@ pub async fn undo(state: &AppState, applied_id: i64, dry_run: bool) -> ServiceRe
     match row.action.as_str() {
         "rename" => {
             if Some(&topic.name) != after.name.as_ref() {
-                return Err(ServiceError::Conflict("the topic was renamed since; undo refused".into()));
+                return Err(ServiceError::Conflict(shown!("the topic was renamed since; undo refused").into()));
             }
             if tq::get_topic_by_name(&state.pool, &before.topic_name).await?.is_some() {
-                return Err(ServiceError::Conflict("another topic now has the old name".into()));
+                return Err(ServiceError::Conflict(shown!("another topic now has the old name").into()));
             }
-            changes.push(format!("rename {} back to {}", topic.name, before.topic_name));
+            changes.push(said!("rename {topic} back to {name}", topic = topic.name, name = before.topic_name));
             if !dry_run {
                 tq::rename(&state.pool, topic.id, &before.topic_name, now_ms()).await?;
             }
         }
         "kind" => {
             if Some(&topic.kind) != after.kind.as_ref() {
-                return Err(ServiceError::Conflict("the kind was changed since; undo refused".into()));
+                return Err(ServiceError::Conflict(shown!("the kind was changed since; undo refused").into()));
             }
-            changes.push(format!("set kind back to {}", before.topic_kind));
+            changes.push(said!("set kind back to {kind}", kind = Said::word(&before.topic_kind)));
             if !dry_run {
                 tq::set_kind(&state.pool, topic.id, &before.topic_kind, now_ms()).await?;
             }
         }
         "archive" => {
             if topic.state != "archived" {
-                return Err(ServiceError::Conflict("the topic is no longer archived; undo refused".into()));
+                return Err(ServiceError::Conflict(shown!("the topic is no longer archived; undo refused").into()));
             }
             let todo = check_moves_back(&before.files)?;
-            changes.push(format!("set the topic state back to {}", before.topic_state));
+            changes.push(said!("set the topic state back to {state}", state = before.topic_state));
             if !todo.is_empty() {
-                changes.push(format!("move {} tmp/ entries back from the trash", todo.len()));
+                changes.push(said!("move {n} tmp/ entries back from the trash", n = todo.len()));
             }
             if !dry_run {
                 tq::set_topic_state(&state.pool, topic.id, &before.topic_state, now_ms()).await?;
-                changes.extend(undo_moves(&todo).await?);
+                changes.extend(undo_moves(&todo).await?.into_iter().map(Said::words));
             }
         }
         "unarchive" => {
             if topic.state == "archived" {
-                return Err(ServiceError::Conflict("the topic is archived again; undo refused".into()));
+                return Err(ServiceError::Conflict(shown!("the topic is archived again; undo refused").into()));
             }
             ensure_idle(state, topic.id).await?;
-            changes.push("archive the topic again".to_string());
+            changes.push(said!("archive the topic again"));
             if !dry_run {
                 quiesce(state, topic.id).await?;
                 archive::set_topic_archived(state, topic.id, true).await?;
@@ -666,9 +614,9 @@ pub async fn undo(state: &AppState, applied_id: i64, dry_run: bool) -> ServiceRe
             };
             let thread = tq::get_thread(&state.pool, snap.id).await?.ok_or(ServiceError::NotFound)?;
             if Some(&thread.title) != after.name.as_ref() {
-                return Err(ServiceError::Conflict("the thread was renamed since; undo refused".into()));
+                return Err(ServiceError::Conflict(shown!("the thread was renamed since; undo refused").into()));
             }
-            changes.push(format!("rename the thread {} back to {old}", thread.title));
+            changes.push(said!("rename the thread {title} back to {old}", title = thread.title, old = old));
             if !dry_run {
                 tq::set_thread_title(&state.pool, thread.id, old).await?;
             }
@@ -680,12 +628,12 @@ pub async fn undo(state: &AppState, applied_id: i64, dry_run: bool) -> ServiceRe
             };
             let thread = tq::get_thread(&state.pool, snap.id).await?.ok_or(ServiceError::NotFound)?;
             if thread.archived != archived {
-                return Err(ServiceError::Conflict(format!("the thread {} was {} since; undo refused", thread.title, if archived { "unarchived" } else { "archived again" })));
+                return Err(ServiceError::Told(StatusCode::CONFLICT, if archived { said!("the thread {title} was unarchived since; undo refused", title = thread.title) } else { said!("the thread {title} was archived again since; undo refused", title = thread.title) }));
             }
             if !archived && busy(state, thread.id) {
-                return Err(ServiceError::Conflict(format!("the thread {} has a running session; try again when it is idle", thread.title)));
+                return Err(ServiceError::Told(StatusCode::CONFLICT, said!("the thread {title} has a running session; try again when it is idle", title = thread.title)));
             }
-            changes.push(format!("{} the thread {}", if archived { "unarchive" } else { "archive" }, thread.title));
+            changes.push(if archived { said!("unarchive the thread {title}", title = thread.title) } else { said!("archive the thread {title}", title = thread.title) });
             if !dry_run {
                 if !archived {
                     state.retire_thread(thread.id).await;
@@ -700,24 +648,24 @@ pub async fn undo(state: &AppState, applied_id: i64, dry_run: bool) -> ServiceRe
         state.bus.send(StreamMsg::Topics);
     }
     let hint = dry_run.then(|| "nothing changed yet; send dry_run false to undo".to_string());
-    Ok(UndoOut { applied_id, dry_run, undone: !dry_run, changes, hint })
+    Ok(UndoOut { applied_id, dry_run, undone: !dry_run, changes: changes.iter().map(Said::to_string).collect(), changes_said: changes, hint })
 }
 
-async fn undo_thread_of(state: &AppState, topic: &TopicRow, before: &Before, dry_run: bool, changes: &mut Vec<String>) -> ServiceResult<()> {
+async fn undo_thread_of(state: &AppState, topic: &TopicRow, before: &Before, dry_run: bool, changes: &mut Vec<Said>) -> ServiceResult<()> {
     let todo = check_moves_back(&before.files)?;
     for t in &before.threads {
         if busy(state, t.id) {
-            return Err(ServiceError::Conflict("a worker of a moved thread is busy; try again when it is idle".into()));
+            return Err(ServiceError::Conflict(shown!("a worker of a moved thread is busy; try again when it is idle").into()));
         }
     }
-    changes.push(format!("move {} thread(s) and {} item(s) back to {}", before.threads.len(), before.items.len(), topic.name));
-    changes.push(format!("set the topic state back to {}", before.topic_state));
+    changes.push(said!("move {threads} thread(s) and {items} item(s) back to {topic}", threads = before.threads.len(), items = before.items.len(), topic = topic.name));
+    changes.push(said!("set the topic state back to {state}", state = before.topic_state));
     let root = before.threads.iter().filter(|t| t.depth == 0).map(|t| t.id).min();
     if let (Some(old), Some(_)) = (&before.thread_title, root) {
-        changes.push(format!("name the moved thread {old} again"));
+        changes.push(said!("name the moved thread {old} again", old = old));
     }
     if !todo.is_empty() {
-        changes.push(format!("move {} file entries back", todo.len()));
+        changes.push(said!("move {n} file entries back", n = todo.len()));
     }
     if dry_run {
         return Ok(());
@@ -732,30 +680,30 @@ async fn undo_thread_of(state: &AppState, topic: &TopicRow, before: &Before, dry
     }
     tq::set_moved_to(&state.pool, topic.id, None).await?;
     tq::set_topic_state(&state.pool, topic.id, &before.topic_state, now_ms()).await?;
-    changes.extend(undo_moves(&todo).await?);
+    changes.extend(undo_moves(&todo).await?.into_iter().map(Said::words));
     Ok(())
 }
 
-async fn undo_merge(state: &AppState, topic: &TopicRow, before: &Before, dry_run: bool, changes: &mut Vec<String>) -> ServiceResult<()> {
+async fn undo_merge(state: &AppState, topic: &TopicRow, before: &Before, dry_run: bool, changes: &mut Vec<Said>) -> ServiceResult<()> {
     let (Some(into_topic), Some(into_thread)) = (before.into_topic, before.into_thread) else {
         return Err(ServiceError::Internal("merge record has no target".into()));
     };
     let known: HashSet<i64> = before.events.iter().map(|e| e.id).collect();
     if sq::event_snaps(&state.pool, &[into_thread]).await?.iter().any(|e| !known.contains(&e.id)) {
-        return Err(ServiceError::Conflict("the target topic has new messages since the merge; undo refused".into()));
+        return Err(ServiceError::Conflict(shown!("the target topic has new messages since the merge; undo refused").into()));
     }
     let todo = check_moves_back(&before.files)?;
     ensure_idle(state, into_topic).await?;
     for t in &before.threads {
         if busy(state, t.id) {
-            return Err(ServiceError::Conflict("a worker of a merged thread is busy; try again when it is idle".into()));
+            return Err(ServiceError::Conflict(shown!("a worker of a merged thread is busy; try again when it is idle").into()));
         }
     }
-    changes.push(format!("move {} event(s) back to their threads in original order", before.events.len()));
-    changes.push(format!("move {} item(s) back to {}", before.items.len(), topic.name));
-    changes.push(format!("set the topic state back to {}", before.topic_state));
+    changes.push(said!("move {n} event(s) back to their threads in original order", n = before.events.len()));
+    changes.push(said!("move {n} item(s) back to {topic}", n = before.items.len(), topic = topic.name));
+    changes.push(said!("set the topic state back to {state}", state = before.topic_state));
     if !todo.is_empty() {
-        changes.push(format!("move {} file entries back", todo.len()));
+        changes.push(said!("move {n} file entries back", n = todo.len()));
     }
     if dry_run {
         return Ok(());
@@ -771,7 +719,7 @@ async fn undo_merge(state: &AppState, topic: &TopicRow, before: &Before, dry_run
     sq::restore_items(&state.pool, &before.items, topic.id).await?;
     tq::set_moved_to(&state.pool, topic.id, None).await?;
     tq::set_topic_state(&state.pool, topic.id, &before.topic_state, now_ms()).await?;
-    changes.extend(undo_moves(&todo).await?);
+    changes.extend(undo_moves(&todo).await?.into_iter().map(Said::words));
     Ok(())
 }
 
@@ -781,8 +729,8 @@ pub async fn list_applied(state: &AppState, limit: Option<i64>) -> ServiceResult
     Ok(rows
         .into_iter()
         .map(|r| {
-            let summary = serde_json::from_str::<After>(&r.after_json).map(|a| a.summary).unwrap_or_default();
-            AppliedView { topic: r.topic_id.and_then(|t| names.get(&t).cloned()), id: r.id, proposal_id: r.proposal_id, action: r.action, topic_id: r.topic_id, target: r.target, actor: r.actor, applied: r.applied, undone: r.undone, summary }
+            let After { summary, said, .. } = serde_json::from_str::<After>(&r.after_json).unwrap_or_default();
+            AppliedView { topic: r.topic_id.and_then(|t| names.get(&t).cloned()), id: r.id, proposal_id: r.proposal_id, action: r.action, topic_id: r.topic_id, target: r.target, actor: r.actor, applied: r.applied, undone: r.undone, summary, said }
         })
         .collect())
 }

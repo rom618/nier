@@ -4,6 +4,7 @@ import { addPaste, collapses, labelAt, pasteLabel, showPaste } from "../../logic
 import { toast, uploadAttachments } from "../../store/actions";
 import { getState, set } from "../../store/store";
 import { loadLabels, loadPastes, saveLabels, savePastes } from "./useDraft";
+import { t } from "../../lang";
 
 interface Deps {
   ta: RefObject<HTMLTextAreaElement | null>;
@@ -75,7 +76,7 @@ export function useAttachments({ ta, threadId, topicId, shell, value, setValue }
     navigator.clipboard
       .read()
       .then(clipboardImages)
-      .then(attach, (err: unknown) => toast(`Paste: ${err instanceof Error ? err.message : "clipboard not readable"}`));
+      .then(attach, (err: unknown) => toast(t("Paste: {error}", { error: err instanceof Error ? err.message : t("clipboard not readable") })));
   };
 
   const onDragOver = (e: DragEvent<HTMLTextAreaElement>) => {

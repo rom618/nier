@@ -1,5 +1,16 @@
 import type { SubAgent } from "../api/types";
-import { fmtS } from "./format";
+import { fmtS, num } from "./format";
+import { known, t, tn } from "../lang";
+
+/** Why a sub-agent waits or failed: the sentences with values are read back from the server's English. */
+export function agentReason(reason: string): string {
+  const figure = (x: string) => num(Number(x), x.includes(".") ? 1 : 0);
+  const memory = /^waiting for memory: needs ([\d.]+) GB, (?:([\d.]+) GB free|this computer has ([\d.]+) GB)$/.exec(reason);
+  if (memory?.[2]) return t("waiting for memory: needs {needs} GB, {free} GB free", { needs: figure(memory[1]), free: figure(memory[2]) });
+  if (memory) return t("waiting for memory: needs {needs} GB, this computer has {total} GB", { needs: figure(memory[1]), total: figure(memory[3]) });
+  const limit = /^waiting: limit of (\d+) set by (\S+)$/.exec(reason);
+  return limit ? t("waiting: limit of {max} set by {name}", { max: limit[1], name: limit[2] }) : known(reason);
+}
 
 export function elapsedOf(a: SubAgent, now: number): number {
   return ((a.ended ?? now) - a.started) / 1000;
@@ -15,12 +26,11 @@ export function answeredBy(a: SubAgent): string | null {
 }
 
 export function agentTimeTitle(a: SubAgent, now: number): string {
-  const turns = `${a.turns} turn${a.turns === 1 ? "" : "s"}`;
   return [
-    `Started ${fmtS((now - a.started) / 1000)} ago`,
-    `Active ${fmtS(activeOf(a, now))} over ${turns}, elapsed ${fmtS(elapsedOf(a, now))}`,
-    ...(a.last_active ? [`Last activity ${fmtS((now - a.last_active) / 1000)} ago`] : []),
-    ...(a.effort ? [`Effort ${a.effort}`] : []),
+    t("Started {time} ago", { time: fmtS((now - a.started) / 1000) }),
+    tn(a.turns, "Active {active} over {n} turn, elapsed {elapsed}", "Active {active} over {n} turns, elapsed {elapsed}", { active: fmtS(activeOf(a, now)), elapsed: fmtS(elapsedOf(a, now)) }),
+    ...(a.last_active ? [t("Last activity {time} ago", { time: fmtS((now - a.last_active) / 1000) })] : []),
+    ...(a.effort ? [t("Effort {effort}", { effort: a.effort })] : []),
     ...(a.prompt ? [a.prompt.split("\n")[0].slice(0, 160)] : []),
   ].join("\n");
 }

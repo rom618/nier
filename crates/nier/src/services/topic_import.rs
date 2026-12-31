@@ -107,6 +107,8 @@ async fn import_into(cfg: &Config, opts: &ImportOpts, pool: &db::Pool, root: &Pa
         dst_topics: cfg.topics_dir.to_string_lossy().into_owned(),
         src_scratch: manifest.source_scratch.clone(),
         dst_scratch: cfg.scratch_dir.to_string_lossy().into_owned(),
+        src_topics_real: manifest.source_topics_real.clone(),
+        src_scratch_real: manifest.source_scratch_real.clone(),
         src_projects: manifest.source_projects.clone(),
         dst_projects: cfg.claude_projects_dir.to_string_lossy().into_owned(),
         topics: HashMap::new(),

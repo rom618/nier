@@ -1,8 +1,9 @@
 import type { Item, TaskLine } from "../api/types";
+import { type PlainKey, t } from "../lang";
 
 export const PROGRESS_STEPS = 5;
 
-const STATE_WORD: Record<TaskLine["state"], string> = { todo: "to do", run: "in progress", done: "done" };
+const STATE_WORD: Record<TaskLine["state"], PlainKey> = { todo: "to do", run: "in progress", done: "done##state" };
 
 export const doneTasks = (lines: TaskLine[]) => lines.filter((x) => x.state === "done");
 
@@ -32,5 +33,5 @@ export function progressSteps(line: TaskLine): number {
 }
 
 export function progressTitle(line: TaskLine): string {
-  return `${progressSteps(line)}/${PROGRESS_STEPS} \u2014 ${line.note?.trim() || STATE_WORD[line.state]}`;
+  return `${progressSteps(line)}/${PROGRESS_STEPS} \u2014 ${line.note?.trim() || t(STATE_WORD[line.state])}`;
 }

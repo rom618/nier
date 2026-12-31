@@ -47,6 +47,18 @@ In a new git worktree, `bin/seed-target <worktree>` copies the compiled dependen
 The client has its own guide, [client/README.md](../client/README.md), and its look is described in
 [client/DESIGN.md](../client/DESIGN.md).
 
+Code, tests, documentation and commits are written in English. French stands only in `client/src/lang/fr/` and in the marked
+cases Nier must recognise. The window writes its sentences with `t("English sentence")`, the French line goes in that folder.
+
+To add a language, in `client/`:
+
+```bash
+npm run lang -- new de      # writes src/lang/de/, each line "English": "", and lists it in Settings
+npm run lang -- check de    # what is not filled in, lost a {value} or a tag, or is no longer used
+```
+
+Fill the right-hand side in any editor. The build refuses a missing line, the tests refuse an empty one.
+
 ## Tests
 
 | Command | Checks |

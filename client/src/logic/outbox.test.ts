@@ -1,5 +1,7 @@
-import { describe, expect, it } from "vitest";
+import { afterAll, describe, expect, it } from "vitest";
 import type { Item } from "../api/types";
+import { use } from "../lang";
+import fr from "../lang/fr";
 import { answeredThereOnly, chipText, clearPick, closedLine, planSendBlocking, planSendQueued, queued, rowChoices, setPick, sortLater, syncPicks } from "./outbox";
 
 const base: Item = { id: 1, kind: "later", text: "t", short: "did it", topic_id: 1, thread_id: 1, blocking: false, created: 100 };
@@ -56,6 +58,18 @@ describe("batching outbox", () => {
     expect(out[3]).toBeDefined();
     expect(out[4]).toBeUndefined();
     expect(syncPicks([items[2]], { 3: local[3] })[3]).toBeDefined();
+  });
+});
+
+describe("choices in French", () => {
+  afterAll(() => use("en"));
+  it("translates the choices Nier wrote, never a question's nor an agent's own", () => {
+    use("fr", fr);
+    const words = [{ id: "yes", label: "Yes" }, { id: "no", label: "No" }];
+    const labels = (over: Partial<Item>) => rowChoices({ ...base, ...over }).map((c) => c.label);
+    expect(labels({ kind: "question", choices: words })).toEqual(["Yes", "No"]);
+    expect(labels({ kind: "decision", choices: [{ id: "Yes", label: "Yes" }] })).toEqual(["Yes"]);
+    expect(labels({ kind: "decision", choices: words })).toEqual(["Oui", "Non"]);
   });
 });
 

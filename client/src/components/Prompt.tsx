@@ -7,15 +7,18 @@ import { promptChat, promptClamp, promptFree, promptGo, promptTab, dismissItem, 
 import { promptKey } from "../keyboard";
 import { scriptLabel } from "../logic/topics";
 import { adminWordsOf, blockerList, blockersOf } from "../store/selectors";
+import { listenerProposal } from "../logic/listeners";
 import { getState, set, useStore } from "../store/store";
 import { Btn, useNow } from "./Primitives";
 import { DiffView } from "./DiffView";
 import { MdInline } from "./Md";
+import { ListenerCard } from "./ListenerCard";
 import { PlanPage } from "./PlanPage";
 import { ScriptText } from "./ScriptText";
 import { FormField, FormFiles } from "./PromptField";
 import { NextRow, OptionList, ReviewList, ownsField, previewOf } from "./PromptOptions";
 import { DROP_AT, TABN, tabLabelsOf } from "./PromptTabs";
+import { t } from "../lang";
 
 export function usePrompt(): {
   items: Item[];
@@ -80,6 +83,7 @@ export function Prompt() {
   const tabNums = new Set(items.map((t) => (t.form ? t.form.header : TABN[t.kind]))).size < n;
   const plan = item ? planOf(item) : null;
   const preface = item ? prefaceOf(item) : null;
+  const listener = item ? listenerProposal(item) : null;
 
   return (
     <div
@@ -96,11 +100,11 @@ export function Prompt() {
         {n > DROP_AT ? (
           <div className="ptabs pdropw">
             <span className="ptab on pdrop" aria-hidden="true">
-              {idx < n ? `${idx + 1}/${n} ${tabLabels[idx]}` : "Review"} {"\u25BE"}
+              {idx < n ? `${idx + 1}/${n} ${tabLabels[idx]}` : t("Review##answers")} {"\u25BE"}
             </span>
             <select
               className="pdsel"
-              aria-label="Question"
+              aria-label={t("Question")}
               value={idx}
               onChange={(e) => {
                 promptTab(Number(e.target.value));
@@ -112,7 +116,7 @@ export function Prompt() {
                   {`${i + 1}. ${tabLabels[i]}${isAnswered(t, form) ? " \u2713" : ""}`}
                 </option>
               ))}
-              <option value={n}>Review</option>
+              <option value={n}>{t("Review##answers")}</option>
             </select>
           </div>
         ) : (
@@ -134,27 +138,27 @@ export function Prompt() {
         <div className="prnav2">
           {!lone && n <= DROP_AT && (
             <button className={`ptab${idx === n ? " on" : ""}`} role="tab" aria-selected={idx === n} onClick={() => promptTab(n)}>
-              Review
+              {t("Review##answers")}
             </button>
           )}
-          {asked > 1 && <span className="prn">{asked} forms</span>}
-          {item && <span className="prw">waiting {ageStr(minutesSince(item.created, now))}</span>}
+          {asked > 1 && <span className="prn">{t("{n} forms", { n: asked })}</span>}
+          {item && <span className="prw">{t("waiting {time}", { time: ageStr(minutesSince(item.created, now)) })}</span>}
           {!lone && (
             <Btn small variant="ghost" disabled={idx === 0} onClick={() => promptGo(-1)}>
-              Previous
+              {t("Previous")}
             </Btn>
           )}
           {lone ? (
             <Btn small variant="primary" disabled={!cnt} data-pr="send" onClick={() => void sendAnswers()}>
-              Send
+              {t("Send")}
             </Btn>
           ) : idx < n ? (
             <Btn small onClick={() => promptGo(1)}>
-              {idx === n - 1 ? "Review" : "Next"}
+              {idx === n - 1 ? t("Review##answers") : t("Next")}
             </Btn>
           ) : (
             <Btn small variant="primary" disabled={!canSend} data-pr="send" onClick={() => void sendAnswers()}>
-              Send answers{cnt ? ` (${cnt})` : ""}
+              {cnt ? t("Send answers ({n})", { n: cnt }) : t("Send answers")}
             </Btn>
           )}
         </div>
@@ -167,7 +171,7 @@ export function Prompt() {
               <span>{scriptLabel(item).what}</span>
             </div>
           ) : plan !== null ? (
-            <p className="pkind">Plan to approve</p>
+            <p className="pkind">{t("Plan to approve")}</p>
           ) : (
             <>
               {preface !== null && (
@@ -179,7 +183,8 @@ export function Prompt() {
               {item.kind !== "permission" && <FormFiles text={[preface ?? "", item.text, ...choicesOf(item).flatMap((c) => [c.label, c.desc ?? ""])].join("\n")} />}
             </>
           )}
-          <span className="prw prage">waiting {ageStr(minutesSince(item.created, now))}</span>
+          <span className="prw prage">{t("waiting {time}", { time: ageStr(minutesSince(item.created, now)) })}</span>
+          {listener && <ListenerCard item={item} proposal={listener} />}
           {plan !== null ? (
             <PlanPage source={plan} />
           ) : item.kind === "permission" && item.tool && diffOf(item.tool) ? (
@@ -189,12 +194,12 @@ export function Prompt() {
           )}
           {item.kind === "script" ? (
             item.run ? (
-              <pre className="out">{item.run.lines.slice(-4).join("\n") || "starting..."}</pre>
+              <pre className="out">{item.run.lines.slice(-4).join("\n") || t("starting...")}</pre>
             ) : (
               <>
                 <div className="actions practs">
                   <Btn small variant="primary" onClick={() => void runScript(item)}>
-                    {item.sudo ? admin.promptRun : "Run"}
+                    {item.sudo ? t(admin.promptRun) : t("Run")}
                   </Btn>
                   <Btn
                     small
@@ -204,12 +209,12 @@ export function Prompt() {
                       })
                     }
                   >
-                    {viewScript === item.id ? "Hide script" : "View script"}
+                    {viewScript === item.id ? t("Hide script") : t("View script")}
                   </Btn>
                   <Btn small variant="ghost" data-act="dismiss" onClick={() => dismissItem(item.id)}>
-                    Not now
+                    {t("Not now")}
                   </Btn>
-                  {item.sudo && <span className="prw">{admin.asks}</span>}
+                  {item.sudo && <span className="prw">{t(admin.asks)}</span>}
                 </div>
                 {(itemNote[item.id] || item.run_note) && <div className="fst">{itemNote[item.id] || item.run_note}</div>}
                 {viewScript === item.id && <ScriptText item={item} />}
@@ -217,7 +222,7 @@ export function Prompt() {
             )
           ) : (
             <>
-              {!loneFree(item) && <div className="prhint">{item.form?.multi ? "Several answers" : "One answer"}</div>}
+              {!loneFree(item) && <div className="prhint">{item.form?.multi ? t("Several answers") : t("One answer")}</div>}
               <div className={`optwrap${preview !== undefined ? " withpv" : ""}`}>
                 {!loneFree(item) && <OptionList item={item} form={form} />}
                 {preview !== undefined && <pre className="optpv">{preview || " "}</pre>}
@@ -228,8 +233,8 @@ export function Prompt() {
                   onText={(text) => promptFree(item.id, text)}
                   inputRef={inputRef}
                   className={`pfin${cursorOn(item, form) ? " cur" : ""}${isPickedFree(item, form) ? " on" : ""}`}
-                  label="Your answer"
-                  placeholder={loneFree(item) ? "Your answer" : "Or write your own answer"}
+                  label={t("Your answer")}
+                  placeholder={loneFree(item) ? t("Your answer") : t("Or write your own answer")}
                   value={form.answers[item.id]?.free ?? ""}
                 />
               )}
@@ -242,12 +247,12 @@ export function Prompt() {
               {chatOffered(item) && (
                 <button className={`opt chat${cursorOf(form, item) === choicesOf(item).length ? " cur" : ""}`} data-act="chat" onClick={() => void promptChat(item)}>
                   <span className="optt">
-                    <span className="optl">Chat about this</span>
-                    <span className="optd">Skip the questions and talk about them in the chat</span>
+                    <span className="optl">{t("Chat about this")}</span>
+                    <span className="optd">{t("Skip the questions and talk about them in the chat")}</span>
                   </span>
                 </button>
               )}
-              {takesComment(item) && <FormField key={`c${item.id}`} onText={(text) => promptFree(item.id, text)} className="pfin pcom" label="Comment" placeholder={plan !== null ? "What to change in the plan" : "Why not, or what to do instead (optional)"} value={form.answers[item.id]?.free ?? ""} />}
+              {takesComment(item) && <FormField key={`c${item.id}`} onText={(text) => promptFree(item.id, text)} className="pfin pcom" label={t("Comment")} placeholder={plan !== null ? t("What to change in the plan") : t("Why not, or what to do instead (optional)")} value={form.answers[item.id]?.free ?? ""} />}
               <KeyHints item={item} lone={lone} />
             </>
           )}
@@ -272,23 +277,23 @@ function KeyHints({ item, lone }: { item: Item; lone: boolean }) {
               -<kbd>{count}</kbd>
             </>
           )}{" "}
-          pick
+          {t("pick")}
         </span>
       )}
       <span>
         <kbd>{"\u2191"}</kbd>
-        <kbd>{"\u2193"}</kbd> move
+        <kbd>{"\u2193"}</kbd> {t("move")}
       </span>
       {!lone && (
         <span>
-          <kbd>Tab</kbd> next
+          <kbd>{t("Tab")}</kbd> {t("next")}
         </span>
       )}
       <span>
-        <kbd>Enter</kbd> submit
+        <kbd>{t("Enter")}</kbd> {t("submit")}
       </span>
       <span>
-        <kbd>Esc</kbd> close
+        <kbd>{t("Esc")}</kbd> {t("close")}
       </span>
     </div>
   );

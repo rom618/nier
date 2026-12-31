@@ -8,6 +8,7 @@ import { set, useStore } from "../store/store";
 import { ClosedLink, ClosedList } from "./ClosedList";
 import { ItemRow } from "./ItemRow";
 import { MenuWrap, Chip, useNow } from "./Primitives";
+import { t } from "../lang";
 
 export function useLater() {
   const items = useStore((s) => s.items);
@@ -50,7 +51,7 @@ export function LaterChip() {
       onOpen={() => set({ openItemId: null })}
       trigger={({ open, toggle }) => (
         <Chip id="laterChip" aria-haspopup="true" aria-expanded={open} onClick={toggle}>
-          later{" "}
+          {t("later")}{" "}
           <span id="laterN" hidden={!list.length}>
             {list.length}
           </span>

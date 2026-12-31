@@ -12,7 +12,8 @@ Nier; `NIER_URL` names it (a Nier worker has it set to its own Nier already; out
 default is Nier's default address in `agent-apps.json`, and a user whose Nier listens elsewhere
 sets `NIER_URL`). Calls go through `scripts/agent-client.py nier ...` in this skill's base
 directory, by its full path, never through `python3` (only in PowerShell: `python "<full path>" nier ...`);
-it only uses Nier's agent routes.
+it only uses Nier's agent routes. Run it alone: one call per command, with no `cd`, no loop and
+nothing chained, or Claude Code asks for a permission.
 
 ## When to use
 

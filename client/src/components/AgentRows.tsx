@@ -1,15 +1,18 @@
 import { useState } from "react";
 import type { SubAgent } from "../api/types";
-import { activeOf, agentTimeTitle, answeredBy, elapsedOf, runs, type AgentNode } from "../logic/agentTree";
+import { activeOf, agentReason, agentTimeTitle, answeredBy, elapsedOf, runs, type AgentNode } from "../logic/agentTree";
 import { engineLabel } from "../logic/engines";
 import { agentTokensTitle, fmtS, tok } from "../logic/format";
 import { stopAgent } from "../store/actions";
 import { set, useStore } from "../store/store";
 import { Btn, Ind } from "./Primitives";
+import { type PlainKey, t, tn } from "../lang";
 
 const MARKS = { queued: "queued", running: "working", done: "ok", failed: "fail", stopped: "stop" } as const;
 
 export const markOf = (a: SubAgent) => MARKS[a.state];
+
+export const AGENT_STATE: Record<SubAgent["state"], PlainKey> = { queued: "queued", running: "running", done: "done##state", failed: "failed##state", stopped: "stopped##state" };
 
 export const openAgent = (id: string) => set({ agSel: id, agPhone: false });
 
@@ -26,11 +29,11 @@ export function AgentMeta({ a, now }: { a: SubAgent; now: number }) {
   const other = answeredBy(a);
   return (
     <>
-      {(a.state === "failed" || a.state === "stopped" || a.state === "queued") && `${a.state} \u00b7 `}
+      {(a.state === "failed" || a.state === "stopped" || a.state === "queued") && `${t(AGENT_STATE[a.state])} \u00b7 `}
       {a.engine ? `${engineLabel(engines, a.engine)} \u00b7 ` : ""}
       {a.model}
-      {other && `, answered by ${other}`}
-      {a.state !== "queued" && ` \u00b7 active ${fmtS(activeOf(a, now))}`}
+      {other && t(", answered by {model}", { model: other })}
+      {a.state !== "queued" && t(" \u00b7 active {time}", { time: fmtS(activeOf(a, now)) })}
       {a.tokens ? (
         <>
           {" \u00b7 "}
@@ -54,9 +57,9 @@ export function StopBtn({ a, square }: { a: SubAgent; square?: boolean }) {
     void stopAgent(a.id).finally(() => setBusy(false));
   };
   return (
-    <Btn small className={`agstop${square ? " icononly" : ""}`} aria-label={square ? `Stop ${a.desc}` : undefined} title="Stop this sub-agent. It can be continued later." disabled={busy} onClick={stop}>
+    <Btn small className={`agstop${square ? " icononly" : ""}`} aria-label={square ? t("Stop {name}", { name: a.desc }) : undefined} title={t("Stop this sub-agent. It can be continued later.")} disabled={busy} onClick={stop}>
       <b aria-hidden="true">{"\u25a0"}</b>
-      {!square && "Stop"}
+      {!square && t("Stop")}
     </Btn>
   );
 }
@@ -68,7 +71,7 @@ function ShellRow({ a, now }: { a: SubAgent; now: number }) {
       <span className="agt">
         <span className="agn">{a.desc}</span>
         <span className="agm">
-          {a.state}, {fmtS(elapsedOf(a, now))}
+          {t(AGENT_STATE[a.state])}, {fmtS(elapsedOf(a, now))}
         </span>
       </span>
     </div>
@@ -86,7 +89,7 @@ function AgentRow({ a, now }: { a: SubAgent; now: number }) {
         <span className="agm">
           <AgentMeta a={a} now={now} />
         </span>
-        {a.reason && <span className="agm agwait">{a.reason}</span>}
+        {a.reason && <span className="agm agwait">{agentReason(a.reason)}</span>}
       </span>
     </button>
   );
@@ -102,7 +105,7 @@ function AgentRow({ a, now }: { a: SubAgent; now: number }) {
 function AgentChip({ node, open, toggle }: { node: AgentNode; open: boolean; toggle: () => void }) {
   const count = node.children.length;
   const running = node.children.some(runs);
-  const label = `${count} sub-agent${count === 1 ? "" : "s"}${running ? ", running" : ""}`;
+  const label = running ? tn(count, "{n} sub-agent, running", "{n} sub-agents, running") : tn(count, "{n} sub-agent", "{n} sub-agents");
   return (
     <button
       type="button"
@@ -137,6 +140,7 @@ export function AgentEntry({ node, now }: { node: AgentNode; now: number }) {
 
 function AgentLine({ node, now }: { node: AgentNode; now: number }) {
   const [open, setOpen] = useState(false);
+  const engines = useStore((s) => s.engines);
   const a = node.a;
   return (
     <>
@@ -147,16 +151,19 @@ function AgentLine({ node, now }: { node: AgentNode; now: number }) {
           </button>
           {node.children.length > 0 && <AgentChip node={node} open={open} toggle={() => setOpen(!open)} />}
         </td>
-        <td>{a.model}</td>
+        <td>
+          {a.engine ? `${engineLabel(engines, a.engine)} \u00b7 ` : ""}
+          {a.model}
+        </td>
         <td className="agtime">
           <span>{fmtS(activeOf(a, now))}</span>
           <span>{fmtS(elapsedOf(a, now))}</span>
         </td>
         <td>
-          <span role="img" aria-label={a.state} title={a.state}>
+          <span role="img" aria-label={t(AGENT_STATE[a.state])} title={t(AGENT_STATE[a.state])}>
             <Ind mark={markOf(a)} />
           </span>
-          {(a.state === "failed" || a.state === "stopped") && <span className="agword">{a.state}</span>}
+          {(a.state === "failed" || a.state === "stopped") && <span className="agword">{t(AGENT_STATE[a.state])}</span>}
         </td>
         <td>
           <Tokens a={a} />
@@ -179,14 +186,14 @@ export function AgentTable({ nodes, now }: { nodes: AgentNode[]; now: number }) 
       <table className="agtbl">
         <thead>
           <tr>
-            <th>Description</th>
-            <th>Model</th>
+            <th>{t("Description")}</th>
+            <th>{t("Model")}</th>
             <th>
-              Active / <br />
-              elapsed
+              {t("Active /")} <br />
+              {t("elapsed")}
             </th>
-            <th>Status</th>
-            <th>Tokens</th>
+            <th>{t("Status")}</th>
+            <th>{t("Tokens")}</th>
           </tr>
         </thead>
         <tbody>

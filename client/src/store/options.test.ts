@@ -12,7 +12,7 @@ vi.mock("../api/client", async (orig) => ({ ...(await orig<object>()), getOption
 
 const store = await import("./store");
 
-const unseen = { options: [{ id: "a", shown: false }, { id: "b", shown: false }] };
+const unseen = { options: [{ description: "d", id: "a", shown: false }, { description: "d", id: "b", shown: false }] };
 const fresh = async () => {
   vi.resetModules();
   const s = await import("./store");
@@ -44,7 +44,7 @@ describe("offerOptions", () => {
     await options.offerOptions();
     expect(getOptions).not.toHaveBeenCalled();
     s.set({ readOnly: false });
-    getOptions.mockResolvedValue({ options: [{ id: "a", shown: true }] });
+    getOptions.mockResolvedValue({ options: [{ description: "d", id: "a", shown: true }] });
     await options.offerOptions();
     expect(s.getState().modal).toBeNull();
   });
@@ -60,7 +60,7 @@ describe("offerOptions", () => {
 
   it("stays closed when fewer than two choices can be made here", async () => {
     const { s, options } = await fresh();
-    getOptions.mockResolvedValue({ options: [{ id: "a", shown: false }, { id: "b", shown: false, unavailable: "not installed" }, { id: "usage", shown: false, set_by: "NIER_USAGE" }, { id: "notifications", shown: false }] });
+    getOptions.mockResolvedValue({ options: [{ description: "d", id: "a", shown: false }, { description: "d", id: "b", shown: false, unavailable: "not installed" }, { description: "d", id: "usage", shown: false, set_by: "NIER_USAGE" }, { description: "d", id: "notifications", shown: false }] });
     await options.offerOptions();
     expect(s.getState().modal).toBeNull();
   });

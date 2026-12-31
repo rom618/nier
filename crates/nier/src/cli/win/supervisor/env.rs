@@ -5,6 +5,8 @@ use std::ffi::{OsStr, OsString};
 use std::io;
 use std::path::{Path, PathBuf};
 
+pub use crate::cli::settings::{file, parse};
+
 const UNIT: &str = include_str!("../../../../../../deploy/nier.service");
 
 #[derive(Default)]
@@ -35,30 +37,6 @@ impl Env {
     }
 }
 
-fn is_name(name: &str) -> bool {
-    !name.is_empty() && !name.starts_with(|c: char| c.is_ascii_digit()) && name.chars().all(|c| c.is_ascii_alphanumeric() || c == '_')
-}
-
-fn unquoted(value: &str) -> &str {
-    ['"', '\''].iter().find_map(|q| value.strip_prefix(*q).and_then(|v| v.strip_suffix(*q))).unwrap_or(value)
-}
-
-/// systemd's `EnvironmentFile` form, except that a backslash is a plain character: it separates Windows folders.
-pub fn parse(text: &str) -> (Vec<(String, String)>, Vec<usize>) {
-    let (mut out, mut ignored) = (Vec::new(), Vec::new());
-    for (number, line) in text.trim_start_matches('\u{feff}').lines().enumerate() {
-        let line = line.trim();
-        if line.is_empty() || line.starts_with(['#', ';']) {
-            continue;
-        }
-        match line.split_once('=').filter(|(name, _)| is_name(name.trim_end())) {
-            Some((name, value)) => out.push((name.trim_end().to_string(), unquoted(value.trim()).to_string())),
-            None => ignored.push(number + 1),
-        }
-    }
-    (out, ignored)
-}
-
 /// The `Environment=` values of the unit, with `%h` as this home folder.
 fn apply_unit(env: &mut Env, home: &str) {
     let assignments = UNIT.lines().filter_map(|l| l.trim().strip_prefix("Environment="));
@@ -75,10 +53,6 @@ fn apply_unit(env: &mut Env, home: &str) {
             env.set(name, value);
         }
     }
-}
-
-pub fn file(home: &Path) -> PathBuf {
-    home.join(".config").join("nier").join("nier.env")
 }
 
 /// Read at each call, as systemd reads the file at each start. A missing file sets nothing.

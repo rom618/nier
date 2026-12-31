@@ -1,10 +1,10 @@
 use crate::db::agent_runs::{self as q, RunRow, RunSums};
 use crate::db::{DbError, Pool};
 use crate::engine::claude_code::subagents::{Step, steps_of};
-use crate::engine::{EngineEvent, EngineEventKind, EngineKind};
+use crate::engine::{EngineEvent, EngineEventKind, EngineKind, profile_of};
 use crate::error::{ServiceError, ServiceResult};
 use crate::services::model::subagent::SubAgentView;
-use crate::util::text::clip_chars;
+use crate::util::text::{clip_chars, first_line};
 
 /// The conversation of `"{thread}-{agent}"`, and the run's number when the agent is one Nier started.
 pub fn parse_id(id: &str) -> Option<(i64, Option<i64>)> {
@@ -18,6 +18,13 @@ pub(crate) fn network_of(row: &RunRow) -> Option<bool> {
         Some(EngineKind::Codex) => row.applied_network,
         _ => Some(row.network),
     }
+}
+
+/// The model that answered, when it is not the one asked; an engine whose ids carry their provider reports a model without it.
+pub(crate) fn answered_by(row: &RunRow) -> Option<&str> {
+    let prefixed = profile_of(&row.engine).is_some_and(|p| p.provider_prefixed_models);
+    let bare = row.model.split_once('/').filter(|_| prefixed).map(|(_, model)| model);
+    row.reported_model.as_deref().filter(|m| *m != row.model && Some(*m) != bare)
 }
 
 /// The turns of a run so far; the pause before a message takes it back to work is not counted.
@@ -35,12 +42,13 @@ impl Clock {
         let works = matches!(event.kind, EngineEventKind::UserText { .. } | EngineEventKind::AssistantText { .. } | EngineEventKind::ToolCall { .. });
         let Some(ts) = event.ts.filter(|_| works || !self.closed) else { return self };
         if let Some(last) = self.last.filter(|_| !self.closed) {
-            self.active_ms += ts - last;
+            self.active_ms += (ts - last).max(0);
         }
         self.turns += i64::from(matches!(event.kind, EngineEventKind::UserText { .. }));
         self.closed = event.kind == EngineEventKind::TurnEnd;
         self.first.get_or_insert(ts);
-        self.last = Some(ts);
+        // Codex gives turn ends in whole seconds, which can fall before what was just said.
+        self.last = self.last.max(Some(ts));
         self
     }
 }
@@ -48,7 +56,7 @@ impl Clock {
 fn last_step(events: &[EngineEvent]) -> String {
     let said = events.iter().rev().find_map(|e| steps_of([e.kind.clone()]).pop());
     let line = said.map(|step| step.m.unwrap_or_else(|| format!("{} {}", step.tool.unwrap_or_default(), step.arg.unwrap_or_default())));
-    clip_chars(line.unwrap_or_default().lines().next().unwrap_or(""), 120)
+    clip_chars(first_line(&line.unwrap_or_default()), 120)
 }
 
 /// A sub-agent Nier started, as the conversation's list shows it.
@@ -92,7 +100,7 @@ pub fn view(row: &RunRow, sums: &[RunSums], events: &[EngineEvent]) -> SubAgentV
         background: true,
         now: last_step(events),
         engine: row.engine.clone(),
-        answered_by: row.reported_model.clone(),
+        answered_by: answered_by(row).map(String::from),
         reason,
         access: Some(row.access.clone()),
         managed_profile: row.managed_profile.clone(),
@@ -173,6 +181,19 @@ mod tests {
     }
 
     #[test]
+    fn a_model_reported_without_its_provider_is_the_one_asked_only_where_ids_carry_one() {
+        let said = |engine: EngineKind, asked: &str, reported: &str| {
+            let row = RunRow { engine: engine.id().into(), model: asked.into(), reported_model: Some(reported.into()), ..run("done") };
+            answered_by(&row).map(String::from)
+        };
+        assert_eq!(said(EngineKind::Pi, "prov/model-a", "model-a"), None);
+        assert_eq!(said(EngineKind::Pi, "prov/model-a", "prov/model-a"), None);
+        assert_eq!(said(EngineKind::Pi, "prov/vendor/model-a", "vendor/model-a"), None);
+        assert_eq!(said(EngineKind::Pi, "prov/model-a", "model-b").as_deref(), Some("model-b"));
+        assert_eq!(said(EngineKind::Codex, "prov/model-a", "model-a").as_deref(), Some("model-a"));
+    }
+
+    #[test]
     fn time_counts_the_turns_and_not_the_pause_between_them() {
         let done = || said(6000, EngineEventKind::TurnEnd);
         let events = [asked(2000), done(), asked(20_000), read_a_file(21_000)];
@@ -183,6 +204,13 @@ mod tests {
         assert_eq!((v.active_ms, v.active_until), (6000, None));
         let v = view(&run("running"), &[], &[]);
         assert_eq!((v.started, v.active_ms, v.active_until, v.turns), (1000, 0, Some(1000), 0));
+    }
+
+    #[test]
+    fn a_turn_ended_in_an_earlier_whole_second_takes_no_time_away() {
+        let answered = said(1900, EngineEventKind::AssistantText { text: "\n\nfound it".into(), message_id: None, stop_reason: None });
+        let v = view(&run("done"), &[], &[asked(1000), answered, said(1000, EngineEventKind::TurnEnd)]);
+        assert_eq!((v.active_ms, v.last_active, v.now.as_str()), (900, 1900, "found it"));
     }
 
     #[test]

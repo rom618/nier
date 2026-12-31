@@ -1,5 +1,8 @@
 import { EventEmitter } from "node:events";
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import nierContext from "../../../crates/nier/src/engine/pi/context";
 
 type Usage = { tokens: number | null; contextWindow: number; percent: number | null };
@@ -92,5 +95,70 @@ describe("the pi extension that hands Nier the context figure of pi", () => {
     fire(usage(10, 1));
     expect(children).toHaveLength(2);
     await children[1];
+  });
+});
+
+describe("the pi extension of a reading sub-agent", () => {
+  const base = realpathSync(mkdtempSync(join(tmpdir(), "nier-pi-read-")));
+  const [work, extra, away] = ["work", "extra", "away"].map((name) => join(base, name));
+  const tools = [
+    ...["read", "grep", "find", "ls", "bash"].map((name) => ({ name, sourceInfo: { source: "builtin" } })),
+    { name: "web", sourceInfo: { source: "/home/user/ext.ts" } },
+  ];
+
+  beforeAll(() => {
+    for (const folder of [work, extra, away, join(work, "..hidden")]) mkdirSync(folder);
+    for (const file of [join(work, "a.txt"), join(extra, "b.txt"), join(away, "secret.txt")]) writeFileSync(file, "x");
+    symlinkSync(join(away, "secret.txt"), join(work, "out-link"));
+    symlinkSync(away, join(work, "out-folder"));
+    symlinkSync(join(work, "a.txt"), join(extra, "in-link"));
+  });
+  afterAll(() => rmSync(base, { recursive: true, force: true }));
+  beforeEach(() => {
+    vi.stubEnv("NIER_EXE", "");
+    vi.stubEnv("NIER_READ_ROOTS", JSON.stringify([work, extra, join(base, "gone")]));
+  });
+  afterEach(() => vi.unstubAllEnvs());
+
+  function ask(toolName: string, path?: unknown, known = tools) {
+    const handlers = new Map<string, (event: unknown, ctx: { cwd: string }) => unknown>();
+    nierContext({ on: (event, handler) => handlers.set(event, handler), getAllTools: () => known });
+    const input: { path?: unknown } = path === undefined ? {} : { path };
+    const said = handlers.get("tool_call")!({ toolName, input }, { cwd: work }) as { block: boolean; reason: string } | undefined;
+    return { blocked: said?.block ?? false, path: input.path };
+  }
+
+  it("lets the four reading tools into its folders and gives them the path it checked", () => {
+    expect(ask("read", "a.txt")).toEqual({ blocked: false, path: join(work, "a.txt") });
+    expect(ask("read", join(extra, "b.txt"))).toEqual({ blocked: false, path: join(extra, "b.txt") });
+    expect(ask("read", join(extra, "in-link"))).toEqual({ blocked: false, path: join(work, "a.txt") });
+    expect(ask("ls")).toEqual({ blocked: false, path: work });
+    expect(ask("grep", "..hidden")).toEqual({ blocked: false, path: join(work, "..hidden") });
+    expect(ask("find", ".")).toEqual({ blocked: false, path: work });
+  });
+
+  it("blocks what is outside, by path or by link", () => {
+    for (const path of [join(away, "secret.txt"), "../away/secret.txt", "out-link", "out-folder/secret.txt", "out-folder", "..", base, "/"]) {
+      for (const tool of ["read", "grep", "find", "ls"]) expect(ask(tool, path).blocked, `${tool} ${path}`).toBe(true);
+    }
+  });
+
+  it("blocks a path that names nothing, a spelling pi would read elsewhere, and what is not a path", () => {
+    for (const path of ["missing.txt", "~", "~/.ssh", `file://${join(away, "secret.txt")}`, 7, ["a.txt"]]) {
+      expect(ask("read", path).blocked, String(path)).toBe(true);
+    }
+  });
+
+  it("blocks every other tool, and a reading tool that is not pi's own", () => {
+    expect(ask("bash").blocked).toBe(true);
+    expect(ask("web").blocked).toBe(true);
+    expect(ask("read", "a.txt", [{ name: "read", sourceInfo: { source: "/home/user/ext.ts" } }]).blocked).toBe(true);
+  });
+
+  it("checks nothing for a sub-agent with full access", () => {
+    vi.stubEnv("NIER_READ_ROOTS", "");
+    const handlers = new Map<string, unknown>();
+    nierContext({ on: (event, handler) => handlers.set(event, handler) });
+    expect(handlers.size).toBe(0);
   });
 });

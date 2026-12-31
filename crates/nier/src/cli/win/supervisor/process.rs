@@ -1,7 +1,7 @@
 //! The releases folder and the processes started from it.
 
 use super::env::Env;
-use super::logs::Logs;
+use crate::cli::logs::Logs;
 use crate::platform::{dirs, files, proc, service};
 use std::io;
 use std::path::{Path, PathBuf};

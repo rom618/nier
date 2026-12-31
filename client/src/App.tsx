@@ -32,9 +32,11 @@ import { installNotifications } from "./store/notify";
 import { installUpdates, relaunchNow } from "./store/update";
 import { currentThread, useCurrentProvider } from "./store/selectors";
 import { set, useStore } from "./store/store";
+import { t } from "./lang";
 
 export function App() {
   const view = useStore((s) => s.view);
+  const lang = useStore((s) => s.lang);
   const modal = useStore((s) => s.modal);
   const usage = useStore((s) => s.usage);
   const engine = useStore((s) => currentThread(s)?.thread.engine ?? null);
@@ -79,16 +81,14 @@ export function App() {
   }, [alt]);
 
   return (
-    <div className="app">
+    <div className="app" key={lang}>
       {!usage.off && <UsageStrip usage={usage} engine={engine} provider={provider} />}
       <Header />
       {!live && <ConnectionLine boot={boot} />}
       {updateBanner && (
         <div className="sysline" role="status" id="updateBanner">
-          New version installed —{" "}
-          <button onClick={() => void relaunchNow()}>
-            Relaunch
-          </button>
+          {t("New version installed —")}{" "}
+          <button onClick={() => void relaunchNow()}>{t("Relaunch")}</button>
         </div>
       )}
       {disk && diskLine(disk) && (
@@ -128,7 +128,7 @@ export function App() {
             set({ toast: null });
           }}
         >
-          {toast?.action?.label ?? "View"}
+          {toast?.action?.label ?? t("View")}
         </button>
       </div>
     </div>

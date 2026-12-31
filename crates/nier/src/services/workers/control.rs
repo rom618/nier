@@ -1,3 +1,6 @@
+use axum::http::StatusCode;
+use crate::util::said::said;
+use crate::util::said::shown;
 use crate::AppState;
 use crate::db::events as events_q;
 use crate::db::{now_ms, pending as pending_q, topics as topics_q};
@@ -20,7 +23,7 @@ pub fn turn_active(running: &Running) -> bool {
 }
 
 pub async fn interrupt(state: &AppState, thread_id: i64) -> ServiceResult<()> {
-    let running = state.workers.get(thread_id).ok_or_else(|| ServiceError::Conflict("no worker is running".into()))?;
+    let running = state.workers.get(thread_id).ok_or_else(|| ServiceError::Conflict(shown!("no worker is running").into()))?;
     if running.read(|s| s.awaiting_bootstrap) {
         let last = events_q::max_id(&state.pool, thread_id).await?.unwrap_or(0);
         running.apply(WorkerEvent::BootstrapInterrupted(last), now_ms());
@@ -122,7 +125,7 @@ pub async fn dismiss_dialog(state: &AppState, thread_id: i64) -> ServiceResult<(
             return Ok(());
         }
         if std::time::Instant::now() >= deadline {
-            return Err(ServiceError::Conflict("the question is still open in the agent's terminal".into()));
+            return Err(ServiceError::Conflict(shown!("the question is still open in the agent's terminal").into()));
         }
         tokio::time::sleep(Duration::from_millis(50)).await;
     }
@@ -130,13 +133,13 @@ pub async fn dismiss_dialog(state: &AppState, thread_id: i64) -> ServiceResult<(
 
 pub async fn background(state: &AppState, thread_id: i64) -> ServiceResult<()> {
     topics_q::get_thread(&state.pool, thread_id).await?.ok_or(ServiceError::NotFound)?;
-    let running = state.workers.get(thread_id).ok_or_else(|| ServiceError::Conflict("no worker is running".into()))?;
+    let running = state.workers.get(thread_id).ok_or_else(|| ServiceError::Conflict(shown!("no worker is running").into()))?;
     if !can(state, &running, "background") {
-        return Err(ServiceError::Conflict(format!("{} has no background commands", running.engine)));
+        return Err(ServiceError::Told(StatusCode::CONFLICT, said!("{engine} has no background commands", engine = running.engine)));
     }
     let (before, oldest) = running.read(|s| (s.bg_confirmed, s.fg_bash.values().min().copied()));
     let Some(oldest) = oldest else {
-        return Err(ServiceError::Conflict("no command is running in the foreground".into()));
+        return Err(ServiceError::Conflict(shown!("no command is running in the foreground").into()));
     };
     let press = || async { state.engine.press(&running.handle, Key::CtrlB).await.map_err(|e| ServiceError::Internal(e.to_string())) };
     press().await?;
@@ -149,7 +152,7 @@ pub async fn background(state: &AppState, thread_id: i64) -> ServiceResult<()> {
             return Ok(());
         }
     }
-    Err(ServiceError::Conflict("Claude Code accepts Ctrl+B only after the command has run a few seconds; try again".into()))
+    Err(ServiceError::Conflict(shown!("Claude Code accepts Ctrl+B only after the command has run a few seconds; try again").into()))
 }
 
 pub fn background_for_message(state: &AppState, thread_id: i64) {
@@ -228,12 +231,12 @@ pub(super) async fn sub_agents_run(state: &AppState, thread_id: i64) -> bool {
 
 pub async fn compact(state: &AppState, thread_id: i64, focus: Option<&str>) -> ServiceResult<()> {
     topics_q::get_thread(&state.pool, thread_id).await?.ok_or(ServiceError::NotFound)?;
-    let running = state.workers.get(thread_id).ok_or_else(|| ServiceError::Conflict("no worker is running; there is nothing to compact".into()))?;
+    let running = state.workers.get(thread_id).ok_or_else(|| ServiceError::Conflict(shown!("no worker is running; there is nothing to compact").into()))?;
     if !can(state, &running, "compact") {
-        return Err(ServiceError::Conflict(format!("{} cannot compact a conversation", running.engine)));
+        return Err(ServiceError::Told(StatusCode::CONFLICT, said!("{engine} cannot compact a conversation", engine = running.engine)));
     }
     if busy(state, &running).await || pending_q::count_waiting_for_thread(&state.pool, thread_id).await? > 0 {
-        return Err(ServiceError::Conflict("the agent is working; run /compact when it is idle".into()));
+        return Err(ServiceError::Conflict(shown!("the agent is working; run /compact when it is idle").into()));
     }
     if let Some(why) = running.apply(WorkerEvent::CompactRequested, now_ms()).refused {
         return Err(ServiceError::Conflict(why.into()));
@@ -250,7 +253,7 @@ pub async fn compact(state: &AppState, thread_id: i64, focus: Option<&str>) -> S
 }
 
 pub async fn clear_context(state: &AppState, thread_id: i64) -> ServiceResult<()> {
-    clear_context_with(state, thread_id, "Context cleared").await
+    clear_context_with(state, thread_id, shown!("Context cleared")).await
 }
 
 pub async fn clear_context_with(state: &AppState, thread_id: i64, text: &str) -> ServiceResult<()> {
@@ -260,7 +263,7 @@ pub async fn clear_context_with(state: &AppState, thread_id: i64, text: &str) ->
         None => false,
     };
     if running_busy || pending_q::count_waiting_for_thread(&state.pool, thread_id).await? > 0 {
-        return Err(ServiceError::Conflict("the agent is working; run /clear when it is idle".into()));
+        return Err(ServiceError::Conflict(shown!("the agent is working; run /clear when it is idle").into()));
     }
     conversation::append(state, Append { thread_id, kind: "marker", role: "system", body: json!({"kind": "clear", "text": text}), internal: false, source_uuid: None, ts: None }).await?;
     let _guard = state.workers.start_lock.lock().await;
@@ -300,7 +303,7 @@ pub async fn clear_quiet_chat(state: &AppState, now: i64) -> usize {
         if !matches!(chat_thread_is_quiet(state, thread.id, now).await, Ok(true)) {
             continue;
         }
-        match clear_context_with(state, thread.id, "Context cleared after an hour of quiet").await {
+        match clear_context_with(state, thread.id, shown!("Context cleared after an hour of quiet")).await {
             Ok(()) => {
                 tracing::info!(thread_id = thread.id, "chat context cleared after a quiet hour");
                 cleared += 1;

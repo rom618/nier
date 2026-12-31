@@ -18,6 +18,7 @@ import { applyEvent, fail, loadThread, localEvent, patchDelivery, toast } from "
 import { askSide, openAgents } from "./side";
 import { PERM_MODES, applyMode, openPerms } from "./perms";
 import { showRoadmap } from "./roadmap";
+import { t } from "../../lang";
 
 export interface SendSlice {
   held: Record<number, Held[]>;
@@ -67,14 +68,14 @@ export function settleForms(ids: number[], overtaken: boolean) {
 export function formsBack(ids: number[], e: unknown) {
   if (!ids.length) return;
   setSending(ids, false);
-  toast(`Message not sent, the form is back: ${fail(e)}`);
+  toast(t("Message not sent, the form is back: {error}", { error: fail(e) }));
 }
 
 const RETRIED_STATUS = [502, 503, 504, 507];
 const isTransient = (e: unknown) => !(e instanceof api.ApiError) || RETRIED_STATUS.includes(e.status);
 
 function saved(ok: boolean) {
-  if (!ok) toast("Could not save the unsent message in this browser; it will not survive a reload");
+  if (!ok) toast(t("Could not save the unsent message in this browser; it will not survive a reload"));
 }
 
 function scheduleRetry(id: number) {
@@ -91,7 +92,7 @@ function giveBack(thread: number, id: number, text: string, shell: boolean, form
   if (currentThread(getState())?.thread.id === thread) window.dispatchEvent(new CustomEvent("nier-fill-composer", { detail: returnedDraft(drafts.get(thread), text) }));
   else drafts.set(thread, returnedDraft(drafts.get(thread), text));
   if (forms.length) setSending(forms, false);
-  toast(`Message not sent, it is back in the box${forms.length ? ", the form is back" : ""}: ${fail(e)}`);
+  toast(forms.length ? t("Message not sent, it is back in the box, the form is back: {error}", { error: fail(e) }) : t("Message not sent, it is back in the box: {error}", { error: fail(e) }));
 }
 
 function postLocal(thread: number, id: number) {
@@ -99,7 +100,7 @@ function postLocal(thread: number, id: number) {
   if (!job) return;
   let target = thread;
   let posted = false;
-  const ready = isPendingId(thread) ? (rt.creations.get(thread) ?? Promise.reject(new Error("the thread was not created"))) : Promise.resolve(thread);
+  const ready = isPendingId(thread) ? (rt.creations.get(thread) ?? Promise.reject(new Error(t("the thread was not created")))) : Promise.resolve(thread);
   ready
     .then((real) => {
       target = real;
@@ -203,7 +204,7 @@ export function sendComposer(text: string, shell: boolean, now = false, remember
   if (v.startsWith("/") && !shell) {
     if (remember) drafts.pushCleared(thread, v);
     if (isPendingId(thread)) {
-      toast("Still creating this thread");
+      toast(t("Still creating this thread"));
       return true;
     }
     void runSlash(v, thread);
@@ -227,11 +228,11 @@ export function takeBackHeld(thread: number): string | null {
   set((s) => ({ held: { ...s.held, [thread]: withoutHeld(s.held[thread] ?? [], target.id) } }));
   api.takeBackHeld(thread, target.id).catch((e) => {
     if (e instanceof api.ApiError && e.status === 409) {
-      toast("Already sent");
+      toast(t("Already sent"));
       return;
     }
     set((s) => ({ held: { ...s.held, [thread]: withHeld(s.held[thread] ?? [], target) } }));
-    toast(`Could not take it back: ${fail(e)}`);
+    toast(t("Could not take it back: {error}", { error: fail(e) }));
   });
   return target.text;
 }
@@ -265,7 +266,7 @@ async function runSlash(v: string, thread: number): Promise<boolean> {
   await rt.enginesLoad;
   const f = findThread(getState().topics, thread);
   if (f && !commandAllowed(cmd, capsOf(getState().engines, f.thread.engine))) {
-    localEvent(thread, "system", { text: `/${cmd} is not available with ${f.thread.engine}` }, "system");
+    localEvent(thread, "system", { text: t("/{command} is not available with {engine}", { command: cmd, engine: f.thread.engine }) }, "system");
     return true;
   }
   if (route === "server") return runServerCommand(thread, cmd, rawArg);
@@ -328,8 +329,8 @@ async function runSlash(v: string, thread: number): Promise<boolean> {
       "system",
       {
         text: mode
-          ? `Permission mode: ${mode}`
-          : `Permission mode: ${cur?.topic.perm_mode ?? "auto"}. Use /permissions default, accept edits, plan or auto`,
+          ? t("Permission mode: {mode}", { mode })
+          : t("Permission mode: {mode}. Use /permissions default, accept edits, plan or auto", { mode: cur?.topic.perm_mode ?? "auto" }),
       },
       "system",
     );
@@ -345,7 +346,7 @@ async function sendSkill(thread: number, v: string): Promise<boolean> {
     settleForms(hidden, (out.overtaken?.length ?? 0) > 0);
   } catch (e) {
     formsBack(hidden, e);
-    toast(`Command not sent: ${fail(e)}`);
+    toast(t("Command not sent: {error}", { error: fail(e) }));
     return false;
   }
   return true;
@@ -357,7 +358,7 @@ async function runServerCommand(thread: number, name: string, arg: string): Prom
     if (out.note) localEvent(thread, "system", { text: out.note }, "system");
     return true;
   } catch (e) {
-    toast(`/${name} failed: ${fail(e)}`);
+    toast(t("/{command} failed: {error}", { command: name, error: fail(e) }));
     return false;
   }
 }
@@ -370,7 +371,7 @@ export async function rewindTo(eventId: number, dryRun: boolean): Promise<Rewind
     if (!dryRun) await loadThread(cur.thread.id, true);
     return out;
   } catch (e) {
-    toast(`Rewind failed: ${fail(e)}`);
+    toast(t("Rewind failed: {error}", { error: fail(e) }));
     return null;
   }
 }
@@ -387,16 +388,16 @@ export async function chooseModelEffort(patch: { model?: string | null; effort?:
       metaApplies: { ...s.metaApplies, [thread]: appliesNote(out.applies) },
     }));
   } catch (e) {
-    toast(`Not changed: ${fail(e)}`);
+    toast(t("Not changed: {error}", { error: fail(e) }));
   }
 }
 
 export async function resumeFullContext(thread: number) {
   try {
     await api.resumeFull(thread);
-    toast("Resuming with the full context");
+    toast(t("Resuming with the full context"));
   } catch (e) {
-    toast(`Not resumed: ${fail(e)}`);
+    toast(t("Not resumed: {error}", { error: fail(e) }));
   }
 }
 
@@ -413,7 +414,7 @@ export function interrupt(): boolean {
   const s = getState();
   const cur = currentThread(s);
   if (!cur || !(s.activity[cur.thread.id]?.running || s.workers[cur.thread.id] === "working")) return false;
-  void api.interruptThread(cur.thread.id).catch((e) => toast(`Interrupt failed: ${fail(e)}`));
+  void api.interruptThread(cur.thread.id).catch((e) => toast(t("Interrupt failed: {error}", { error: fail(e) })));
   return true;
 }
 

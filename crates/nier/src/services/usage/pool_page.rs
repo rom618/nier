@@ -1,3 +1,4 @@
+use crate::util::said::shown;
 use crate::services::ccflare::{PoolDayTopic, PoolFamily, PoolStats, PoolTopicRow};
 use crate::services::usage::{StatsDay, StatsDayTopic, StatsGroup, StatsModel, StatsOutside, StatsPage, StatsShared, StatsTopic};
 
@@ -10,8 +11,9 @@ fn stats_group(f: PoolFamily, week_start_ms: i64, topics: &[PoolTopicRow], day_t
     let label = group_label(&f.name);
     let rows: Vec<&PoolTopicRow> = topics.iter().filter(|t| t.family == f.name).collect();
     let outside = StatsOutside {
-        label: "Outside Nier".into(),
-        hint: "This week's use that no topic holds: terminal sessions, other tools, scripts".into(),
+        label: shown!("Outside Nier").into(),
+        hint: shown!("This week's use that no topic holds: terminal sessions, other tools, scripts").into(),
+        hint_said: None,
         pct: Some((f.week_pct - rows.iter().map(|t| t.account_pct).sum::<f64>()).max(0.0)),
         eur: Some((f.week_eur - rows.iter().map(|t| t.eur).sum::<f64>()).max(0.0)),
     };
@@ -35,7 +37,7 @@ fn stats_group(f: PoolFamily, week_start_ms: i64, topics: &[PoolTopicRow], day_t
     });
     StatsGroup {
         key: f.name.clone(),
-        currency: Some("€ excl. tax".into()),
+        currency: Some(shown!("€ excl. tax").into()),
         week_start_ms,
         week_pct: Some(f.week_pct),
         week_eur: Some(f.week_eur),
@@ -60,5 +62,5 @@ fn stats_group(f: PoolFamily, week_start_ms: i64, topics: &[PoolTopicRow], day_t
 
 pub fn stats_page(pool: PoolStats) -> StatsPage {
     let groups = pool.families.into_iter().map(|f| stats_group(f, pool.week_start_ms, &pool.topics, &pool.day_topics)).collect();
-    StatsPage { group_label: "Engine family".into(), groups, pending: pool.pending }
+    StatsPage { group_label: shown!("Engine family").into(), groups, pending: pool.pending }
 }

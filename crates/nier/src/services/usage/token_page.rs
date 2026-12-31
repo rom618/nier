@@ -1,5 +1,6 @@
 //! Stats and `/cost` without a usage service: the tokens of Nier's own records.
 
+use crate::util::said::shown;
 use crate::db::Pool;
 use crate::db::warmups::{DayTokens, tokens_by_day};
 use crate::engine::profile::{agy_base_model, usage_family};
@@ -38,6 +39,7 @@ fn model_of(row: &DayTokens) -> String {
 }
 
 pub fn model_name(engine: &str, model: &str) -> String {
+    let model = model.strip_prefix("plugin:").unwrap_or(model);
     let model = if usage_family(engine) == "antigravity" { agy_base_model(model) } else { model };
     if model.is_empty() { "unknown model".into() } else { model_label(model) }
 }
@@ -75,7 +77,7 @@ fn build(rows: &[DayTokens], midnights: &[i64], claude_week: i64, claude_reset: 
         }
     }
     let groups = engines.into_iter().map(|((_, key), engine)| group(key, engine, midnights, claude_week, claude_reset)).collect();
-    StatsPage { group_label: "Engine".into(), groups, pending: false }
+    StatsPage { group_label: shown!("Engine").into(), groups, pending: false }
 }
 
 fn group(key: &str, mut engine: Engine, midnights: &[i64], claude_week: i64, claude_reset: Option<i64>) -> StatsGroup {

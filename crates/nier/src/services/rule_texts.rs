@@ -79,10 +79,21 @@ pub struct CodingRule {
     pub subagents: bool,
 }
 
-/// The default is a new install: every habit of Nier on, no coding rule.
+/// The rules of the plugged-in repository that this conversation is sent.
+#[derive(Clone, Debug, PartialEq)]
+pub struct RepoChosen {
+    pub name: String,
+    pub title: String,
+    pub company: bool,
+    /// Empty when the engine already has the texts from the organisation.
+    pub rules: Vec<CodingRule>,
+}
+
+/// The default is a new install: every habit of Nier on, no coding rule, no repository.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Chosen {
     pub off: Vec<String>,
+    pub repo: Option<RepoChosen>,
     pub coding: Vec<CodingRule>,
 }
 
@@ -92,17 +103,31 @@ impl Chosen {
         habits().iter().find(|r| r.id == id && !self.off.iter().any(|off| off == id)).map_or("", |r| r.text)
     }
 
-    /// What the start message says of the coding rules, empty when none is chosen.
-    /// An engine's own sub-agents do not receive Nier's text, so the main agent is asked to pass theirs on.
-    pub fn coding_section(&self) -> String {
-        let lines = |subagents: bool| self.coding.iter().filter(|r| r.subagents == subagents).map(|r| format!("- {}: {}\n", r.title, r.text)).collect::<String>();
-        let (own, passed) = (lines(false), lines(true));
-        if own.is_empty() && passed.is_empty() {
-            return String::new();
-        }
-        let passed = if passed.is_empty() { passed } else { format!("Put these in the brief of any agent you start; they hold for you too:\n{passed}") };
-        format!("## Coding rules the user chose\n{own}{passed}")
+    /// Which of two rules wins, told at the top of the start message.
+    pub fn order_line(&self) -> String {
+        let repo = self.repo.as_ref().map_or_else(String::new, |r| match r.company {
+            true => format!("your company's rules, {}; ", r.title),
+            false => format!("the rules of {}; ", r.title),
+        });
+        format!("When two instructions disagree, the first of these wins: what the user says in this conversation; this topic's notes; how Nier's tools, folders, task list and the user's list work, which no rule changes; {repo}then the other habits and rules given here.")
     }
+
+    /// The repository's rules then the coding rules, each empty when there is none.
+    pub fn sections(&self) -> String {
+        let repo = self.repo.as_ref().map_or_else(String::new, |repo| section(&format!("## Rules of {}", repo.title), &repo.rules, |r| format!("### {} (from: {})\n{}\n", r.title, repo.name, r.text)));
+        repo + &section("## Coding rules the user chose", &self.coding, |r| format!("- {}: {}\n", r.title, r.text))
+    }
+}
+
+/// An engine's own sub-agents do not receive Nier's text, so the main agent is asked to pass theirs on.
+fn section(heading: &str, rules: &[CodingRule], line: impl Fn(&CodingRule) -> String) -> String {
+    let lines = |subagents: bool| rules.iter().filter(|r| r.subagents == subagents).map(&line).collect::<String>();
+    let (own, passed) = (lines(false), lines(true));
+    if own.is_empty() && passed.is_empty() {
+        return String::new();
+    }
+    let passed = if passed.is_empty() { passed } else { format!("Put these in the brief of any agent you start; they hold for you too:\n{passed}") };
+    format!("{heading}\n{own}{passed}")
 }
 
 #[cfg(test)]
@@ -134,9 +159,9 @@ mod tests {
 
     #[test]
     fn sub_agent_rules_are_asked_to_be_passed_on_and_nothing_is_said_without_a_rule() {
-        assert_eq!(Chosen::default().coding_section(), "");
+        assert_eq!(Chosen::default().sections(), "");
         let rule = |title: &str, subagents| CodingRule { title: title.into(), text: "text.".into(), subagents };
         let chosen = Chosen { coding: vec![rule("Theirs", true), rule("Mine", false)], ..Default::default() };
-        assert_eq!(chosen.coding_section(), "## Coding rules the user chose\n- Mine: text.\nPut these in the brief of any agent you start; they hold for you too:\n- Theirs: text.\n");
+        assert_eq!(chosen.sections(), "## Coding rules the user chose\n- Mine: text.\nPut these in the brief of any agent you start; they hold for you too:\n- Theirs: text.\n");
     }
 }

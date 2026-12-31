@@ -16,11 +16,12 @@ use crate::engine::multi::{run_id_of, run_name};
 use crate::engine::{Access, EngineKind, FailKind, InputBox, WorkerHandle, from_app};
 use crate::error::{ServiceError, ServiceResult};
 use crate::services::message::validate_message;
+use crate::util::said::shown;
 use std::collections::{HashMap, HashSet};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
 
-pub const INTERRUPTED: &str = "interrupted, can be continued";
+pub const INTERRUPTED: &str = shown!("interrupted, can be continued");
 const TICK: Duration = Duration::from_secs(3);
 
 pub struct Ask {
@@ -123,6 +124,7 @@ pub async fn send(state: &AppState, thread_id: i64, id: i64, text: &str) -> Serv
         "running" if state.runs.is_starting(id) => return Err(refused(format!("sub-agent {id} is starting; try again in a moment"))),
         "running" => {}
         "done" if state.engine.alive(&handle).await => {
+            start::still_allowed(state, &run).await?;
             q::to_state(&state.pool, id, &["done"], "running", None, now_ms()).await?;
         }
         _ => return again(state, &run, text).await,
@@ -174,7 +176,7 @@ async fn watch_once(state: &AppState) -> ServiceResult<()> {
         if !state.engine.alive(&handle).await {
             follow::fail(state, run.id, FailKind::Interrupted, INTERRUPTED).await;
         } else if state.engine.input_box(&handle).await == InputBox::Dialog {
-            follow::fail(state, run.id, FailKind::NeededAnswer, "it needed an answer: a question was left on its screen").await;
+            follow::fail(state, run.id, FailKind::NeededAnswer, shown!("it needed an answer: a question was left on its screen")).await;
         }
     }
     {
@@ -202,7 +204,7 @@ pub fn spawn_watch(state: AppState) -> tokio::task::JoinHandle<()> {
 /// Follows again the runs that outlived Nier, and fails those that did not; before the sweeper's first round.
 pub async fn rebuild(state: &AppState) -> ServiceResult<()> {
     for run in q::live(&state.pool).await? {
-        let lost = if run.session_id.is_some() { INTERRUPTED } else { "interrupted before its engine had a session" };
+        let lost = if run.session_id.is_some() { INTERRUPTED } else { shown!("interrupted before its engine had a session") };
         let interrupted = Some(("interrupted", lost));
         match run.state.as_str() {
             "running" if state.engine.alive(&handle_of(&run)).await => {

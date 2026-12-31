@@ -15,10 +15,13 @@ import { findThread } from "../logic/threads";
 import { blockKeyOf, hitPlace } from "../logic/searchAll";
 import { visitedSince } from "../logic/sent";
 import type { OpenTarget, ShellOutputBody } from "../api/types";
+import { known, t, tn, told } from "../lang";
+import { resultSummary } from "../api/adapt";
+import { outageText } from "../logic/disk";
 
 function OpenChip({ text, open, at, thread }: { text: string; open: OpenTarget; at: number; thread: number | null }) {
   const visited = useStore((s) => visitedSince(s.topics.find((t) => t.id === open.topic_id), thread, at));
-  const label = `Open ${hitPlace({ topic_name: open.topic, thread_title: open.thread ?? null })}`;
+  const label = t("Open {name}", { name: hitPlace({ topic_name: open.topic, thread_title: open.thread ?? null }) });
   return (
     <div className="chip opens">
       <span>{text}</span>
@@ -40,7 +43,7 @@ function ToolRow({ line, open, onToggle, detail }: { line: ToolLine; open: boole
         <span className="tg">{r ? r.ok ? <span className="okc">{"\u2713"}</span> : <span className="bad">{"\u2715"}</span> : <i className="spin" />}</span>
         <span className="tnm">{line.call.name}</span>
         <span className="targ">{line.call.arg}</span>
-        <span className="tres">{r?.res ?? ""}</span>
+        <span className="tres">{r ? (r.counted ? resultSummary(r.out) : r.res) : ""}</span>
       </button>
       <pre className="to">{r?.out ?? ""}</pre>
     </li>
@@ -58,18 +61,18 @@ function ShellOut({ output }: { output: ShellOutputBody }) {
   return (
     <div className="shout">
       {output.cwd && (
-        <div className="shcwd" title="Folder the command ran in">
-          in {output.cwd}
+        <div className="shcwd" title={t("Folder the command ran in")}>
+          {t("in {folder}", { folder: output.cwd })}
         </div>
       )}
       <div className={`shbody${folded ? " fold" : ""}`}>
         {stdout && <pre className="shso">{stdout}</pre>}
         {stderr && <pre className="shse">{stderr}</pre>}
-        {!stdout && !stderr && <div className="shnone">(no output)</div>}
+        {!stdout && !stderr && <div className="shnone">{t("(no output)")}</div>}
       </div>
       {lines > SHELL_FOLD_LINES && (
         <LinkBtn className="shmore" onClick={() => setAll(!all)}>
-          {all ? "Show less" : `Show all ${lines} lines`}
+          {all ? t("Show less") : t("Show all {n} lines", { n: lines })}
         </LinkBtn>
       )}
     </div>
@@ -92,20 +95,20 @@ function SwapMarker({ block, thread, engine }: { block: Extract<Block, { type: "
 
 function ToolsBlock({ tools, detail }: { tools: ToolLine[]; detail: boolean }) {
   const [openIds, setOpen] = useState<Record<string, boolean>>({});
-  const agents = tools.filter((t) => t.call.agent).length;
+  const agents = tools.filter((x) => x.call.agent).length;
   const cmds = tools.length - agents;
-  const label = `ran ${cmds} command${cmds === 1 ? "" : "s"}${agents ? `, ${agents} sub-agents` : ""}`;
+  const label = agents ? tn(cmds, "ran {n} command, {agents} sub-agents", "ran {n} commands, {agents} sub-agents", { agents }) : tn(cmds, "ran {n} command", "ran {n} commands");
   return (
     <details className="tools" open={detail || undefined} key={String(detail)}>
       <summary>{label}</summary>
       <ul>
-        {tools.map((t) => (
+        {tools.map((x) => (
           <ToolRow
-            key={t.call.call_id}
-            line={t}
+            key={x.call.call_id}
+            line={x}
             detail={detail}
-            open={!!openIds[t.call.call_id]}
-            onToggle={() => setOpen((o) => ({ ...o, [t.call.call_id]: !o[t.call.call_id] }))}
+            open={!!openIds[x.call.call_id]}
+            onToggle={() => setOpen((o) => ({ ...o, [x.call.call_id]: !o[x.call.call_id] }))}
           />
         ))}
       </ul>
@@ -116,12 +119,12 @@ function ToolsBlock({ tools, detail }: { tools: ToolLine[]; detail: boolean }) {
 function FlowBlock({ block, again }: { block: Extract<Block, { type: "flow" }>; again: boolean }) {
   const detail = useStore((s) => s.detail);
   const sudo = useStore((s) => s.items.find((i) => i.id === block.itemId)?.sudo ?? false);
-  const st = block.state;
+  const st = block.state === "pending" ? t("pending") : t("sent");
   if (block.fail) {
     return (
       <div className="fl" data-fid={block.itemId}>
         <div className="fh bad">
-          <span className="bad">{"\u2715"}</span> {block.line} <span className="fst">{st}</span>
+          <span className="bad">{"\u2715"}</span> {known(block.line)} <span className="fst">{st}</span>
         </div>
         <pre className="out bad">{block.log.slice(-3).join("\n")}</pre>
         {again && <RunAgain id={block.itemId} sudo={sudo} />}
@@ -133,7 +136,7 @@ function FlowBlock({ block, again }: { block: Extract<Block, { type: "flow" }>; 
       <div className="fl" data-fid={block.itemId}>
         <details className="logd" open={detail || undefined} key={String(detail)}>
           <summary>
-            <span className="okc">{"\u2713"}</span> {block.line} <span className="fst">{st}</span>
+            <span className="okc">{"\u2713"}</span> {known(block.line)} <span className="fst">{st}</span>
           </summary>
           <pre>{block.log.join("\n")}</pre>
         </details>
@@ -143,19 +146,19 @@ function FlowBlock({ block, again }: { block: Extract<Block, { type: "flow" }>; 
   return (
     <div className="fl" data-fid={block.itemId}>
       <div className="fh">
-        <span className="okc">{"\u2713"}</span> {block.line} <span className="fst">{st}</span>
+        <span className="okc">{"\u2713"}</span> {known(block.line)} <span className="fst">{st}</span>
       </div>
     </div>
   );
 }
 
-function LateStamp({ label }: { label: "sending" | "queued" }) {
+function LateStamp({ kind }: { kind: "sending" | "queued" }) {
   const [late, setLate] = useState(false);
   useEffect(() => {
-    const t = setTimeout(() => setLate(true), 1000);
-    return () => clearTimeout(t);
+    const timer = setTimeout(() => setLate(true), 1000);
+    return () => clearTimeout(timer);
   }, []);
-  return late ? <div className={`stamp ${label}`}>{label}</div> : null;
+  return late ? <div className={`stamp ${kind}`}>{t(kind)}</div> : null;
 }
 
 function FailedStamp({ error, onRetry, onEdit }: { error: string | undefined; onRetry: () => void; onEdit?: () => void }) {
@@ -163,11 +166,11 @@ function FailedStamp({ error, onRetry, onEdit }: { error: string | undefined; on
     <div className="stamp failed" role="alert">
       <span>{failedStamp(error)}</span>
       <button className="retry" onClick={onRetry}>
-        {error?.startsWith("not delivered") ? "Resend" : "Retry"}
+        {error?.startsWith("not delivered") ? t("Resend") : t("Retry")}
       </button>
       {onEdit && (
         <button className="editsend" onClick={onEdit}>
-          Edit
+          {t("Edit")}
         </button>
       )}
     </div>
@@ -247,7 +250,7 @@ export const Blocks = memo(function Blocks({
                                 if (topic !== null) set({ lightbox: { topic, paths: imagePaths(b.text, areas), index: p.index } });
                               }}
                             >
-                              Image {p.index + 1}
+                              {t("Image {n}", { n: p.index + 1 })}
                             </button>
                           ),
                         )}
@@ -258,9 +261,9 @@ export const Blocks = memo(function Blocks({
                 {b.delivery === "failed" ? (
                   <FailedStamp error={b.error} onRetry={() => threadId !== undefined && retrySend(threadId, b.id)} onEdit={() => threadId !== undefined && editFailed(threadId, b.id)} />
                 ) : waiting?.has(b.key) ? (
-                  <div className="stamp">queued, sent when the agent finishes</div>
+                  <div className="stamp">{t("queued, sent when the agent finishes")}</div>
                 ) : (
-                  b.delivery === "sending" ? <LateStamp label="sending" /> : b.delivery === "queued" ? <LateStamp label="queued" /> : null
+                  b.delivery === "sending" ? <LateStamp kind="sending" /> : b.delivery === "queued" ? <LateStamp kind="queued" /> : null
                 )}
               </div>
             );
@@ -275,7 +278,7 @@ export const Blocks = memo(function Blocks({
                     {b.label.link && (
                       <LinkBtn
                         className="applink"
-                        title="Open that conversation"
+                        title={t("Open that conversation")}
                         onClick={(e) => {
                           e.preventDefault();
                           e.stopPropagation();
@@ -293,9 +296,9 @@ export const Blocks = memo(function Blocks({
                 {b.delivery === "failed" ? (
                   <FailedStamp error={b.error} onRetry={() => threadId !== undefined && retrySend(threadId, b.id)} />
                 ) : b.delivery === "sending" ? (
-                  <LateStamp label="sending" />
+                  <LateStamp kind="sending" />
                 ) : b.delivery === "queued" ? (
-                  <LateStamp label="queued" />
+                  <LateStamp kind="queued" />
                 ) : null}
               </div>
             );
@@ -326,7 +329,7 @@ export const Blocks = memo(function Blocks({
           case "answer":
             return (
               <details className="sent" key={b.key} open={detail || undefined}>
-                <summary title="Sent by the Nier app with your answers">
+                <summary title={t("Sent by the Nier app with your answers")}>
                   <span className="lead">{answersSummary(b.answers)}</span>
                 </summary>
                 <div className="answers">
@@ -336,9 +339,9 @@ export const Blocks = memo(function Blocks({
                         <span className="okc">{"\u2713"}</span>
                         {a.question && <span className="q">{a.question}</span>}
                         <b>{a.answer}</b>
-                        <span className="age">sent</span>
+                        <span className="age">{t("sent")}</span>
                       </div>
-                      {a.also && <div className="chip answer also">Also: {a.also}</div>}
+                      {a.also && <div className="chip answer also">{t("Also:")} {a.also}</div>}
                     </Fragment>
                   ))}
                 </div>
@@ -356,7 +359,7 @@ export const Blocks = memo(function Blocks({
               <div className="msg fromapp" key={b.key} data-key={b.key}>
                 <details className="sent appmsg" open={detail || undefined}>
                   <summary>
-                    <span className="lead">Note from Chat, for your information: {b.text.split("\n")[0]}</span>
+                    <span className="lead">{t("Note from Chat, for your information: {line}", { line: b.text.split("\n")[0] })}</span>
                   </summary>
                   <div className="appbody">
                     <Md source={b.text} />
@@ -373,9 +376,9 @@ export const Blocks = memo(function Blocks({
                   </summary>
                   <ul>
                     {b.items.map((i) => (
-                      <li key={i.id}>{i.line}</li>
+                      <li key={i.id}>{told(i.said, i.line)}</li>
                     ))}
-                    {b.also && <li className="also">Also: {b.also}</li>}
+                    {b.also && <li className="also">{t("Also:")} {b.also}</li>}
                   </ul>
                 </details>
                 {b.items
@@ -383,7 +386,7 @@ export const Blocks = memo(function Blocks({
                   .map((i) => (
                     <div className="fl" data-fid={i.id} key={i.id}>
                       <div className="fh bad">
-                        <span className="bad">{"\u2715"}</span> {i.line}
+                        <span className="bad">{"\u2715"}</span> {told(i.said, i.line)}
                       </div>
                       <RunAgain id={i.id} sudo={!!i.sudo} />
                     </div>
@@ -393,14 +396,14 @@ export const Blocks = memo(function Blocks({
           case "system":
             return (
               <div className="sysline state" key={b.key}>
-                {b.text}
+                {b.outage ? outageText(b.outage.from, b.outage.to) : told(b.said, known(b.text))}
               </div>
             );
           case "marker":
             if (b.kind === "swap") return <SwapMarker key={b.key} block={b} thread={threadId !== undefined && b.key === lastSwap ? threadId : null} engine={threadEngine} />;
             return (
               <div className="marker" data-kind={b.kind} key={b.key}>
-                <span>{b.text}</span>
+                <span>{told(b.said, known(b.text))}</span>
               </div>
             );
           case "flow":

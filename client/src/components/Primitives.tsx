@@ -1,6 +1,7 @@
 import { type ButtonHTMLAttributes, type ReactNode, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { clipOf, flipsUp } from "../logic/menuFlip";
 import type { Mark } from "../logic/threads";
+import { tn } from "../lang";
 
 export function Ind({ mark, bg = 0 }: { mark: Mark | "ok" | "fail" | "stop" | "queued"; bg?: number }) {
   const quiet = bg > 0 && mark !== "working";
@@ -9,7 +10,7 @@ export function Ind({ mark, bg = 0 }: { mark: Mark | "ok" | "fail" | "stop" | "q
       {mark === "needs" && <i className="dot" />}
       {mark === "working" && <i className="spin" />}
       {mark === "turn" && <i className="dot new" />}
-      {quiet && <i className="spin bg" title={`${bg} sub-agent${bg === 1 ? "" : "s"} or command${bg === 1 ? "" : "s"} still running in the background`} />}
+      {quiet && <i className="spin bg" title={tn(bg, "{n} sub-agent or command still running in the background", "{n} sub-agents or commands still running in the background")} />}
       {mark === "ok" && <span className="okc">{"\u2713"}</span>}
       {mark === "fail" && <span className="bad">{"\u2715"}</span>}
       {mark === "stop" && <span className="halt">{"\u25a0"}</span>}

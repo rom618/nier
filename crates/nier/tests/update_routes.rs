@@ -4,9 +4,9 @@ use axum::http::header;
 use axum::routing::get;
 use nier::services::update::{Phase, UpdateState};
 
-const MANIFEST: &str = if cfg!(windows) { "/latest-windows.json" } else { "/latest.json" };
-/// On Windows `systemctl --user` is `nier service`.
-const START_UPDATE: &str = if cfg!(windows) { "service start --no-block nier-update.service" } else { "--user start --no-block nier-update.service" };
+const MANIFEST: &str = if cfg!(windows) { "/latest-windows.json" } else if cfg!(target_os = "macos") { "/latest-macos.json" } else { "/latest.json" };
+/// On Windows and on a Mac `systemctl --user` is `nier service`.
+const START_UPDATE: &str = if cfg!(any(windows, target_os = "macos")) { "service start --no-block nier-update.service" } else { "--user start --no-block nier-update.service" };
 
 async fn serve_latest(build: &'static str) -> String {
     let app = Router::new().route(

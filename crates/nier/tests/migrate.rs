@@ -397,7 +397,7 @@ async fn uc_migrate_6_memory_moves_to_the_new_encoded_name_and_clashes_keep_both
     let sub_old = enc(&fx.legacy.join("cc/wt/x"));
     write(&fx.projects().join(&sub_old).join("memory/sub.md"), "sub");
     session(&fx.projects(), &sub_old, "s2", &fx.legacy.join("cc/wt/x").to_string_lossy());
-    let new_dir = enc(Path::new(&fx.env.state.config.topics_dir.join(cc.id.to_string())));
+    let new_dir = enc(&nier::platform::resolved(&fx.env.state.config.topics_dir.join(cc.id.to_string())));
     write(&fx.projects().join(&new_dir).join("memory/MEMORY.md"), "new memory");
     let other_old = enc(&fx.legacy.join("other"));
     write(&fx.projects().join(&other_old).join("memory/o.md"), "o");
@@ -409,9 +409,9 @@ async fn uc_migrate_6_memory_moves_to_the_new_encoded_name_and_clashes_keep_both
     assert_eq!(std::fs::read_to_string(mem.join("extra.md")).unwrap(), "extra");
     assert!(!fx.projects().join(&old_dir).join("memory").exists());
     assert!(fx.projects().join(&old_dir).join("s1.jsonl").exists());
-    let sub_new = enc(&fx.scratch(cc.id).join("work/wt/x"));
+    let sub_new = enc(&nier::platform::resolved(&fx.scratch(cc.id).join("work/wt/x")));
     assert_eq!(std::fs::read_to_string(fx.projects().join(sub_new).join("memory/sub.md")).unwrap(), "sub");
-    let other_new = enc(&fx.env.state.config.topics_dir.join(other.id.to_string()));
+    let other_new = enc(&nier::platform::resolved(&fx.env.state.config.topics_dir.join(other.id.to_string())));
     assert_eq!(std::fs::read_to_string(fx.projects().join(other_new).join("memory/o.md")).unwrap(), "o");
 }
 
@@ -424,7 +424,7 @@ async fn uc_migrate_7_trust_key_is_added_and_everything_else_keeps_its_place() {
     let topics = fx.env.state.config.topics_dir.to_string_lossy().into_owned();
     let scratch = fx.env.state.config.scratch_dir.to_string_lossy().into_owned();
     let repos = fx.env.state.config.repos_dir.to_string_lossy().into_owned();
-    let added: Vec<String> = [&topics, &scratch, &repos].into_iter().flat_map(|d| trust_keys(d)).collect();
+    let added: Vec<String> = [&topics, &scratch, &repos].into_iter().flat_map(|d| trust_keys(&nier::platform::resolved(Path::new(d)).to_string_lossy())).collect();
     let mut expect = json!({"zeta": 1, "projects": {"/b": {"x": 1}, "/a": {"k": 2}}, "alpha": [1, 2]});
     for key in &added {
         expect["projects"][key.as_str()] = json!({"hasTrustDialogAccepted": true});
@@ -472,7 +472,7 @@ async fn uc_migrate_7_trust_creates_a_missing_claude_json() {
 #[tokio::test]
 async fn uc_migrate_7_a_trusted_parent_counts_as_trusted() {
     let fx = fixture().await;
-    let parent = nier::util::winpath::forward(&fx.env.dir.path().to_string_lossy());
+    let parent = nier::util::winpath::forward(&nier::platform::resolved(fx.env.dir.path()).to_string_lossy());
     let text = json!({"projects": {parent.as_str(): {"hasTrustDialogAccepted": true}}}).to_string();
     fx.claude_json(&text);
     let none = FakeProcs::default();
@@ -506,7 +506,7 @@ async fn trust_at_start_writes_when_no_claude_runs_and_reports_otherwise() {
     migrate::trust::at_start(&fx.env.state, &running, Duration::ZERO).await;
     assert_eq!(std::fs::read_to_string(&fx.env.state.config.claude_json_path).unwrap(), r#"{"projects":{}}"#);
     assert_eq!(fx.env.sink.count_of(BugKind::WorkerStartBlocked), 1);
-    fx.claude_json(&json!({"projects": {nier::util::winpath::forward(&fx.root.to_string_lossy()): {"hasTrustDialogAccepted": true}}}).to_string());
+    fx.claude_json(&json!({"projects": {nier::util::winpath::forward(&nier::platform::resolved(&fx.root).to_string_lossy()): {"hasTrustDialogAccepted": true}}}).to_string());
     let before = std::fs::read_to_string(&fx.env.state.config.claude_json_path).unwrap();
     migrate::trust::at_start(&fx.env.state, &FakeProcs::default(), Duration::ZERO).await;
     assert_eq!(std::fs::read_to_string(&fx.env.state.config.claude_json_path).unwrap(), before);
@@ -567,6 +567,20 @@ async fn uc_migrate_2_a_claude_process_inside_the_legacy_dir_still_aborts_even_w
 }
 
 #[tokio::test]
+async fn uc_migrate_7_a_process_is_seen_in_a_legacy_dir_reached_through_a_link() {
+    let fx = fixture().await;
+    fx.claude_json(r#"{"projects":{}}"#);
+    let behind = fx.root.join("legacy-behind");
+    std::fs::rename(&fx.legacy, &behind).unwrap();
+    common::symlink_dir(&behind, &fx.legacy);
+    // The system gives a process its folder with the links resolved.
+    let inside = FakeProcs { procs: vec![ProcInfo { pid: 778, comm: "claude".into(), cwd: nier::platform::dirs::canonical(&behind).unwrap().join("cc") }], tmux: vec![] };
+    let r = fx.run_with(&inside).await;
+    assert!(!r.ok && r.lines.join("\n").contains("pid 778 claude"), "{:?}", r.lines);
+    assert!(fx.legacy.join("cc/plan.md").exists());
+}
+
+#[tokio::test]
 async fn uc_migrate_7_only_never_writes_trust_and_says_how_to() {
     let fx = fixture().await;
     fx.claude_json(r#"{"projects":{}}"#);
@@ -598,7 +612,7 @@ async fn uc_migrate_8_orphan_project_dirs_get_an_archived_topic_and_their_sessio
     let folders = tq::folders_of(&fx.env.state.pool, t.id).await.unwrap();
     assert!(folders.iter().any(|f| f.kind == "orphan" && f.path == gone.to_string_lossy()));
     assert!(r.lines.iter().any(|l| l.starts_with("ORPHAN gone-topic") && l.contains("1 sessions")));
-    let new_enc = enc(Path::new(&t.folder));
+    let new_enc = enc(&nier::platform::resolved(Path::new(&t.folder)));
     assert_eq!(std::fs::read_to_string(fx.projects().join(new_enc).join("memory/m.md")).unwrap(), "mem");
     let (s, v) = fx.env.call("POST", "/api/transcripts/scan", Some(json!({"dry_run": false}))).await;
     assert_eq!(s, 200, "{v}");

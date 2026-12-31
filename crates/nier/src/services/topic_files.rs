@@ -1,3 +1,6 @@
+use axum::http::StatusCode;
+use crate::util::said::said;
+use crate::util::said::shown;
 use crate::platform::{dirs, shell};
 use crate::AppState;
 use crate::config::Config;
@@ -97,7 +100,7 @@ pub fn below(areas: &Areas, rel: &str) -> ServiceResult<PathBuf> {
 
 /// The folder of the area `rel` is in and the file it names, both with links followed.
 fn located(areas: &Areas, rel: &str) -> ServiceResult<(PathBuf, PathBuf)> {
-    let bad = || ServiceError::BadRequest("path must start with in/, out/, pending/, handoffs/, work/, tmp/ or scratch-out/, stay inside its area and not be hidden".into());
+    let bad = || ServiceError::BadRequest(shown!("path must start with in/, out/, pending/, handoffs/, work/, tmp/ or scratch-out/, stay inside its area and not be hidden").into());
     if rel.is_empty() || rel.contains('\0') {
         return Err(bad());
     }
@@ -145,7 +148,7 @@ pub fn windows_name_problem(name: &str) -> Option<&'static str> {
 /// Refuses, on Windows only, a name it cannot hold.
 pub fn check_name(name: &str) -> ServiceResult<()> {
     match windows_name_problem(name).filter(|_| cfg!(windows)) {
-        Some(why) => Err(ServiceError::BadRequest(format!("\"{name}\" cannot be a file name on Windows: {why}"))),
+        Some(why) => Err(ServiceError::Told(StatusCode::BAD_REQUEST, said!("\"{name}\" cannot be a file name on Windows: {why}", name = name, why = why))),
         None => Ok(()),
     }
 }
@@ -159,7 +162,7 @@ pub fn check_script_path(path: &Path) -> ServiceResult<()> {
 
 pub fn valid_upload_name(name: &str) -> ServiceResult<()> {
     if name.is_empty() || name.chars().count() > NAME_MAX || name.starts_with('.') || name.contains(['/', '\\', '\0']) {
-        return Err(ServiceError::BadRequest("name must be 1 to 200 characters, no slash, not starting with a dot".into()));
+        return Err(ServiceError::BadRequest(shown!("name must be 1 to 200 characters, no slash, not starting with a dot").into()));
     }
     check_name(name)
 }
@@ -217,7 +220,7 @@ fn walk_area(root: &Path, label: &str, backed_up: bool, out: &mut Vec<FileEntry>
 
 pub fn list_dir(areas: &Areas, dir: &str) -> ServiceResult<Vec<FileEntry>> {
     if !LISTABLE.contains(&dir) {
-        return Err(ServiceError::BadRequest(format!("dir must be one of {}", LISTABLE.join(", "))));
+        return Err(ServiceError::Told(StatusCode::BAD_REQUEST, said!("dir must be one of {dirs}", dirs = LISTABLE.join(", "))));
     }
     let mut out = Vec::new();
     match dir {
@@ -256,7 +259,7 @@ pub async fn read_raw(state: &AppState, topic_id: i64, rel: &str) -> ServiceResu
         return Err(ServiceError::NotFound);
     }
     if meta.len() > state.config.raw_max_bytes {
-        return Err(ServiceError::TooLarge(format!("file is over {} bytes", state.config.raw_max_bytes)));
+        return Err(ServiceError::Told(StatusCode::PAYLOAD_TOO_LARGE, said!("file is over {max} bytes", max = state.config.raw_max_bytes)));
     }
     let bytes = tokio::fs::read(&path).await.map_err(|_| ServiceError::NotFound)?;
     Ok(RawFile { bytes, content_type: content_type(&path) })
@@ -265,7 +268,7 @@ pub async fn read_raw(state: &AppState, topic_id: i64, rel: &str) -> ServiceResu
 pub async fn save_upload(state: &AppState, topic_id: i64, name: &str, bytes: &[u8], replace: bool) -> ServiceResult<Saved> {
     valid_upload_name(name)?;
     if bytes.len() as u64 > state.config.upload_max_bytes {
-        return Err(ServiceError::TooLarge(format!("upload is over {} bytes", state.config.upload_max_bytes)));
+        return Err(ServiceError::Told(StatusCode::PAYLOAD_TOO_LARGE, said!("upload is over {max} bytes", max = state.config.upload_max_bytes)));
     }
     let areas = areas_of(state, topic_id).await?;
     tokio::fs::create_dir_all(areas.folder.join(IN)).await.map_err(|e| ServiceError::Internal(format!("create in/: {e}")))?;
@@ -291,7 +294,7 @@ pub async fn save_upload(state: &AppState, topic_id: i64, name: &str, bytes: &[u
     } else {
         let mut f = match tokio::fs::OpenOptions::new().write(true).create_new(true).open(&target).await {
             Ok(f) => f,
-            Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => return Err(ServiceError::Conflict("a file with that name exists".into())),
+            Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => return Err(ServiceError::Conflict(shown!("a file with that name exists").into())),
             Err(e) => return Err(io(e)),
         };
         if let Err(e) = f.write_all(bytes).await {
@@ -307,7 +310,7 @@ pub async fn open_on_host(state: &AppState, topic_id: i64, rel: &str) -> Service
     let areas = areas_of(state, topic_id).await?;
     let path = resolve(&areas, rel)?;
     if !shell::display_available() {
-        return Err(ServiceError::Conflict("no display on this host".into()));
+        return Err(ServiceError::Conflict(shown!("no display on this host").into()));
     }
     shell::open_file(&path).map_err(|e| ServiceError::Internal(format!("xdg-open: {e}")))
 }
@@ -417,7 +420,7 @@ mod tests {
         assert_eq!(list[new].size, 2);
         assert_eq!(list[new].dir, "out");
         assert!(list[new].backed_up);
-        assert!(matches!(list_dir(&fx.areas, "tmp"), Err(ServiceError::BadRequest(_))));
+        assert!(matches!(list_dir(&fx.areas, "tmp"), Err(e) if e.status() == axum::http::StatusCode::BAD_REQUEST));
     }
 
     #[test]

@@ -1,4 +1,5 @@
 use crate::AppState;
+use axum::http::StatusCode;
 use crate::db::items::{self as q, By, ItemRow, NewItem};
 use crate::db::{answers as answers_q, events as events_q, now_ms, topics as topics_q};
 use crate::error::{ServiceError, ServiceResult};
@@ -9,6 +10,7 @@ use crate::services::model::item::{Choice, SimilarTopic, choice_label};
 use crate::services::model::task::TaskState;
 use crate::services::stream::StreamMsg;
 use serde::{Deserialize, Serialize};
+use crate::util::said::{ItemSaid, Said, said};
 use serde_json::json;
 use std::collections::HashSet;
 use std::path::Path;
@@ -137,7 +139,9 @@ pub async fn view(state: &AppState, r: ItemRow) -> ServiceResult<ItemView> {
     let plan = payload.as_ref().and_then(crate::services::form_view::plan_text);
     let similar = similar_of(state, &r).await?;
     let wait = crate::services::item_wait::view(state, &r, now_ms()).await?;
+    let said = ItemSaid::current(r.said_json.as_deref(), &r.text, r.closed_line.as_deref());
     Ok(ItemView {
+        said,
         wait,
         after: r.after(),
         task_state: r.is_task().then(|| if r.task_state.as_deref() == Some("run") { TaskState::Run } else { TaskState::Todo }),
@@ -245,6 +249,8 @@ pub struct ClosedItem {
     pub owner: String,
     /// When it was closed (ms).
     pub at: i64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub said: Option<ItemSaid>,
 }
 
 pub async fn closed_recent(state: &AppState, topic_id: Option<i64>) -> ServiceResult<Vec<ClosedItem>> {
@@ -253,6 +259,7 @@ pub async fn closed_recent(state: &AppState, topic_id: Option<i64>) -> ServiceRe
         .into_iter()
         .filter(|r| r.origin.as_deref() != Some(TASK_ORIGIN) || r.closed_by.as_deref() == Some(By::Person.as_str()))
         .map(|r| ClosedItem {
+            said: ItemSaid::current(r.said_json.as_deref(), &r.text, r.closed_line.as_deref()),
             can_run_again: r.state == "closed" && r.failed_script(),
             sudo: r.sudo,
             line: r.closed_line.unwrap_or_else(|| "dismissed".into()),
@@ -302,12 +309,23 @@ pub async fn outbox(state: &AppState, topic_id: i64) -> ServiceResult<Vec<ItemVi
 }
 
 pub fn result_line(r: &ItemRow) -> String {
-    let choice = r.choice.clone().unwrap_or_default();
-    match (&r.note, choice.is_empty()) {
-        (Some(n), true) => format!("{}: {n}", r.short),
-        (Some(n), false) => format!("{}: {choice} (note: {n})", r.short),
-        (None, _) => format!("{}: {choice}", r.short),
+    result_said(r).text
+}
+
+fn result_said(r: &ItemRow) -> Said {
+    let choice = choice_word(r);
+    match (&r.note, choice.text.is_empty()) {
+        (Some(n), true) => said!("{short}: {note}", short = r.short, note = n),
+        (Some(n), false) => said!("{short}: {choice} (note: {note})", short = r.short, choice = choice, note = n),
+        (None, _) => said!("{short}: {choice}", short = r.short, choice = choice),
     }
+}
+
+/// The stored choice as the line says it: an agent's own stays as written.
+fn choice_word(r: &ItemRow) -> Said {
+    let choice = r.choice.clone().unwrap_or_default();
+    let choices: Vec<Choice> = r.choices_json.as_deref().and_then(|j| serde_json::from_str(j).ok()).unwrap_or_default();
+    if choices.iter().any(|c| c.id == choice && c.label == choice) { Said::words(choice) } else { Said::word(&choice) }
 }
 
 fn person_line(r: &ItemRow) -> Option<String> {
@@ -386,7 +404,8 @@ pub fn results_event(thread_id: i64, block: &str, rows: &[ItemRow], sent_text: O
     let items: Vec<_> = rows
         .iter()
         .map(|r| {
-            let mut item = json!({"id": r.id, "line": result_line(r)});
+            let line = result_said(r);
+            let mut item = json!({"id": r.id, "line": line.text, "said": line});
             if r.kind == "script" && r.choice.as_deref() == Some("failed") {
                 item["script_failed"] = json!(true);
                 item["sudo"] = json!(r.sudo);
@@ -406,8 +425,9 @@ pub fn results_event(thread_id: i64, block: &str, rows: &[ItemRow], sent_text: O
 
 pub async fn finalize_sent(state: &AppState, rows: &[ItemRow]) -> ServiceResult<()> {
     for r in rows {
-        let line = result_line(r);
-        q::close(&state.pool, r.id, &line, r.kind == "script" && r.choice.as_deref() == Some("failed"), By::Person, now_ms()).await?;
+        let line = result_said(r);
+        q::close(&state.pool, r.id, &line.text, r.kind == "script" && r.choice.as_deref() == Some("failed"), By::Person, now_ms()).await?;
+        q::say_closed(&state.pool, r.id, &line).await?;
         if let Some(row) = q::get(&state.pool, r.id).await? {
             publish(state, row).await?;
         }
@@ -438,7 +458,7 @@ pub async fn deliver_now(state: &AppState, topic_id: i64, rows: Vec<ItemRow>) ->
 
 async fn not_sent(state: &AppState, topic_id: i64, e: &ServiceError) {
     tracing::warn!(error = %e, topic_id, "answers not sent, they stay waiting");
-    if !matches!(e, ServiceError::Conflict(_) | ServiceError::DiskFull(_)) {
+    if !matches!(e.status(), StatusCode::CONFLICT | StatusCode::INSUFFICIENT_STORAGE) {
         bugs::report_with(state, BugKind::DeliveryFailed, None, &format!("answers of topic {topic_id} were not delivered: {e}"), BugContext::default().with("topic_id", topic_id)).await;
     }
 }

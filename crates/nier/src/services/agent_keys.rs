@@ -9,6 +9,8 @@ pub const SCOPES: &[&str] = &["read", "write"];
 pub struct AgentKey {
     pub name: String,
     pub scope: String,
+    /// The update run this call is part of; its changes are logged under it.
+    pub run: Option<i64>,
 }
 
 impl AgentKey {
@@ -72,7 +74,7 @@ pub async fn verify(pool: &Pool, token: &str) -> ServiceResult<Option<AgentKey>>
     }
     let Some(row) = q::live_key_by_hash(pool, &auth::hash(token)).await? else { return Ok(None) };
     q::touch_key(pool, row.id, now_ms()).await?;
-    Ok(Some(AgentKey { name: row.name, scope: row.scope }))
+    Ok(Some(AgentKey { name: row.name, scope: row.scope, run: None }))
 }
 
 pub async fn revoke(pool: &Pool, name: &str) -> ServiceResult<()> {

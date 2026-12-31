@@ -21,6 +21,7 @@ import { type Ac, useAutocomplete } from "./useAutocomplete";
 import { useAttachments } from "./useAttachments";
 import { useComposerKeys } from "./useComposerKeys";
 import { loadLabels, loadPastes, useDraft } from "./useDraft";
+import { t, tn } from "../../lang";
 
 const NO_HELD: Held[] = [];
 
@@ -30,10 +31,10 @@ function FormElsewhere() {
   if (!list.length) return null;
   const ids = [...new Set(list.map((i) => i.thread_id))];
   const names = ids.map((id) => findThread(topics, id)!.thread.title);
-  const text = ids.length === 1 ? `Question waiting in ${names[0]}` : `Questions waiting in ${names[0]} and ${ids.length - 1} more`;
+  const text = ids.length === 1 ? t("Question waiting in {name}", { name: names[0] }) : t("Questions waiting in {name} and {n} more", { name: names[0], n: ids.length - 1 });
   return (
     <div className="sysline" id="formElsewhere">
-      <button type="button" title={`${names.join(", ")} · click to open`} onClick={() => openWaitItem(list[0])}>
+      <button type="button" title={t("{names} \u00b7 click to open", { names: names.join(", ") })} onClick={() => openWaitItem(list[0])}>
         {text}
       </button>
     </div>
@@ -79,30 +80,30 @@ function ComposerMeta({ mode, shell, detail, stashed, ultra, jumpArmed }: MetaPr
   return (
     <div className="cmeta">
       <span id="modeBtn" hidden={mode === "auto" || !caps.has("permission_modes")} role="button" tabIndex={0} onClick={cycleMode}>
-        permissions: {mode}
+        {t("permissions: {mode}", { mode })}
       </span>
       <span id="shellTag" hidden={!shell}>
-        shell mode
+        {t("shell mode")}
       </span>
       <span id="detailTag" hidden={!detail}>
-        detailed transcript
+        {t("detailed transcript")}
       </span>
       <span id="engineNote" title={cur ? autoNotice(engineLabel(engines, cur.thread.engine)) : undefined} hidden={!cur || !engines[cur.thread.engine] || caps.has("permission_hold")}>
-        {cur && engineLabel(engines, cur.thread.engine)} · Auto, no permission check
+        {t("{engine} \u00b7 Auto, no permission check", { engine: (cur && engineLabel(engines, cur.thread.engine)) || "" })}
       </span>
       <span id="stashTag" hidden={!stashed}>
-        stashed
+        {t("stashed")}
       </span>
       <span id="ultraTag" hidden={!ultra}>
-        ultrathink
+        {t("ultrathink")}
       </span>
       <span id="jumpTag" hidden={!jumpArmed}>
-        jump to: type a character
+        {t("jump to: type a character")}
       </span>
       <span className="sp" />
       <MetaChip />
       <button id="agBtn" hidden={!agents.length} onClick={() => openAgents()}>
-        &larr; {running ? `${running} agent${running > 1 ? "s" : ""} running` : "agents"}
+        {"\u2190"} {running ? tn(running, "{n} agent running", "{n} agents running") : t("agents")}
       </button>
     </div>
   );
@@ -165,7 +166,7 @@ export function Composer() {
         <FormElsewhere />
         <Prompt />
         <div className="sysline" id="roNote">
-          Read-only on this device
+          {t("Read-only on this device")}
         </div>
       </div>
     );
@@ -189,7 +190,7 @@ export function Composer() {
           )}
           {!shell && (
             <>
-              <button type="button" className="attachb" id="attachBtn" aria-label="Add files" disabled={!cur} title="Add files (or paste, or drop them on the box)" onClick={() => att.fileIn.current?.click()}>
+              <button type="button" className="attachb" id="attachBtn" aria-label={t("Add files")} disabled={!cur} title={t("Add files (or paste, or drop them on the box)")} onClick={() => att.fileIn.current?.click()}>
                 <IconAttach />
               </button>
               <input ref={att.fileIn} id="attachIn" type="file" multiple hidden onChange={(e) => att.pickFiles(e.target)} />
@@ -200,9 +201,9 @@ export function Composer() {
             id="msgbox"
             rows={1}
             value={value}
-            placeholder={first ? "Create a topic first" : shell ? "Shell command" : "Write to this thread"}
+            placeholder={first ? t("Create a topic first") : shell ? t("Shell command") : t("Write to this thread")}
             disabled={!cur}
-            aria-label="Message"
+            aria-label={t("Message")}
             onChange={(e) => {
               let v = e.target.value;
               if (!shell && v.startsWith("!")) {
@@ -219,7 +220,7 @@ export function Composer() {
             onDragOver={att.onDragOver}
             onDrop={att.onDrop}
           />
-          <button className="send" id="send" aria-label="Send" disabled={!cur} onClick={() => submit(value)}>
+          <button className="send" id="send" aria-label={t("Send")} disabled={!cur} onClick={() => submit(value)}>
             <IconSend />
           </button>
         </div>

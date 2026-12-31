@@ -1,0 +1,8 @@
+#!/usr/bin/env bash
+# The notes of a release: its build, its subject, and each question the update may ask. Run from the repository.
+set -euo pipefail
+build="$1" subject="$2" commit="$3"
+printf '%s\n\n%s\n' "$build" "$subject"
+since="$(git describe --tags --abbrev=0 --match 'v*' "$commit^")"
+added="$(git diff --name-only --diff-filter=A "$since" "$commit" -- 'crates/nier/prompts/updates/*.md')"
+for file in $added; do sed -n 's/^title: /This update may ask you: /p' "$file"; done

@@ -1,3 +1,6 @@
+use axum::http::StatusCode;
+use crate::util::said::said;
+use crate::util::said::shown;
 use crate::AppState;
 use crate::db::items::ItemRow;
 use crate::db::topics as tq;
@@ -27,21 +30,21 @@ pub async fn send(state: &AppState, item: &ItemRow, to: Option<i64>, edited: Opt
         None => item.body.as_deref().map(str::trim).unwrap_or(""),
     };
     if text.is_empty() {
-        return Err(ServiceError::BadRequest("the route card has no message".into()));
+        return Err(ServiceError::BadRequest(shown!("the route card has no message").into()));
     }
     let (topic, created) = match (to.or(item.target_topic_id), item.name.as_deref()) {
         (Some(id), _) => {
-            let t = tq::get_topic(&state.pool, id).await?.ok_or_else(|| ServiceError::Conflict("that topic is gone".into()))?;
+            let t = tq::get_topic(&state.pool, id).await?.ok_or_else(|| ServiceError::Conflict(shown!("that topic is gone").into()))?;
             if t.state == "archived" {
-                return Err(ServiceError::Conflict(format!("{} is archived", t.name)));
+                return Err(ServiceError::Told(StatusCode::CONFLICT, said!("{name} is archived", name = t.name)));
             }
             if t.kind == TopicKind::Chat.as_str() {
-                return Err(ServiceError::BadRequest("a route card goes to a topic other than Chat".into()));
+                return Err(ServiceError::BadRequest(shown!("a route card goes to a topic other than Chat").into()));
             }
             (t, false)
         }
         (None, Some(name)) => (topics::create(state, name, TopicKind::Task, None).await?.topic, true),
-        (None, None) => return Err(ServiceError::BadRequest("the route card has no target".into())),
+        (None, None) => return Err(ServiceError::BadRequest(shown!("the route card has no target").into())),
     };
     crate::services::topic_roles::ensure_not_update(state, topic.id).await?;
     let mut threads = tq::threads_of_topic(&state.pool, topic.id).await?;

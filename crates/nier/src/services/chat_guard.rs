@@ -1,15 +1,18 @@
 //! What Chat leaves to the topics: the permission rules of its worker, and on an engine that cannot hold them, a check afterwards.
 
+use crate::util::said::{Said, said};
 use crate::AppState;
 use crate::db::events as events_q;
 use crate::db::topics as tq;
+use crate::engine::claude_code::transcript::project_dir;
 use crate::engine::claude_code::winsettings::rule_path;
 use crate::engine::profile_of;
 use crate::error::ServiceResult;
+use crate::platform::{resolved, spellings, within};
 use crate::services::conversation::{self, Append};
 use crate::services::items::short_of;
 use crate::services::topic_files::Areas;
-use serde_json::{Value, json};
+use serde_json::Value;
 use std::path::{Component, Path, PathBuf};
 
 pub const REMOVED_TOOLS: &[&str] = &["Agent", "Agent(web-fetch)", "Workflow", "NotebookEdit", "EnterWorktree", "Monitor", "CronCreate", "RemoteTrigger", "mcp__nier__message_topic", "mcp__nier__capture"];
@@ -32,8 +35,29 @@ pub fn deny_rules(others: &[PathBuf], more_tools: &[String]) -> Vec<String> {
     tools.chain(edits).chain(shell).collect()
 }
 
-/// The rules of `topic`'s worker: none unless it is Chat.
+/// nier-update: no key made by hand, no reading of the database or of a private topic's folders and sessions.
+async fn update_rules(state: &AppState) -> ServiceResult<Vec<String>> {
+    let shells = |of: &str| ["Bash", "PowerShell"].map(|tool| format!("{tool}(*{of}*)"));
+    let db = state.config.db_path.to_string_lossy();
+    let mut rules: Vec<String> = shells("agent-key").into_iter().chain(shells(&db)).collect();
+    rules.push(format!("Read({}*)", rule_path(&db)));
+    for topic in tq::list_topics(&state.pool).await?.into_iter().filter(|t| t.private) {
+        let areas = Areas::of(&state.config, topic.id, &topic.folder);
+        let sessions = project_dir(&state.config.claude_projects_dir, Path::new(&topic.folder));
+        for dir in [areas.folder, areas.scratch, sessions] {
+            let dir = dir.to_string_lossy();
+            rules.push(format!("Read({}/**)", rule_path(&dir)));
+            rules.extend(shells(&dir));
+        }
+    }
+    Ok(rules)
+}
+
+/// The rules of `topic`'s worker: none unless it is Chat or nier-update.
 pub async fn confine(state: &AppState, topic: &tq::TopicRow) -> ServiceResult<Option<Vec<String>>> {
+    if crate::services::topic_roles::is_update(state, topic.id).await? {
+        return Ok(Some(update_rules(state).await?));
+    }
     if topic.kind != "chat" {
         return Ok(None);
     }
@@ -43,8 +67,10 @@ pub async fn confine(state: &AppState, topic: &tq::TopicRow) -> ServiceResult<Op
         let areas = Areas::of(&state.config, other.id, &other.folder);
         others.extend([areas.folder, areas.scratch]);
     }
-    // A folder that holds Chat's own would stop it writing anything.
-    others.retain(|p| p.is_absolute() && !own.folder.starts_with(p) && !own.scratch.starts_with(p));
+    // A folder that holds Chat's own would stop it writing anything, by where it leads or as it is written.
+    let mine = [resolved(&own.folder), resolved(&own.scratch)];
+    // Each folder is resolved once: there are two for every topic.
+    let others: Vec<PathBuf> = others.iter().filter(|p| p.is_absolute() && !own.folder.starts_with(p) && !own.scratch.starts_with(p)).map(|p| spellings(p)).filter(|at| at.last().is_some_and(|real| !mine.iter().any(|own| own.starts_with(real)))).flatten().collect();
     Ok(Some(deny_rules(&others, &state.config.chat_denied_tools)))
 }
 
@@ -53,9 +79,9 @@ const WRITES: &[&str] = &["Write", "Edit", "NotebookEdit", "write", "edit", "wri
 const NAMED: usize = 5;
 
 /// Said once in a Chat whose engine cannot hold it back.
-pub fn unguarded(engine: &str) -> Option<String> {
+pub fn unguarded(engine: &str) -> Option<Said> {
     let p = profile_of(engine).filter(|p| !p.confines)?;
-    Some(format!("Chat is not guarded on {}: nothing stops it from doing a topic's work. Nier says so here afterwards when it sees it.", p.label))
+    Some(said!("Chat is not guarded on {engine}: nothing stops it from doing a topic's work. Nier says so here afterwards when it sees it.", engine = p.label))
 }
 
 /// The pattern of a shell rule, `*` standing for anything; a single ` *` at the end also matches the bare command.
@@ -87,7 +113,7 @@ fn commands(input: &Value) -> Vec<String> {
 }
 
 /// The path without its `.` and `..`, a relative one taken from `from`.
-fn resolved(path: &str, from: &Path) -> PathBuf {
+fn plain(path: &str, from: &Path) -> PathBuf {
     let mut out = PathBuf::new();
     for part in from.join(path).components() {
         match part {
@@ -111,8 +137,8 @@ fn topic_work(rules: &[String], own: &Areas, tool: &str, input: &Value) -> Optio
         let named = ["file_path", "path", "Path", "TargetFile"].iter().filter_map(|k| input[*k].as_str());
         let changed = input["changes"].as_array().into_iter().flatten().filter_map(|c| c["path"].as_str());
         let outside = |p: &&str| {
-            let at = resolved(p, &own.folder);
-            !at.starts_with(&own.folder) && !at.starts_with(&own.scratch)
+            let at = plain(p, &own.folder);
+            !within(&at, &own.folder) && !within(&at, &own.scratch)
         };
         return named.chain(changed).find(outside).map(|p| format!("write {p}"));
     }
@@ -142,15 +168,19 @@ async fn report(state: &AppState, thread_id: i64, since: i64) -> ServiceResult<(
     if done.is_empty() {
         return Ok(());
     }
-    let more = done.len().checked_sub(NAMED).filter(|n| *n > 0).map(|n| format!(" and {n} more")).unwrap_or_default();
-    let text = format!("Chat did topic work here: {}{more}. To move it to a topic of its own, choose \"Split from here...\" on your message.", done.iter().take(NAMED).cloned().collect::<Vec<_>>().join("; "));
-    conversation::append(state, Append { thread_id, kind: "notice", role: "system", body: json!({"text": text}), internal: false, source_uuid: None, ts: None }).await?;
+    let named = done.iter().take(NAMED).cloned().collect::<Vec<_>>().join("; ");
+    let text = match done.len().checked_sub(NAMED).filter(|n| *n > 0) {
+        Some(n) => said!("Chat did topic work here: {done} and {n} more. To move it to a topic of its own, choose \"Split from here...\" on your message.", done = named, n = n),
+        None => said!("Chat did topic work here: {done}. To move it to a topic of its own, choose \"Split from here...\" on your message.", done = named),
+    };
+    conversation::append(state, Append { thread_id, kind: "notice", role: "system", body: text.body(), internal: false, source_uuid: None, ts: None }).await?;
     Ok(())
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use serde_json::json;
 
     #[test]
     fn the_shell_rules_read_a_command_as_the_worker_settings_do() {

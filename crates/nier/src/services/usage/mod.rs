@@ -16,6 +16,7 @@ pub mod view;
 
 pub use view::{AccountState, AccountUsage, EngineUsage, LeftStatus, LimitWindow, UsageFrom, UsageView};
 
+use crate::util::said::Said;
 use crate::AppState;
 use crate::config::{Config, KeySource, UsageConfig};
 use crate::error::ServiceResult;
@@ -267,6 +268,8 @@ pub struct StatsModel {
 pub struct StatsOutside {
     pub label: String,
     pub hint: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub hint_said: Option<Said>,
     pub pct: Option<f64>,
     pub eur: Option<f64>,
 }

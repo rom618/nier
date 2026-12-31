@@ -19,6 +19,7 @@ import { PromptSlice, promptInitial } from "./slices/prompt";
 import { TopicsSlice, topicsInitial } from "./slices/topics";
 import { PickTargetSlice, pickTargetInitial } from "./slices/pickTarget";
 import { WalkSlice, walkInitial } from "./slices/walk";
+import { UpdatesSlice, updatesInitial } from "./slices/updates";
 
 export type { Modal, ToastAction, ReaderState } from "./slices/nav";
 export { initialReader } from "./slices/nav";
@@ -27,7 +28,7 @@ export type { PickTarget } from "./slices/pickTarget";
 export type { MoveSheet, SplitSheet } from "./slices/topics";
 export type { SideTab } from "../logic/sideView";
 
-export type State = NavSlice & WalkSlice & PickTargetSlice & TopicsSlice & PromptSlice & SendSlice & PicksSlice & StreamSlice & ItemsSlice & RoadmapSlice & SentSlice & SlotsSlice & SideSlice & StatsSlice & SettingsSlice;
+export type State = NavSlice & WalkSlice & PickTargetSlice & TopicsSlice & PromptSlice & SendSlice & PicksSlice & StreamSlice & ItemsSlice & RoadmapSlice & SentSlice & SlotsSlice & SideSlice & StatsSlice & SettingsSlice & UpdatesSlice;
 
 function buildInitial(): State {
   return {
@@ -46,6 +47,7 @@ function buildInitial(): State {
     ...topicsInitial(),
     ...pickTargetInitial(),
     ...walkInitial(),
+    ...updatesInitial(),
   };
 }
 
@@ -82,7 +84,7 @@ export function resetStore() {
   listeners.forEach((l) => l());
 }
 
-function subscribe(l: () => void) {
+export function subscribe(l: () => void) {
   listeners.add(l);
   return () => listeners.delete(l);
 }

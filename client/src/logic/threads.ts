@@ -1,5 +1,6 @@
 import type { ConversationEvent, Item, Thread, ThreadState, Topic, WorkerState } from "../api/types";
 import { waitingToSend } from "./outbox";
+import { t } from "../lang";
 
 export interface FlatThread {
   thread: Thread;
@@ -119,10 +120,10 @@ export function topicSubtitle(topic: Topic, last: number | undefined): string {
 }
 
 export function markLabel(m: Mark, bg = 0): string {
-  if (m === "needs") return "blocked on you";
-  if (m === "working") return "working";
-  if (m === "turn") return bg > 0 ? `your turn, ${bg} in background` : "your turn";
-  return bg > 0 ? "in background" : "idle";
+  if (m === "needs") return t("blocked on you");
+  if (m === "working") return t("working");
+  if (m === "turn") return bg > 0 ? t("your turn, {n} in background", { n: bg }) : t("your turn");
+  return bg > 0 ? t("in background") : t("idle");
 }
 
 export function deriveThreadState(

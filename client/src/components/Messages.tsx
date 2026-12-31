@@ -10,8 +10,10 @@ import { Blocks } from "./Blocks";
 import { History } from "./History";
 import { HeldList } from "./HeldList";
 import { RouteCards } from "./RouteCards";
+import { UpdateCards } from "./UpdateCards";
 import { Btn, useNow } from "./Primitives";
 import { IconArrowDown } from "./Icon";
+import { t as tr, tn } from "../lang";
 
 export function ActivitySlot({ activity }: { activity: Activity | null }) {
   return <div className="actslot">{activity?.running && <ActivityBlock activity={activity} />}</div>;
@@ -31,10 +33,10 @@ export function ActivityBlock({ activity }: { activity: Activity }) {
   return (
     <div className="act" id="act">
       <i className="spin" />
-      <span className="av" title={catching ? CATCH_UP_TITLE : undefined}>{catching ?? `${activity.verb}...`}</span>
+      <span className="av" title={catching ? tr(CATCH_UP_TITLE) : undefined}>{catching ?? `${activity.verb}...`}</span>
       <span className="am">
         {fmt(elapsed)}
-        {activity.tokens > 0 && `, ${tok(activity.tokens)} tokens`}
+        {activity.tokens > 0 && tr(", {n} tokens", { n: tok(activity.tokens) })}
       </span>
       {catching ? (
         <span className="acur" />
@@ -47,13 +49,13 @@ export function ActivityBlock({ activity }: { activity: Activity }) {
         <span className="acur" />
       )}
       {!catching && (
-        <Btn small variant="ghost" data-act="interrupt" title="Esc" onClick={() => interrupt()}>
-          Interrupt
+        <Btn small variant="ghost" data-act="interrupt" title={tr("Esc")} onClick={() => interrupt()}>
+          {tr("Interrupt")}
         </Btn>
       )}
       {open && !catching && (
         <ul className="tcl">
-          {hidden > 0 && <li className="tmore">{hidden} earlier step{hidden === 1 ? "" : "s"}</li>}
+          {hidden > 0 && <li className="tmore">{tn(hidden, "{n} earlier step", "{n} earlier steps")}</li>}
           {shown.map((t) => {
             const o = detail || exp[t.id];
             return (
@@ -62,7 +64,7 @@ export function ActivityBlock({ activity }: { activity: Activity }) {
                   <span className="tg">{t.running ? <i className="spin" /> : <span className="okc">{"\u2713"}</span>}</span>
                   <span className="tnm">{t.name}</span>
                   <span className="targ">{t.arg}</span>
-                  <span className="tres">{t.background ? "in background" : t.res}</span>
+                  <span className="tres">{t.background ? tr("in background") : t.res}</span>
                 </button>
                 {o && t.out.length > 0 && <pre className="tout">{t.out.join("\n")}</pre>}
               </li>
@@ -75,6 +77,7 @@ export function ActivityBlock({ activity }: { activity: Activity }) {
 }
 
 const savedScroll = new Map<number, number>();
+const cardShown = new Set<number>();
 
 export function Messages({ thread, events, activity }: { thread: number; events: ConversationEvent[]; activity: Activity | null }) {
   const blocks = useMemo(() => groupEvents(events, Date.now()), [events]);
@@ -85,7 +88,9 @@ export function Messages({ thread, events, activity }: { thread: number; events:
   const stick = useRef(true);
   const lastTop = useRef(0);
   const lastThread = useRef<number | null>(null);
+  const cardTop = useRef<number | null>(null);
   const [away, setAway] = useState(false);
+  const offered = useStore((s) => s.updates.find((u) => u.thread_id === thread && u.state === "offered")?.id);
   const [olderState, setOlderState] = useState<Record<number, "loading" | "all">>({});
   const older = olderState[thread];
   const more = events.length >= PAGE && older !== "all";
@@ -110,11 +115,14 @@ export function Messages({ thread, events, activity }: { thread: number; events:
   useLayoutEffect(() => {
     const el = ref.current;
     if (!el) return;
-    if (lastThread.current !== thread && events.length) {
-      const saved = savedScroll.get(thread);
-      el.scrollTop = saved ?? el.scrollHeight;
+    const card = offered && !cardShown.has(thread) ? el.querySelector(`[data-update="${offered}"]`) : null;
+    if (card || (lastThread.current !== thread && events.length)) {
+      if (card) cardShown.add(thread);
+      el.scrollTop = card ? el.scrollTop + card.getBoundingClientRect().top - el.getBoundingClientRect().top : (savedScroll.get(thread) ?? el.scrollHeight);
       lastThread.current = thread;
-      stick.current = el.scrollHeight - el.scrollTop - el.clientHeight < 40;
+      const below = el.scrollHeight - el.scrollTop - el.clientHeight;
+      cardTop.current = card && below >= 1 ? el.scrollTop : null;
+      stick.current = cardTop.current === null && below < 40;
       lastTop.current = el.scrollTop;
       setAway(!stick.current);
       return;
@@ -130,7 +138,7 @@ export function Messages({ thread, events, activity }: { thread: number; events:
     if (!el) return;
     const on = (e: Event) => {
       const dist = el.scrollHeight - el.scrollTop - el.clientHeight;
-      if (dist < 40) stick.current = true;
+      if (dist < 40 && el.scrollTop !== cardTop.current) stick.current = true;
       else if (el.scrollTop < lastTop.current - 1 || !e.isTrusted) stick.current = false;
       lastTop.current = el.scrollTop;
       setAway(dist > 200);
@@ -156,7 +164,7 @@ export function Messages({ thread, events, activity }: { thread: number; events:
         {more && (
           <div className="older">
             <Btn small variant="ghost" data-act="older" disabled={older === "loading"} onClick={() => void earlier()}>
-              {older === "loading" ? "Loading earlier messages" : "Earlier messages"}
+              {older === "loading" ? tr("Loading earlier messages") : tr("Earlier messages")}
             </Btn>
           </div>
         )}
@@ -164,13 +172,14 @@ export function Messages({ thread, events, activity }: { thread: number; events:
         <ActivitySlot activity={activity} />
         <HeldList thread={thread} />
         <RouteCards topic={topicId} />
+        <UpdateCards thread={thread} />
       </div>
       {away && (
         <button
           className="tobottom"
           id="toBottom"
-          aria-label="Jump to the latest message"
-          title="Jump to the latest message"
+          aria-label={tr("Jump to the latest message")}
+          title={tr("Jump to the latest message")}
           onClick={() => {
             const el = ref.current;
             if (!el) return;

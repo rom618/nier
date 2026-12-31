@@ -10,6 +10,7 @@ import { type FormHeld, visibleForms, withoutHeld } from "../logic/formHold";
 import { type Caps, NO_CAPS, capsOf, providerOf } from "../logic/engines";
 import { sideViewOf } from "../logic/sideView";
 import { adminWords } from "../logic/admin";
+import { isUpdateCard } from "../logic/updates";
 
 export function currentThread(s: State): { thread: Thread; topic: Topic } | null {
   return s.current === null ? null : findThread(s.topics, s.current);
@@ -51,7 +52,7 @@ export interface FormHoldCtx {
 }
 
 export function blockerList(items: Item[], sending: Record<number, true>, thread: number | null, hold?: FormHoldCtx): Item[] {
-  const open = items.filter((t) => !t.closed && !sending[t.id] && t.blocking && !waitingToSend(t) && t.thread_id === thread).sort((a, b) => a.created - b.created);
+  const open = items.filter((t) => !t.closed && !sending[t.id] && t.blocking && !waitingToSend(t) && t.thread_id === thread && !isUpdateCard(t)).sort((a, b) => a.created - b.created);
   return expandForms(hold ? visibleForms(open, hold.thread, hold.lastKeyAt, hold.held, hold.now) : open);
 }
 
@@ -64,7 +65,7 @@ export const formPlaced = (s: State, thread: number): FormState => placed(s.form
 /** Open forms of the current topic that wait in another thread, oldest first. */
 export function formsElsewhere(s: Pick<State, "items" | "sending" | "formHold" | "current" | "topics">): Item[] {
   const topic = s.current === null ? null : (findThread(s.topics, s.current)?.topic.id ?? null);
-  const open = s.items.filter((i) => !i.closed && !s.sending[i.id] && i.blocking && !waitingToSend(i) && i.topic_id === topic && i.thread_id !== s.current);
+  const open = s.items.filter((i) => !i.closed && !s.sending[i.id] && i.blocking && !waitingToSend(i) && i.topic_id === topic && i.thread_id !== s.current && !isUpdateCard(i));
   return withoutHeld(open, s.formHold).sort((a, b) => a.created - b.created || a.id - b.id);
 }
 

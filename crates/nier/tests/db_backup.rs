@@ -206,7 +206,8 @@ async fn connect_reporting_reports_open_backup_then_migrate() {
 
 /// The POSIX locks this process holds on `path`, asked of each descriptor it has on it, without opening one.
 /// Not `/proc/locks`: it is read in pieces that resume by position, so a lock released elsewhere meanwhile makes it skip a held one.
-#[cfg(unix)]
+/// Linux only, as `/proc` is.
+#[cfg(target_os = "linux")]
 fn posix_locks_held(path: &std::path::Path) -> Vec<String> {
     let path = path.canonicalize().unwrap();
     let ours = std::fs::read_dir("/proc/self/fd").unwrap().flatten().filter(|fd| std::fs::read_link(fd.path()).is_ok_and(|to| to == path));
@@ -214,7 +215,7 @@ fn posix_locks_held(path: &std::path::Path) -> Vec<String> {
     infos.flat_map(|info| info.lines().filter(|l| l.starts_with("lock:") && l.contains(" POSIX ")).map(String::from).collect::<Vec<_>>()).collect()
 }
 
-#[cfg(unix)]
+#[cfg(target_os = "linux")]
 #[tokio::test]
 async fn the_process_holds_its_lock_on_the_database_after_a_backup() {
     let dir = tempfile::tempdir().unwrap();

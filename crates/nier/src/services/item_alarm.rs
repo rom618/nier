@@ -13,7 +13,7 @@ pub const TICK_SECS: u64 = 60;
 pub const WAKES_PER_DAY: i64 = 3;
 pub const QUIET_MS: i64 = 10 * 60 * 1000;
 const DAY_MS: i64 = 24 * 3600 * 1000;
-const RETRY_MS: i64 = 3600 * 1000;
+pub(crate) const RETRY_MS: i64 = 3600 * 1000;
 const TEXT_MAX: usize = 200;
 
 /// One due to-do as the message lists it: its date when it has one, and how the item before it ended.
@@ -100,7 +100,7 @@ async fn due_by_topic(state: &AppState, now: i64) -> ServiceResult<Vec<(i64, Vec
     Ok(groups)
 }
 
-async fn target_thread(state: &AppState, topic_id: i64, own: Option<i64>) -> ServiceResult<Option<ThreadRow>> {
+pub(crate) async fn target_thread(state: &AppState, topic_id: i64, own: Option<i64>) -> ServiceResult<Option<ThreadRow>> {
     if tq::get_topic(&state.pool, topic_id).await?.is_none_or(|t| t.state != "active") {
         return Ok(None);
     }
@@ -113,11 +113,16 @@ async fn target_thread(state: &AppState, topic_id: i64, own: Option<i64>) -> Ser
     Ok(threads.into_iter().find(|t| Some(t.id) == picked && t.state != "paused"))
 }
 
-async fn in_progress(state: &AppState, thread: &ThreadRow, now: i64) -> ServiceResult<bool> {
+/// A turn, a message on its way, a dialog, an open question or held words.
+pub(crate) async fn occupied(state: &AppState, thread: &ThreadRow) -> ServiceResult<bool> {
     if state.turn_active(thread.id) || state.lanes.busy(thread.id) || state.dialog_shown(thread.id).await {
         return Ok(true);
     }
-    if crate::db::pending::count_open_for_thread(&state.pool, thread.id).await? > 0 || !crate::db::held::list(&state.pool, thread.id).await?.is_empty() {
+    Ok(crate::db::pending::count_open_for_thread(&state.pool, thread.id).await? > 0 || !crate::db::held::list(&state.pool, thread.id).await?.is_empty())
+}
+
+async fn in_progress(state: &AppState, thread: &ThreadRow, now: i64) -> ServiceResult<bool> {
+    if occupied(state, thread).await? {
         return Ok(true);
     }
     let said = tq::thread_activity(&state.pool, thread.topic_id).await?.into_iter().find(|(id, _)| *id == thread.id).map_or(0, |(_, ts)| ts);

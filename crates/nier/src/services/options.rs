@@ -1,3 +1,5 @@
+use crate::util::said::{Said, shown};
+use axum::http::StatusCode;
 use crate::AppState;
 use crate::config::{Config, UsageConfig};
 use crate::db::options::{self as q, OptionRow};
@@ -18,10 +20,10 @@ const WARMING: &str = "warming";
 const CODING: &str = "coding";
 /// Heads the id of a coding rule asked about on its own, as one that came with an update.
 const NEW_CODING: &str = "coding-";
-const CODING_GROUP: &str = "Work";
+const CODING_GROUP: &str = shown!("Work");
 const WARMING_WITH_SOURCE: &str = "Keeps a paused conversation ready for up to 5 hours; uses a little quota, never when your limits are high or unknown";
-const AT_ONCE: &str = "applies at once";
-const NEW_ONLY: &str = "applies to new conversations, running ones go on";
+const AT_ONCE: &str = shown!("applies at once");
+const NEW_ONLY: &str = shown!("applies to new conversations, running ones go on");
 
 #[derive(Clone, Copy)]
 enum Feature {
@@ -45,14 +47,14 @@ struct Entry {
 
 /// Only what exists is listed: a part built later enters here and is then new to every computer.
 static ENTRIES: [Entry; 8] = [
-    Entry { id: AUTO_ITEMS, group: "Knowledge", name: "Automatic items", description: "What a reply asks of you is added to your list", when: AT_ONCE, feature: Feature::AutoItems },
-    Entry { id: EngineKind::Codex.id(), group: "Engines", name: "Codex", description: "Run conversations with Codex", when: NEW_ONLY, feature: Feature::Engine(EngineKind::Codex) },
-    Entry { id: "antigravity", group: "Engines", name: "Antigravity", description: "Run conversations with Antigravity", when: NEW_ONLY, feature: Feature::Engine(EngineKind::Agy) },
-    Entry { id: EngineKind::Pi.id(), group: "Engines", name: EngineKind::Pi.id(), description: "Run conversations with pi", when: NEW_ONLY, feature: Feature::Engine(EngineKind::Pi) },
-    Entry { id: USAGE, group: "Usage", name: "Usage bar and Stats", description: "How much of your quota is used", when: AT_ONCE, feature: Feature::Usage },
-    Entry { id: "notifications", group: "Comfort", name: "Desktop notifications", description: "A notice when a topic needs you or a reply stays unread", when: AT_ONCE, feature: Feature::Notifications },
-    Entry { id: WARMING, group: "Comfort", name: "Keep conversations warm", description: "Keeps a paused conversation ready for up to 2 hours; uses a little quota, never when your limits are high or unknown", when: AT_ONCE, feature: Feature::Warming },
-    Entry { id: CODING, group: CODING_GROUP, name: "Coding", description: "Rules for coding work, chosen one by one", when: NEW_ONLY, feature: Feature::Coding },
+    Entry { id: AUTO_ITEMS, group: shown!("Knowledge"), name: shown!("Automatic items"), description: shown!("What a reply asks of you is added to your list"), when: AT_ONCE, feature: Feature::AutoItems },
+    Entry { id: EngineKind::Codex.id(), group: shown!("Engines"), name: "Codex", description: shown!("Run conversations with Codex"), when: NEW_ONLY, feature: Feature::Engine(EngineKind::Codex) },
+    Entry { id: "antigravity", group: shown!("Engines"), name: "Antigravity", description: shown!("Run conversations with Antigravity"), when: NEW_ONLY, feature: Feature::Engine(EngineKind::Agy) },
+    Entry { id: EngineKind::Pi.id(), group: shown!("Engines"), name: EngineKind::Pi.id(), description: shown!("Run conversations with pi"), when: NEW_ONLY, feature: Feature::Engine(EngineKind::Pi) },
+    Entry { id: USAGE, group: shown!("Usage"), name: shown!("Usage bar and Stats"), description: shown!("How much of your quota is used"), when: AT_ONCE, feature: Feature::Usage },
+    Entry { id: "notifications", group: shown!("Comfort"), name: shown!("Desktop notifications"), description: shown!("A notice when a topic needs you or a reply stays unread"), when: AT_ONCE, feature: Feature::Notifications },
+    Entry { id: WARMING, group: shown!("Comfort"), name: shown!("Keep conversations warm"), description: shown!("Keeps a paused conversation ready for up to 2 hours; uses a little quota, never when your limits are high or unknown"), when: AT_ONCE, feature: Feature::Warming },
+    Entry { id: CODING, group: CODING_GROUP, name: shown!("Coding"), description: shown!("Rules for coding work, chosen one by one"), when: NEW_ONLY, feature: Feature::Coding },
 ];
 
 #[derive(Debug, Serialize, ToSchema)]
@@ -69,6 +71,8 @@ pub struct OptionView {
     pub shown: bool,
     /// Why it cannot run here.
     pub unavailable: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub unavailable_said: Option<Said>,
     /// The environment setting that decides it, whatever is saved.
     pub set_by: Option<String>,
 }
@@ -102,9 +106,9 @@ fn start(config: &Config, feature: Feature) -> Start {
     }
 }
 
-fn unavailable(config: &Config, feature: Feature) -> Option<String> {
+fn unavailable(config: &Config, feature: Feature) -> Option<Said> {
     match feature {
-        Feature::Engine(kind) => profile::refusal(config, kind.id()),
+        Feature::Engine(kind) => profile::refusal_said(config, kind.id()),
         _ => None,
     }
 }
@@ -138,7 +142,8 @@ fn option_view(config: &Config, entry: &Entry, saved: Option<&OptionRow>, existi
         default: start.new,
         ticked,
         shown: saved.is_some_and(|row| row.shown),
-        unavailable,
+        unavailable: unavailable.as_ref().map(|u| u.text.clone()),
+        unavailable_said: unavailable,
         set_by: set_by.map(Into::into),
     }
 }
@@ -198,7 +203,7 @@ pub async fn view(state: &AppState) -> ServiceResult<OptionsView> {
 
 fn new_rule_view(config: &Config, rule: &Rule) -> OptionView {
     let unavailable = rules::unavailable(config, rule).map(|u| u.why);
-    OptionView { id: format!("{NEW_CODING}{}", rule.id), group: CODING_GROUP.into(), name: rule.title.clone(), description: rule.why.clone(), default: false, ticked: Some(false), shown: false, unavailable, set_by: None }
+    OptionView { id: format!("{NEW_CODING}{}", rule.id), group: CODING_GROUP.into(), name: rule.title.clone(), description: rule.why.clone(), default: false, ticked: Some(false), shown: false, unavailable, unavailable_said: None, set_by: None }
 }
 
 pub async fn save(state: &AppState, id: &str, ticked: Option<bool>) -> ServiceResult<OptionsView> {
@@ -210,7 +215,7 @@ pub async fn save(state: &AppState, id: &str, ticked: Option<bool>) -> ServiceRe
     if ticked == Some(true)
         && let Some(why) = unavailable(&state.config, entry.feature)
     {
-        return Err(ServiceError::BadRequest(why));
+        return Err(ServiceError::Told(StatusCode::BAD_REQUEST, why));
     }
     let ticked = match entry.feature {
         Feature::Coding => {

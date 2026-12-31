@@ -1,3 +1,6 @@
+use axum::http::StatusCode;
+use crate::util::said::shown;
+use crate::util::said::{Said, said};
 use crate::AppState;
 use crate::db::agent::AppliedRow;
 use crate::db::events as events_q;
@@ -41,6 +44,8 @@ pub struct TranscriptChangeOut {
     pub action: String,
     pub transcript_ids: Vec<i64>,
     pub summary: String,
+    #[serde(skip)]
+    pub said: Option<Said>,
     pub plan: Vec<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub hint: Option<String>,
@@ -57,7 +62,7 @@ fn group_matches(row: &TranscriptRow, group: &str) -> bool {
 
 pub async fn list(state: &AppState, topic: Option<&str>, state_filter: Option<&str>, group: Option<&str>, limit: Option<usize>) -> ServiceResult<Vec<AgentTranscript>> {
     if state_filter.is_some_and(|s| !matches!(s, "linked" | "unsorted" | "culled" | "private" | "job")) {
-        return Err(ServiceError::BadRequest("state must be one of linked, unsorted, culled, private, job".into()));
+        return Err(ServiceError::BadRequest(shown!("state must be one of linked, unsorted, culled, private, job").into()));
     }
     let topic_id = match topic {
         Some(t) => Some(resolve_topic(state, t).await?.id),
@@ -85,13 +90,13 @@ async fn with_children(state: &AppState, ids: &[i64]) -> ServiceResult<Vec<Trans
     for id in ids {
         let row = q::get(&state.pool, *id).await?.ok_or(ServiceError::NotFound)?;
         if row.parent_id.is_some() {
-            return Err(ServiceError::BadRequest("a subagent transcript follows its parent; use the parent id".into()));
+            return Err(ServiceError::BadRequest(shown!("a subagent transcript follows its parent; use the parent id").into()));
         }
         if row.origin != "terminal" {
-            return Err(ServiceError::Conflict("a Nier session belongs to its thread and is not moved".into()));
+            return Err(ServiceError::Conflict(shown!("a Nier session belongs to its thread and is not moved").into()));
         }
         if matches!(row.state.as_str(), "private" | "job") {
-            return Err(ServiceError::BadRequest(format!("a {} session is never moved", row.state)));
+            return Err(ServiceError::Told(StatusCode::BAD_REQUEST, said!("a {state} session is never moved", state = row.state)));
         }
         let children = q::children(&state.pool, row.id).await?;
         if seen.insert(row.id) {
@@ -106,13 +111,13 @@ async fn with_children(state: &AppState, ids: &[i64]) -> ServiceResult<Vec<Trans
     Ok(out)
 }
 
-fn out(dry_run: bool, id: Option<i64>, changed: bool, action: &str, ids: Vec<i64>, summary: String, plan: Vec<String>) -> TranscriptChangeOut {
+fn out(dry_run: bool, id: Option<i64>, changed: bool, action: &str, ids: Vec<i64>, summary: Said, plan: Vec<String>) -> TranscriptChangeOut {
     let hint = match (dry_run, id) {
         (true, _) if changed => Some("nothing changed yet; send dry_run false to apply".to_string()),
         (false, Some(id)) => Some(format!("undo with POST /api/agent/undo/{id} (dry_run false to apply)")),
         _ => None,
     };
-    TranscriptChangeOut { id, dry_run, changed, action: action.into(), transcript_ids: ids, summary, plan, hint }
+    TranscriptChangeOut { id, dry_run, changed, action: action.into(), transcript_ids: ids, summary: summary.text.clone(), said: Some(summary), plan, hint }
 }
 
 async fn detach_events(state: &AppState, row: &TranscriptRow) -> ServiceResult<()> {
@@ -127,7 +132,7 @@ pub async fn attach(state: &AppState, ids: &[i64], topic_ref: &str, thread_ref: 
 
 async fn resolve_thread(state: &AppState, topic_id: i64, thread_ref: Option<&str>) -> ServiceResult<(i64, Option<String>)> {
     let Some(r) = thread_ref else {
-        let id = q::first_thread(&state.pool, topic_id).await?.ok_or_else(|| ServiceError::BadRequest("the topic has no thread".into()))?;
+        let id = q::first_thread(&state.pool, topic_id).await?.ok_or_else(|| ServiceError::BadRequest(shown!("the topic has no thread").into()))?;
         return Ok((id, None));
     };
     let threads = topics_q::threads_of_topic(&state.pool, topic_id).await?;
@@ -140,7 +145,7 @@ async fn resolve_thread(state: &AppState, topic_id: i64, thread_ref: Option<&str
     match named.as_slice() {
         [] => Err(ServiceError::NotFound),
         [t] => Ok((t.id, Some(t.title.clone()))),
-        many => Err(ServiceError::Conflict(format!("several threads are titled {r}: ids {}", many.iter().map(|t| t.id.to_string()).collect::<Vec<_>>().join(", ")))),
+        many => Err(ServiceError::Told(StatusCode::CONFLICT, said!("several threads are titled {r}: ids {ids}", r = r, ids = many.iter().map(|t| t.id.to_string()).collect::<Vec<_>>().join(", ")))),
     }
 }
 
@@ -151,9 +156,9 @@ pub async fn attach_with(state: &AppState, ids: &[i64], topic_ref: &str, thread_
     let ids: Vec<i64> = rows.iter().map(|r| r.id).collect();
     let mains = rows.iter().filter(|r| r.parent_id.is_none()).count();
     if rows.is_empty() {
-        return Ok(out(dry_run, None, false, "attach_session", ids, format!("already attached to {}", topic.name), vec![]));
+        return Ok(out(dry_run, None, false, "attach_session", ids, said!("already attached to {topic}", topic = topic.name), vec![]));
     }
-    let summary = format!("attached {mains} session(s) to {}", topic.name);
+    let summary = said!("attached {mains} session(s) to {topic}", mains = mains, topic = topic.name);
     let target = match &thread_title {
         Some(t) => format!("thread {t} of {}", topic.name),
         None => format!("the first thread of {}", topic.name),
@@ -162,7 +167,7 @@ pub async fn attach_with(state: &AppState, ids: &[i64], topic_ref: &str, thread_
     if dry_run {
         return Ok(out(true, None, true, "attach_session", ids, summary, plan));
     }
-    let paths = transcripts::private_forms(state)?;
+    let paths = transcripts::private_forms(state).await?;
     let before = Before { rows: rows.iter().map(snap).collect() };
     for r in &rows {
         detach_events(state, r).await?;
@@ -197,16 +202,16 @@ pub async fn cull(state: &AppState, id: i64, reason: &str, actor: &str, dry_run:
 pub async fn cull_many(state: &AppState, ids: &[i64], reason: &str, actor: &str, proposal_id: Option<i64>, dry_run: bool) -> ServiceResult<TranscriptChangeOut> {
     let reason = reason.trim();
     if reason.is_empty() || reason.chars().count() > REASON_MAX {
-        return Err(ServiceError::BadRequest(format!("reason must be 1 to {REASON_MAX} characters")));
+        return Err(ServiceError::Told(StatusCode::BAD_REQUEST, said!("reason must be 1 to {reason_max} characters", reason_max = REASON_MAX)));
     }
     let rows = with_children(state, ids).await?;
     let rows: Vec<TranscriptRow> = rows.into_iter().filter(|r| r.state != "culled").collect();
     let touched: Vec<i64> = rows.iter().map(|r| r.id).collect();
     if rows.is_empty() {
-        return Ok(out(dry_run, None, false, "cull_session", touched, "session is already culled".into(), vec![]));
+        return Ok(out(dry_run, None, false, "cull_session", touched, said!("session is already culled"), vec![]));
     }
     let mains = rows.iter().filter(|r| r.parent_id.is_none()).count();
-    let summary = if mains == 1 { format!("culled session {}: {reason}", rows[0].id) } else { format!("culled {mains} sessions: {reason}") };
+    let summary = if mains == 1 { said!("culled session {id}: {reason}", id = rows[0].id, reason = reason) } else { said!("culled {mains} sessions: {reason}", mains = mains, reason = reason) };
     let ids = touched;
     let plan = vec![format!("mark {} transcript row(s) culled and delete their imported events", rows.len())];
     if dry_run {
@@ -222,13 +227,13 @@ pub async fn cull_many(state: &AppState, ids: &[i64], reason: &str, actor: &str,
     Ok(out(false, Some(applied), true, "cull_session", ids, summary, plan))
 }
 
-pub async fn undo(state: &AppState, row: &AppliedRow, dry_run: bool, changes: &mut Vec<String>) -> ServiceResult<()> {
+pub async fn undo(state: &AppState, row: &AppliedRow, dry_run: bool, changes: &mut Vec<Said>) -> ServiceResult<()> {
     let before: Before = serde_json::from_str(&row.before_json).map_err(|e| ServiceError::Internal(format!("applied record unreadable: {e}")))?;
     let attach = row.action == "attach_session";
     if !attach {
         for s in &before.rows {
             if q::raw_deleted(&state.pool, s.id).await? {
-                return Err(ServiceError::Conflict("undo refused: the raw files of a culled session were deleted after 30 days; the session cannot come back".into()));
+                return Err(ServiceError::Conflict(shown!("undo refused: the raw files of a culled session were deleted after 30 days; the session cannot come back").into()));
             }
         }
     }
@@ -236,13 +241,13 @@ pub async fn undo(state: &AppState, row: &AppliedRow, dry_run: bool, changes: &m
         let cur = q::get(&state.pool, s.id).await?.ok_or(ServiceError::NotFound)?;
         let still = if attach { cur.state == "linked" && cur.topic_id == row.topic_id } else { cur.state == "culled" };
         if !still {
-            return Err(ServiceError::Conflict("a session was moved or changed since; undo refused".into()));
+            return Err(ServiceError::Conflict(shown!("a session was moved or changed since; undo refused").into()));
         }
     }
     if attach {
-        changes.push(format!("detach {} transcript row(s), delete their imported events, restore their earlier state", before.rows.len()));
+        changes.push(said!("detach {n} transcript row(s), delete their imported events, restore their earlier state", n = before.rows.len()));
     } else {
-        changes.push(format!("restore {} culled transcript row(s) to their earlier state", before.rows.len()));
+        changes.push(said!("restore {n} culled transcript row(s) to their earlier state", n = before.rows.len()));
     }
     if dry_run {
         return Ok(());
@@ -279,8 +284,8 @@ mod tests {
 
     #[test]
     fn outputs_carry_the_undo_hint_only_when_applied() {
-        assert!(out(false, Some(3), true, "attach_session", vec![1], "s".into(), vec![]).hint.unwrap().contains("/undo/3"));
-        assert!(out(true, None, true, "attach_session", vec![1], "s".into(), vec![]).hint.unwrap().contains("dry_run false"));
-        assert!(out(true, None, false, "attach_session", vec![1], "s".into(), vec![]).hint.is_none());
+        assert!(out(false, Some(3), true, "attach_session", vec![1], Said::words("s".into()), vec![]).hint.unwrap().contains("/undo/3"));
+        assert!(out(true, None, true, "attach_session", vec![1], Said::words("s".into()), vec![]).hint.unwrap().contains("dry_run false"));
+        assert!(out(true, None, false, "attach_session", vec![1], Said::words("s".into()), vec![]).hint.is_none());
     }
 }

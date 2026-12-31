@@ -3,6 +3,8 @@ name: macos
 # By hand only until the Mac build compiles.
 on:
   workflow_dispatch:
+  push:
+    branches: ['next/mac**']
 
 concurrency:
   group: macos-${{ github.ref }}
@@ -21,6 +23,8 @@ defaults:
 
 jobs:
   client:
+    needs: server
+    if: ${{ !cancelled() }}
     runs-on: macos-15
     steps:
       - uses: actions/checkout@v7.0.1
@@ -45,14 +49,20 @@ jobs:
           path: ci-logs
 
   desktop:
+    needs: tests
+    if: ${{ !cancelled() }}
     runs-on: macos-15
     steps:
       - uses: actions/checkout@v7.0.1
+        with:
+          fetch-depth: 0
       - name: Rust toolchain
         run: rustup toolchain install stable --profile minimal && rustup default stable
       - uses: Swatinem/rust-cache@v2.9.3
         with:
-          workspaces: client/src-tauri -> target
+          workspaces: |
+            client/src-tauri -> target
+            . -> target
           cache-on-failure: true
       - uses: actions/setup-node@v7.1.0
         with:
@@ -64,7 +74,39 @@ jobs:
         run: '& "$env:GITHUB_WORKSPACE/.github/ci/run.ps1" -Name desktop-install -Log "$env:GITHUB_WORKSPACE/ci-logs/desktop-install.log" -- npm ci'
       - name: Build
         working-directory: client
-        run: '& "$env:GITHUB_WORKSPACE/.github/ci/run.ps1" -Name desktop-build -Log "$env:GITHUB_WORKSPACE/ci-logs/desktop-build.log" -- npm run tauri build -- --no-bundle'
+        run: '& "$env:GITHUB_WORKSPACE/.github/ci/run.ps1" -Name desktop-build -Log "$env:GITHUB_WORKSPACE/ci-logs/desktop-build.log" -- npm run tauri build -- --bundles app'
+      - name: tmux
+        run: brew install tmux
+      - name: Build the server the window talks to
+        run: '& "$env:GITHUB_WORKSPACE/.github/ci/run.ps1" -Name desktop-server -Log "$env:GITHUB_WORKSPACE/ci-logs/desktop-server.log" -- cargo build -p nier'
+      - name: The application is signed, starts against its server and shows its window
+        run: |
+          $seen = [Collections.Generic.List[string]]::new()
+          function note($line) { Write-Host $line; $seen.Add($line) }
+          $failed = $false
+          New-Item -ItemType Directory -Force ci-logs | Out-Null
+          $app = "client/src-tauri/target/release/bundle/macos/Nier.app"
+          codesign --verify --deep --strict --verbose=2 $app
+          if ($LASTEXITCODE) { note "signature: refused"; $failed = $true } else { note "signature: verified" }
+          $server = Start-Process target/debug/nier -ArgumentList serve -PassThru -RedirectStandardOutput "$env:RUNNER_TEMP/serve.log" -RedirectStandardError "$env:RUNNER_TEMP/serve-errors.log"
+          $health = $null
+          foreach ($i in 1..60) {
+            try { $health = Invoke-RestMethod http://127.0.0.1:7340/api/health -TimeoutSec 2 -SkipHttpErrorCheck; break } catch { Start-Sleep -Seconds 1 }
+          }
+          if ($health) { note "server: ok=$($health.ok) phase=$($health.phase) build=$($health.build)" } else { note "server: no answer on 127.0.0.1:7340"; $failed = $true }
+          open -n $app
+          Start-Sleep -Seconds 20
+          screencapture -x ci-logs/nier-window.png
+          swift .github/ci/mac-window.swift ci-logs/nier-window.png | ForEach-Object { note $_ }
+          pgrep -x nier-client
+          if ($LASTEXITCODE) { note "application: not running after 20 s"; $failed = $true } else { note "application: running after 20 s"; pkill -x nier-client }
+          Stop-Process -Id $server.Id
+          Write-Host "::notice title=What the desktop job saw::$(($seen -replace '%', '%25') -join '%0A')"
+          if ($failed) { exit 1 }
+      - name: The release installs, updates and uninstalls
+        if: ${{ !cancelled() }}
+        shell: bash
+        run: bash .github/ci/mac-install.sh 2>&1 | tee ci-logs/install.log
       - uses: actions/upload-artifact@v7.0.2
         if: ${{ !cancelled() }}
         with:
@@ -72,6 +114,8 @@ jobs:
           path: ci-logs
 
   server:
+    needs: desktop
+    if: ${{ !cancelled() }}
     runs-on: macos-15
     steps:
       - uses: actions/checkout@v7.0.1
@@ -107,6 +151,62 @@ jobs:
         run: brew install tmux
       - name: Test
         run: '& "$env:GITHUB_WORKSPACE/.github/ci/run.ps1" -Name tests -Log "$env:GITHUB_WORKSPACE/ci-logs/tests.log" -- cargo test -p nier --no-fail-fast'
+      - name: Peer check with a real tmux
+        if: ${{ !cancelled() }}
+        run: |
+          $env:TMUX_TMPDIR = (New-Item -ItemType Directory -Force "$env:RUNNER_TEMP/nier-tmux").FullName
+          & "$env:GITHUB_WORKSPACE/.github/ci/run.ps1" -Name peer-live -Log "$env:GITHUB_WORKSPACE/ci-logs/peer-live.log" -- cargo test -p nier --test peer_live '--' --ignored --nocapture
+      - name: A real tmux, and an Antigravity start that ends with its session
+        if: ${{ !cancelled() }}
+        run: |
+          $env:TMUX_TMPDIR = (New-Item -ItemType Directory -Force "$env:RUNNER_TEMP/nier-tmux-live").FullName
+          & "$env:GITHUB_WORKSPACE/.github/ci/run.ps1" -Name tmux-live -Log "$env:GITHUB_WORKSPACE/ci-logs/tmux-live.log" -- cargo test -p nier --test tmux_live '--' --ignored --nocapture --test-threads=1
+      - name: Folder in use, with the time of each lookup
+        if: ${{ !cancelled() }}
+        run: '& "$env:GITHUB_WORKSPACE/.github/ci/run.ps1" -Name proc-use -Log "$env:GITHUB_WORKSPACE/ci-logs/proc-use.log" -- cargo test -p nier --test proc_use ''--'' --nocapture'
+      - name: Proofs of processes and scripts
+        if: ${{ !cancelled() }}
+        run: '& "$env:GITHUB_WORKSPACE/.github/ci/run.ps1" -Name mac-platform -Log "$env:GITHUB_WORKSPACE/ci-logs/mac-platform.log" -- cargo test -p nier --lib ''--'' platform::macos services::peer::macos --nocapture'
+      - name: Proof that a folder a cargo uses is kept
+        if: ${{ !cancelled() }}
+        env:
+          TMPDIR: ${{ runner.temp }}
+        run: '& "$env:GITHUB_WORKSPACE/.github/ci/run.ps1" -Name mac-sweep -Log "$env:GITHUB_WORKSPACE/ci-logs/mac-sweep.log" -- cargo test -p nier --test scratch_sweep an_idle_target ''--'' --nocapture'
+      - name: Proof of the launchd service
+        if: ${{ !cancelled() }}
+        run: '& "$env:GITHUB_WORKSPACE/.github/ci/run.ps1" -Name mac-service -Log "$env:GITHUB_WORKSPACE/ci-logs/mac-service.log" -- cargo test -p nier --test service_macos ''--'' --nocapture'
+      - name: Proof of the setup
+        if: ${{ !cancelled() }}
+        run: '& "$env:GITHUB_WORKSPACE/.github/ci/run.ps1" -Name mac-setup -Log "$env:GITHUB_WORKSPACE/ci-logs/mac-setup.log" -- cargo test -p nier --test setup_macos ''--'' --nocapture'
+      - name: What this run proved
+        if: ${{ !cancelled() }}
+        run: |
+          $seen = @(Get-ChildItem ci-logs/*.log | Select-String -Pattern 'proved: (.+)$' | ForEach-Object { $_.Matches[0].Groups[1].Value })
+          $wanted = @(
+            '2 own process listed'
+            '2 child start time and parent'
+            '2 child arguments and environment read'
+            '2 parent of a process of root'
+            '2 session token of a child read'
+            '3 peer check'
+            '4 Cwd'
+            '4 OpenFile'
+            '4 Exe'
+            '4 Map'
+            '5 cargo stand-in'
+            '6 administrator script compiles'
+            '6 script paths with spaces, quotes and accents'
+            '6 closed or broken window'
+            '7 service'
+            '8 setup'
+          )
+          $lines = foreach ($w in $wanted) {
+            $found = @($seen | Where-Object { $_.StartsWith($w) })
+            if ($found) { "yes  $($found[0])" } else { "NO   $w" }
+          }
+          $lines | ForEach-Object { Write-Host $_ }
+          Write-Host "::notice title=What this Mac run proved::$($lines -join '%0A')"
+          if ($lines -match '^NO ') { exit 1 }
       - uses: actions/upload-artifact@v7.0.2
         if: ${{ !cancelled() }}
         with:

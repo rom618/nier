@@ -1,3 +1,6 @@
+use axum::http::StatusCode;
+use crate::util::said::said;
+use crate::util::said::shown;
 use crate::AppState;
 pub use crate::services::message::{BLOCKED, NATIVE, check_message, is_blocked, is_native, parse};
 use crate::db::topics as topics_q;
@@ -109,10 +112,10 @@ fn tokens_note(by_model: &[(String, i64)], cache_read: i64) -> String {
 pub async fn run(state: &AppState, thread_id: i64, name: &str, arg: Option<&str>) -> ServiceResult<CommandOut> {
     topics_q::get_thread(&state.pool, thread_id).await?.ok_or(ServiceError::NotFound)?;
     if is_blocked(name) {
-        return Err(ServiceError::BadRequest(format!("/{name} is not available in Nier: it opens a Claude Code dialog Nier cannot show")));
+        return Err(ServiceError::Told(StatusCode::BAD_REQUEST, said!("/{name} is not available in Nier: it opens a Claude Code dialog Nier cannot show", name = name)));
     }
     if matches!(name, "compact" | "clear") && crate::services::pending_overtake::agent_waits(state, thread_id).await? {
-        return Err(ServiceError::Conflict("answer or close the form first".into()));
+        return Err(ServiceError::Conflict(shown!("answer or close the form first").into()));
     }
     match name {
         "compact" => {
@@ -126,8 +129,8 @@ pub async fn run(state: &AppState, thread_id: i64, name: &str, arg: Option<&str>
         "status" => Ok(CommandOut { done: true, note: Some(status_note(state, thread_id).await?) }),
         "cost" => Ok(CommandOut { done: true, note: Some(cost_note(state, thread_id).await?) }),
         "auto-items" => Ok(CommandOut { done: true, note: Some(crate::services::auto_items::set(state, thread_id, arg.unwrap_or("")).await?) }),
-        other if is_native(other) => Err(ServiceError::BadRequest(format!("/{other} is handled by the app, not by the server"))),
-        other => Err(ServiceError::BadRequest(format!("/{other} is not a Nier command; send it as a message"))),
+        other if is_native(other) => Err(ServiceError::Told(StatusCode::BAD_REQUEST, said!("/{other} is handled by the app, not by the server", other = other))),
+        other => Err(ServiceError::Told(StatusCode::BAD_REQUEST, said!("/{other} is not a Nier command; send it as a message", other = other))),
     }
 }
 
@@ -157,7 +160,7 @@ mod tests {
     #[test]
     fn memory_is_refused_with_its_reason() {
         let e = check_message("/memory").unwrap_err();
-        assert!(matches!(e, ServiceError::BadRequest(ref m) if m.contains("/memory is not available in Nier") && m.contains("dialog")), "{e}");
+        assert!(e.status() == 400 && e.to_string().contains("/memory is not available in Nier") && e.to_string().contains("dialog"), "{e}");
     }
 
     #[test]
@@ -171,7 +174,7 @@ mod tests {
     #[test]
     fn compact_text_cannot_be_sent_as_a_message() {
         let e = check_message("/compact keep it short").unwrap_err();
-        assert!(matches!(e, ServiceError::BadRequest(ref m) if m == "/compact is a Nier command"), "{e}");
+        assert!(e.status() == 400 && e.to_string() == "/compact is a Nier command", "{e}");
         assert!(check_message("  /clear").is_err());
     }
 

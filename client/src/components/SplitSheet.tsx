@@ -4,6 +4,7 @@ import { type SplitForm, movableThreads, splitParts, splitReady } from "../logic
 import { runSplit, setModal } from "../store/actions";
 import { useStore } from "../store/store";
 import { Btn, Modal } from "./Primitives";
+import { t, told } from "../lang";
 
 export function SplitSheet() {
   const sp = useStore((s) => s.split);
@@ -28,38 +29,38 @@ export function SplitSheet() {
     <Modal id="split" onClose={() => setModal(null)}>
       <div className="mbox">
         <div className="swg" style={{ padding: "var(--space-4) var(--space-5) 0" }}>
-          Split {topic.name} into a new topic
+          {t("Split {name} into a new topic", { name: topic.name })}
         </div>
         <div className="rwc" id="splitc">
           <label className="spf">
-            <span>Name</span>
+            <span>{t("Name")}</span>
             <input id="splitName" value={form.name} autoFocus autoComplete="off" onChange={(e) => edit({ name: e.target.value })} />
           </label>
           <label className="spf">
-            <span>Goal</span>
-            <input id="splitGoal" value={form.goal} placeholder="optional" autoComplete="off" onChange={(e) => edit({ goal: e.target.value })} />
+            <span>{t("Goal")}</span>
+            <input id="splitGoal" value={form.goal} placeholder={t("optional")} autoComplete="off" onChange={(e) => edit({ goal: e.target.value })} />
           </label>
           {sp.range && (
-            <label className="spc" title="This message and every later one of the thread become the first thread of the new topic">
+            <label className="spc" title={t("This message and every later one of the thread become the first thread of the new topic")}>
               <input type="checkbox" id="splitRange" checked={form.range !== null} onChange={(e) => edit({ range: e.target.checked ? { thread_id: sp.range!.thread_id, from_event: sp.range!.from_event } : null })} />
               <span>
-                From "{sp.range.label}" to the end of {rangeThread?.title ?? "this thread"}
+                {t('From "{label}" to the end of {title}', { label: sp.range.label, title: rangeThread?.title ?? t("this thread") })}
               </span>
             </label>
           )}
-          {threads.length > 0 && <div className="spl">Whole threads to move</div>}
-          {threads.map((t) => (
-            <label key={t.id} className="spc">
-              <input type="checkbox" data-thread={t.id} checked={form.threads.includes(t.id)} onChange={(e) => edit({ threads: e.target.checked ? [...form.threads, t.id] : form.threads.filter((x) => x !== t.id) })} />
-              <span>{t.title}</span>
+          {threads.length > 0 && <div className="spl">{t("Whole threads to move")}</div>}
+          {threads.map((th) => (
+            <label key={th.id} className="spc">
+              <input type="checkbox" data-thread={th.id} checked={form.threads.includes(th.id)} onChange={(e) => edit({ threads: e.target.checked ? [...form.threads, th.id] : form.threads.filter((x) => x !== th.id) })} />
+              <span>{th.title}</span>
             </label>
           ))}
           {out && (
             <>
-              <p id="splitSummary">{out.summary}</p>
+              <p id="splitSummary">{told(out.said, out.summary)}</p>
               <ul className="mvplan">
                 {out.plan.map((l, i) => (
-                  <li key={i}>{l}</li>
+                  <li key={i}>{told(out.plan_said?.[i], l)}</li>
                 ))}
               </ul>
             </>
@@ -67,15 +68,15 @@ export function SplitSheet() {
           <div className="rwb">
             {out ? (
               <Btn variant="primary" id="splitApply" loading={busy} onClick={() => void go(false)}>
-                Split
+                {t("Split")}
               </Btn>
             ) : (
               <Btn variant="primary" id="splitPreview" loading={busy} disabled={!splitReady(form)} onClick={() => void go(true)}>
-                Preview
+                {t("Preview")}
               </Btn>
             )}
             <Btn id="splitCancel" onClick={() => setModal(null)}>
-              Never mind
+              {t("Never mind")}
             </Btn>
           </div>
         </div>

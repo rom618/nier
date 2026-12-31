@@ -131,3 +131,32 @@ async fn the_main_file_of_a_nier_session_gives_no_row_while_its_sub_agent_does()
     assert_eq!(kept(&env, "mine", "").await, (0, 0));
     assert_eq!(kept(&env, "mine", "a1").await, (1, 6));
 }
+
+#[tokio::test]
+async fn an_answer_a_plugin_wrote_is_no_part_of_claudes_meter_and_has_its_own_group() {
+    let env = common::env_with(|c| c.usage = nier::config::UsageConfig::None).await;
+    let now = nier::db::now_ms();
+    let thread = env.new_thread("garden").await;
+    let folder = env.topic_folder("garden").await;
+    for (agent, id, output) in [("hooked", "msg_hook_1", 5), ("plain", "msg_1", 7)] {
+        let path = file(&env, "term", agent);
+        let answered = answer(&folder.to_string_lossy(), id, output).replace(&chrono(), &time_of(&env, now).await);
+        append(&path, &answered);
+        std::fs::write(path.with_extension("meta.json"), json!({"agentType": "x:large"}).to_string()).unwrap();
+    }
+    scan(&env).await;
+    let models: Vec<(String, String)> = sqlx::query_as("SELECT x.agent_id, f.model FROM file_usage f JOIN transcripts x ON x.id = f.transcript_id ORDER BY x.agent_id").fetch_all(&env.state.pool).await.unwrap();
+    assert_eq!(models, [("hooked".into(), "plugin:large".into()), ("plain".into(), "claude-opus-5-5".into())]);
+    let shared = nier::db::usage_slices::since(&env.state.pool, "claude-code", 0, false).await.unwrap();
+    assert_eq!(shared.iter().map(|r| (r.model.as_str(), r.output)).collect::<Vec<_>>(), [("claude-opus-5-5", 7)]);
+    sqlx::query("UPDATE transcripts SET origin = 'nier', state = 'linked', thread_id = ?, topic_id = (SELECT topic_id FROM threads WHERE id = ?)").bind(thread).bind(thread).execute(&env.state.pool).await.unwrap();
+    let (s, v) = env.call("GET", "/api/stats", None).await;
+    assert_eq!(s, 200, "{v}");
+    let groups: Vec<_> = v["page"]["groups"].as_array().unwrap().iter().map(|g| (g["key"].as_str().unwrap(), g["label"].as_str().unwrap(), g["topics"][0]["models"][0]["model"].as_str().unwrap())).collect();
+    assert_eq!(groups, [("claude", "Claude", "opus"), ("plugin", "Plug-in agents", "large")]);
+}
+
+/// The UTC time of `ms`, as a session file writes it.
+async fn time_of(env: &common::Env, ms: i64) -> String {
+    sqlx::query_scalar("SELECT strftime('%Y-%m-%dT%H:%M:%SZ', ? / 1000, 'unixepoch')").bind(ms).fetch_one(&env.state.pool).await.unwrap()
+}

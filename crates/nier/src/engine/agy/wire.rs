@@ -1,6 +1,6 @@
 use crate::util::sync::lock;
 use crate::engine::parse::LineParser;
-use crate::engine::{EngineEvent, EngineEventKind};
+use crate::engine::{EngineEvent, EngineEventKind, FailKind};
 use serde_json::{Value, json};
 use std::collections::{HashMap, HashSet};
 use std::sync::{Arc, Mutex};
@@ -10,6 +10,8 @@ pub const PROMPT: &str = "session/prompt";
 pub const COMPACT: &str = "session/prompt:compact";
 pub const PERMISSION: &str = "session/request_permission";
 pub const METHOD_NOT_FOUND: i64 = -32601;
+/// What agy's error says without an account.
+pub const SIGNED_OUT: &str = "Authentication required";
 
 #[derive(Clone, Default)]
 pub struct Link {
@@ -203,7 +205,15 @@ impl Parser {
                 out.extend(self.flush("end_turn"));
                 *lock(&self.link.running) = false;
             }
-            out.push(ev(Some(format!("agy:{}:rpc:{id}", self.scope)), EngineEventKind::Notice { text: format!("Antigravity refused {label}: {}", text(error, "message")) }));
+            let message = text(error, "message");
+            let said = format!("Antigravity refused {label}: {message}");
+            let kind = if prompt {
+                let kind = if message.contains(SIGNED_OUT) { FailKind::SignedOut } else { FailKind::Other };
+                EngineEventKind::Failed { kind, text: said }
+            } else {
+                EngineEventKind::Notice { text: said }
+            };
+            out.push(ev(Some(format!("agy:{}:rpc:{id}", self.scope)), kind));
             if prompt {
                 out.push(ev(None, EngineEventKind::TurnEnd));
             }
@@ -518,7 +528,7 @@ mod tests {
     }
 
     #[test]
-    fn an_error_answer_to_a_prompt_is_a_notice_and_a_turn_end_and_other_errors_only_a_notice() {
+    fn an_error_answer_to_a_prompt_is_a_failure_and_a_turn_end_and_other_errors_only_a_notice() {
         let (mut p, link) = parser();
         link.methods.lock().unwrap().insert(5, PROMPT.into());
         link.methods.lock().unwrap().insert(6, "the model gemini-x".into());
@@ -526,11 +536,15 @@ mod tests {
         feed(&mut p, chunk("step-1", "partial"));
         let e = feed(&mut p, json!({"id": 5, "error": {"code": -32000, "message": "quota"}}));
         assert!(matches!(&e[0].kind, EngineEventKind::AssistantText { .. }));
-        assert_eq!(e[1].kind, EngineEventKind::Notice { text: "Antigravity refused the prompt: quota".into() });
+        assert_eq!(e[1].kind, EngineEventKind::Failed { kind: FailKind::Other, text: "Antigravity refused the prompt: quota".into() });
+        assert!(e[1].uuid.is_some(), "a failure without uuid is not stored");
         assert_eq!(e[2].kind, EngineEventKind::TurnEnd);
         assert!(!*link.running.lock().unwrap());
         let other = feed(&mut p, json!({"id": 6, "error": {"code": 1, "message": "no"}}));
         assert_eq!(kinds(&other), vec![&EngineEventKind::Notice { text: "Antigravity refused the model gemini-x: no".into() }]);
+        link.methods.lock().unwrap().insert(7, PROMPT.into());
+        let out = feed(&mut p, json!({"id": 7, "error": {"code": -32000, "message": "Authentication required"}}));
+        assert_eq!(out[0].kind, EngineEventKind::Failed { kind: FailKind::SignedOut, text: "Antigravity refused the prompt: Authentication required".into() });
     }
 
     #[test]

@@ -26,6 +26,8 @@ const COMPUTER: &[(&str, &str)] = &[
     ("GET", "/api/plan-prices"),
     ("PUT", "/api/plan-prices/{engine}"),
     ("PUT", "/api/rules/{id}"),
+    ("POST", "/api/rules/repo"),
+    ("DELETE", "/api/rules/repo"),
     ("POST", "/api/reader/{repo}/refresh"),
     ("POST", "/api/threads/{id}/background"),
     ("POST", "/api/subagents/{id}/stop"),
@@ -58,6 +60,17 @@ const COMPUTER: &[(&str, &str)] = &[
     ("POST", "/api/sort/weekly"),
     ("POST", "/api/dev/root-test"),
     ("POST", "/api/slots/{n}/pin"),
+    ("POST", "/api/threads/{id}/listeners"),
+    ("PUT", "/api/listeners/{id}"),
+    ("DELETE", "/api/listeners/{id}"),
+    ("POST", "/api/listeners/{id}/state"),
+    ("POST", "/api/listeners/{id}/check"),
+    ("GET", "/api/listeners/{id}/secret"),
+    ("POST", "/api/listeners/{id}/secret"),
+    ("PUT", "/api/listeners/{id}/secret"),
+    ("GET", "/api/hook-address"),
+    ("PUT", "/api/hook-address"),
+    ("DELETE", "/api/hook-address"),
 ];
 
 const PHONE_WRITES: &[(&str, &str)] = &[
@@ -67,6 +80,8 @@ const PHONE_WRITES: &[(&str, &str)] = &[
     ("POST", "/api/topics/{id}/folder/preview"),
     ("PUT", "/api/topics/{id}/folder/in/{name}"),
     ("PUT", "/api/slots"),
+    ("POST", "/api/update-prompts/{id}/answer"),
+    ("POST", "/api/update-prompts/{id}/undo"),
     ("POST", "/api/items/{id}/answer"),
     ("POST", "/api/items/{id}/undo"),
     ("POST", "/api/items/{id}/dismiss"),
@@ -321,8 +336,10 @@ async fn a_phone_changes_nothing_that_stays() {
     let question = json!({"verb": "scratch-worktree", "path": "/nowhere", "head": "a", "branch": "b", "fingerprint": "c"});
     let worktree = item(&env, NewItem { body: Some(question.to_string()), ..card("decision") }).await;
     refused(&env, &cookie, "POST", &format!("/api/items/{worktree}/answer"), json!({"choice": "remove"})).await;
+    let listener = item(&env, NewItem { body: Some(json!({"verb": "propose-listener", "data": {}}).to_string()), ..card("proposal") }).await;
+    refused(&env, &cookie, "POST", &format!("/api/items/{listener}/answer"), json!({"choice": "accept"})).await;
     let open: i64 = sqlx::query_scalar("SELECT count(*) FROM items WHERE state = 'open'").fetch_one(&env.state.pool).await.unwrap();
-    assert_eq!(open, 2);
+    assert_eq!(open, 3);
 
     assert_eq!(as_phone(&env, &cookie, "POST", &format!("/api/items/{worktree}/answer"), json!({"choice": "keep"})).await.0, 200);
     assert_eq!(as_phone(&env, &cookie, "POST", &format!("/api/items/{proposal}/dismiss"), json!({})).await.0, 200);
@@ -369,6 +386,7 @@ async fn a_phone_accepts_refuses_and_undoes_proposals_as_the_computer_does() {
 const KEYS: &str = "x\u{1b}[201~\u{1b}[Z";
 
 const NO_TEXT: &[(&str, &str)] = &[
+    ("POST", "/api/update-prompts/{id}/undo"),
     ("POST", "/api/topics/{id}/items/send"),
     ("PUT", "/api/slots"),
     ("POST", "/api/items/{id}/undo"),
@@ -410,6 +428,7 @@ async fn no_text_field_of_a_route_a_phone_writes_takes_a_control_key() {
         (("PUT", "/api/topics/{id}/folder/in/{name}"), format!("/api/topics/{job}/folder/in/x%1B%5BZ.txt"), json!("x"), 403),
         (("POST", "/api/threads/{id}/messages"), format!("/api/threads/{thread}/messages"), json!({"text": KEYS}), 403),
         (("POST", "/api/threads/{id}/btw"), format!("/api/threads/{thread}/btw"), json!({"question": KEYS}), 403),
+        (("POST", "/api/update-prompts/{id}/answer"), "/api/update-prompts/none/answer".to_string(), json!({"choice": "accept", "words": KEYS}), 403),
     ];
     for body in [json!({"action": KEYS}), json!({"action": "rename", "target": KEYS})] {
         fields.push((("POST", "/api/sort/proposals/{id}/accept"), "/api/sort/proposals/999/accept".to_string(), body, 403));

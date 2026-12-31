@@ -1,5 +1,6 @@
 mod auto_scan;
 mod discover;
+mod folders;
 mod sub;
 mod usage;
 
@@ -20,6 +21,7 @@ pub use discover::discover;
 use discover::read_head;
 use sub::process_sub;
 pub use auto_scan::{scan_if_enabled, spawn_scanner};
+pub use folders::{Folders, topic_for_cwd};
 use utoipa::ToSchema;
 
 pub const SETTLE_MS: i64 = 10 * 60 * 1000;
@@ -54,13 +56,6 @@ pub struct Analysis {
     pub first_user: Vec<String>,
     pub title: Option<String>,
     pub first_user_internal: bool,
-}
-
-#[derive(Clone, Debug, Default)]
-pub struct Folders {
-    pub entries: Vec<(String, i64)>,
-    pub legacy: String,
-    pub general: Option<i64>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -135,9 +130,9 @@ pub use crate::util::text::clip_chars;
 
 pub use crate::services::redact::load_private_paths;
 
-pub fn private_forms(state: &AppState) -> ServiceResult<Vec<String>> {
-    let home = home_dir();
-    Ok(redact::forms(&load_private_paths(&state.config.private_paths_file, &home)?, &home))
+pub async fn private_forms(state: &AppState) -> ServiceResult<Vec<String>> {
+    let (home, file) = (home_dir(), &state.config.private_paths_file);
+    Ok(redact::forms_here(file, load_private_paths(file, &home)?, &home).await)
 }
 
 fn home_dir() -> PathBuf {
@@ -214,23 +209,6 @@ pub fn analyze_from(path: &Path, engine: &str, private: &[String], from: u64) ->
 
 pub fn in_job(cwd: &str) -> bool {
     Path::new(cwd).ancestors().any(|a| a.join(".job").exists())
-}
-
-pub fn topic_for_cwd(cwd: &str, f: &Folders) -> Option<i64> {
-    let slashed = |p: &str| crate::platform::dirs::slashed(Path::new(p)).trim_end_matches('/').to_string();
-    let (cwd, legacy) = (slashed(cwd), slashed(&f.legacy));
-    let best = f
-        .entries
-        .iter()
-        .filter_map(|(p, id)| {
-            let p = slashed(p);
-            (!p.is_empty() && (cwd == p || cwd.starts_with(&format!("{p}/")))).then_some((p.len(), *id))
-        })
-        .max_by_key(|(len, _)| *len);
-    if let Some((_, id)) = best {
-        return Some(id);
-    }
-    (!legacy.is_empty() && cwd == legacy).then_some(f.general).flatten()
 }
 
 pub fn cull_reason(a: &Analysis, bytes: i64) -> Option<&'static str> {
@@ -695,12 +673,12 @@ pub async fn import(state: &AppState, row: &TranscriptRow, now: i64, paths: &[St
 }
 
 pub async fn scan(state: &AppState, dry_run: bool) -> ServiceResult<ScanReport> {
-    let private = private_forms(state)?;
+    let private = private_forms(state).await?;
     let _guard = SCAN_LOCK.lock().await;
     let now = now_ms();
     let cfg = state.config.clone();
     let found = tokio::task::spawn_blocking(move || discover(&cfg)).await.map_err(|e| ServiceError::Internal(e.to_string()))?;
-    let folders = Folders { entries: q::folder_map(&state.pool).await?, legacy: state.config.legacy_issues_dir.as_deref().map(|p| p.to_string_lossy().into_owned()).unwrap_or_default(), general: crate::db::topics::general_topic(&state.pool).await?.map(|t| t.id) };
+    let folders = Folders { legacy: state.config.legacy_issues_dir.as_deref().map(|p| crate::platform::real_path(p).to_string_lossy().into_owned()).unwrap_or_default(), general: crate::db::topics::general_topic(&state.pool).await?.map(|t| t.id), ..Folders::of_topics(&state.pool).await? };
     let mirrors = load_mirror_paths(&state.config.mirrors_file);
     let env = Env { private, folders, mirrors, now, apply: !dry_run, seen: std::sync::Mutex::new(Vec::new()) };
     let mut report = ScanReport { dry_run, found: found.len() as i64, ..ScanReport::default() };

@@ -1,3 +1,4 @@
+use crate::util::said::shown;
 use crate::services::model::turn::is_shell;
 use serde_json::Value;
 
@@ -114,9 +115,9 @@ pub fn sent_without_waiting(mut body: Value) -> Value {
 pub const PLAN_TOOL: &str = "ExitPlanMode";
 
 pub const PLAN_CHOICES: [(&str, &str, u8); 3] = [
-    ("accept_edits", "Yes, and use auto mode", 1),
-    ("manual", "Yes, manually approve edits", 2),
-    ("keep_planning", "Tell Claude what to change", 3),
+    ("accept_edits", shown!("Yes, and use auto mode"), 1),
+    ("manual", shown!("Yes, manually approve edits"), 2),
+    ("keep_planning", shown!("Tell Claude what to change"), 3),
 ];
 
 pub fn is_plan(payload: &Value) -> bool {

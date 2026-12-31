@@ -1,3 +1,6 @@
+use axum::http::StatusCode;
+use crate::util::said::shown;
+use crate::util::said::{Said, said};
 use crate::AppState;
 use crate::db::items::ItemRow;
 use crate::db::topics as tq;
@@ -14,6 +17,8 @@ use utoipa::ToSchema;
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize, ToSchema)]
 pub struct ApplyOut {
     pub summary: String,
+    #[serde(skip)]
+    pub said: Option<Said>,
     pub name: Option<String>,
     pub topic_id: Option<i64>,
     pub thread_id: Option<i64>,
@@ -26,6 +31,12 @@ fn parsed(item: &ItemRow) -> Option<(String, Value)> {
     let body: Value = serde_json::from_str(item.body.as_deref()?).ok()?;
     let verb = body.get("verb")?.as_str()?.to_string();
     Some((verb, body.get("data").cloned().unwrap_or(Value::Null)))
+}
+
+impl ApplyOut {
+    fn of(summary: Said) -> ApplyOut {
+        ApplyOut { summary: summary.text.clone(), said: Some(summary), ..Default::default() }
+    }
 }
 
 pub fn applies(item: &ItemRow) -> bool {
@@ -53,7 +64,7 @@ fn kind_of(data: &Value) -> ServiceResult<TopicKind> {
 }
 
 fn parts_of(data: &Value) -> ServiceResult<Vec<SplitPart>> {
-    let list = data.get("parts").and_then(Value::as_array).ok_or_else(|| ServiceError::BadRequest("the proposal has no parts".into()))?;
+    let list = data.get("parts").and_then(Value::as_array).ok_or_else(|| ServiceError::BadRequest(shown!("the proposal has no parts").into()))?;
     let mut out = Vec::new();
     for p in list {
         let part = match p {
@@ -64,14 +75,14 @@ fn parts_of(data: &Value) -> ServiceResult<Vec<SplitPart>> {
         out.push(SplitPart { name: topics::valid_name(&part.name)?, goal: part.goal.map(|g| g.trim().to_string()).filter(|g| !g.is_empty()), ..part });
     }
     if out.is_empty() {
-        return Err(ServiceError::BadRequest("the proposal has no parts".into()));
+        return Err(ServiceError::BadRequest(shown!("the proposal has no parts").into()));
     }
     Ok(out)
 }
 
 async fn name_free(state: &AppState, name: &str) -> ServiceResult<()> {
     if tq::get_topic_by_name(&state.pool, name).await?.is_some() {
-        return Err(ServiceError::Conflict(format!("a topic named {name} exists")));
+        return Err(ServiceError::Told(StatusCode::CONFLICT, said!("a topic named {name} exists", name = name)));
     }
     Ok(())
 }
@@ -94,10 +105,10 @@ pub fn slot_of(item: &ItemRow) -> Option<i64> {
 }
 
 pub async fn apply(state: &AppState, item: &ItemRow, dry_run: bool) -> ServiceResult<ApplyOut> {
-    let (verb, data) = parsed(item).ok_or_else(|| ServiceError::BadRequest("this proposal carries nothing Nier can apply".into()))?;
+    let (verb, data) = parsed(item).ok_or_else(|| ServiceError::BadRequest(shown!("this proposal carries nothing Nier can apply").into()))?;
     let source = match item.topic_id {
         Some(t) => tq::get_topic(&state.pool, t).await?.ok_or(ServiceError::NotFound)?,
-        None => return Err(ServiceError::BadRequest("the proposal has no topic".into())),
+        None => return Err(ServiceError::BadRequest(shown!("the proposal has no topic").into())),
     };
     match verb.as_str() {
         "propose-topic" => {
@@ -105,27 +116,30 @@ pub async fn apply(state: &AppState, item: &ItemRow, dry_run: bool) -> ServiceRe
             let kind = kind_of(&data)?;
             name_free(state, &name).await?;
             if dry_run {
-                return Ok(ApplyOut { summary: format!("creates the {} topic {name}", kind.as_str()), name: Some(name), ..Default::default() });
+                let summary = said!("creates the {kind} topic {name}", kind = Said::word(kind.as_str()), name = name);
+                return Ok(ApplyOut { name: Some(name), ..ApplyOut::of(summary) });
             }
             let (topic_id, thread_id) = make_topic(state, &name, kind, text(&data, "goal")).await?;
-            Ok(ApplyOut { summary: format!("created the topic {name}"), name: Some(name), topic_id: Some(topic_id), thread_id: Some(thread_id), created: true, created_ids: vec![topic_id], applied_id: None })
+            let summary = said!("created the topic {name}", name = name);
+            Ok(ApplyOut { name: Some(name), topic_id: Some(topic_id), thread_id: Some(thread_id), created: true, created_ids: vec![topic_id], ..ApplyOut::of(summary) })
         }
         "propose-split" => {
             let parts = parts_of(&data)?;
             let first = parts[0].name.clone();
             let out = split::apply(state, source.id, parts, PERSON_ACTOR, None, dry_run).await?;
             let made = out.topics.first();
-            Ok(ApplyOut { summary: out.summary, name: Some(first), topic_id: made.map(|t| t.topic_id), thread_id: made.map(|t| t.thread_id), created: !dry_run, created_ids: out.topics.iter().map(|t| t.topic_id).collect(), applied_id: out.id })
+            Ok(ApplyOut { summary: out.summary, said: out.said, name: Some(first), topic_id: made.map(|t| t.topic_id), thread_id: made.map(|t| t.thread_id), created: !dry_run, created_ids: out.topics.iter().map(|t| t.topic_id).collect(), applied_id: out.id })
         }
+        "propose-listener" => Ok(ApplyOut { summary: crate::services::listeners::propose::apply(state, item, data, dry_run).await?, ..Default::default() }),
         "propose-thread" => {
             let title = topics::valid_name(text(&data, "title").unwrap_or(""))?;
             if tq::threads_of_topic(&state.pool, source.id).await?.iter().any(|t| t.title == title) {
-                return Err(ServiceError::Conflict(format!("{} already has a thread {title}", source.name)));
+                return Err(ServiceError::Told(StatusCode::CONFLICT, said!("{topic} already has a thread {title}", topic = source.name, title = title)));
             }
             let makes_area = source.kind == TopicKind::Task.as_str();
             if dry_run {
-                let lead = if makes_area { format!("makes {} an area and ", source.name) } else { String::new() };
-                return Ok(ApplyOut { summary: format!("{lead}adds the thread {title} to {}", source.name), name: Some(title), topic_id: Some(source.id), ..Default::default() });
+                let summary = if makes_area { said!("makes {topic} an area and adds the thread {title} to {topic}", topic = source.name, title = title) } else { said!("adds the thread {title} to {topic}", title = title, topic = source.name) };
+                return Ok(ApplyOut { name: Some(title), topic_id: Some(source.id), ..ApplyOut::of(summary) });
             }
             let mut applied_id = None;
             if makes_area {
@@ -133,12 +147,14 @@ pub async fn apply(state: &AppState, item: &ItemRow, dry_run: bool) -> ServiceRe
             }
             let view = topics::create(state, &title, TopicKind::Area, Some(source.id)).await?;
             let thread_id = view.threads.iter().find(|t| t.thread.title == title).map(|t| t.thread.id);
-            Ok(ApplyOut { summary: format!("created the thread {title}"), name: Some(title), topic_id: Some(source.id), thread_id, created: true, created_ids: thread_id.into_iter().collect(), applied_id })
+            let summary = said!("created the thread {title}", title = title);
+            Ok(ApplyOut { name: Some(title), topic_id: Some(source.id), thread_id, created: true, created_ids: thread_id.into_iter().collect(), applied_id, ..ApplyOut::of(summary) })
         }
         "propose-merge" => {
             let into = agent::resolve_topic(state, &reference(&data, "into")?).await?;
             let out = topic_change::apply(state, source.id, Change::MergeInto(into.id), PERSON_ACTOR, None, dry_run).await?;
-            Ok(ApplyOut { summary: if dry_run { format!("merges {} into {}", source.name, into.name) } else { format!("merged {} into {}", source.name, into.name) }, name: Some(into.name), topic_id: Some(into.id), applied_id: out.id, ..Default::default() })
+            let summary = if dry_run { said!("merges {from} into {into}", from = source.name, into = into.name) } else { said!("merged {from} into {into}", from = source.name, into = into.name) };
+            Ok(ApplyOut { name: Some(into.name), topic_id: Some(into.id), applied_id: out.id, ..ApplyOut::of(summary) })
         }
         "propose-kind" => {
             let kind = text(&data, "kind").unwrap_or("").to_string();
@@ -147,14 +163,15 @@ pub async fn apply(state: &AppState, item: &ItemRow, dry_run: bool) -> ServiceRe
                 None => source,
             };
             let out = topic_change::apply(state, target.id, Change::Kind(kind.clone()), PERSON_ACTOR, None, dry_run).await?;
-            let summary = if dry_run { format!("sets the kind of {} to {kind}", target.name) } else { format!("set the kind of {} to {kind}", target.name) };
-            Ok(ApplyOut { summary, name: Some(target.name.clone()), topic_id: Some(target.id), applied_id: out.id, ..Default::default() })
+            let summary = if dry_run { said!("sets the kind of {topic} to {kind}", topic = target.name, kind = Said::word(&kind)) } else { said!("set the kind of {topic} to {kind}", topic = target.name, kind = Said::word(&kind)) };
+            Ok(ApplyOut { name: Some(target.name.clone()), topic_id: Some(target.id), applied_id: out.id, ..ApplyOut::of(summary) })
         }
         "propose-move" => {
-            let thread_id = item.thread_id.ok_or_else(|| ServiceError::BadRequest("the proposal has no thread to move".into()))?;
+            let thread_id = item.thread_id.ok_or_else(|| ServiceError::BadRequest(shown!("the proposal has no thread to move").into()))?;
             let to = agent::resolve_topic(state, &reference(&data, "to")?).await?;
             let out = topic_change::apply(state, source.id, Change::MoveThread { thread_id, to_topic: to.id }, PERSON_ACTOR, None, dry_run).await?;
-            Ok(ApplyOut { summary: if dry_run { format!("moves this thread to {}", to.name) } else { format!("moved this thread to {}", to.name) }, name: Some(to.name), topic_id: Some(to.id), thread_id: Some(thread_id), applied_id: out.id, ..Default::default() })
+            let summary = if dry_run { said!("moves this thread to {topic}", topic = to.name) } else { said!("moved this thread to {topic}", topic = to.name) };
+            Ok(ApplyOut { name: Some(to.name), topic_id: Some(to.id), thread_id: Some(thread_id), applied_id: out.id, ..ApplyOut::of(summary) })
         }
         other => Err(ServiceError::BadRequest(format!("{other} is not a proposal Nier can apply"))),
     }

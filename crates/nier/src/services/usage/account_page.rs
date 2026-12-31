@@ -1,3 +1,4 @@
+use crate::util::said::shown;
 use crate::services::usage::day_points::Points;
 use crate::services::usage::{StatsAccountUse, StatsDay, StatsDayTopic, StatsGroup, StatsModel, StatsOutside, StatsPlan, StatsTopic};
 use serde_json::Value;
@@ -157,7 +158,7 @@ fn outside_of(inputs: &[AccountInput]) -> Outside {
 }
 
 fn outside_row(label: &str, hint: &str, list: &[(Option<f64>, Option<f64>)]) -> StatsOutside {
-    StatsOutside { label: label.into(), hint: hint.into(), pct: total(list.iter().map(|x| x.0)), eur: total(list.iter().map(|x| x.1)) }
+    StatsOutside { label: label.into(), hint: hint.into(), hint_said: None, pct: total(list.iter().map(|x| x.0)), eur: total(list.iter().map(|x| x.1)) }
 }
 
 fn days_of(usage: &DayUsage, inputs: &[AccountInput]) -> Vec<StatsDay> {
@@ -211,8 +212,8 @@ pub fn claude_group(inputs: Vec<AccountInput>, week_start_ms: i64, days: Option<
             Vec::new()
         } else {
             vec![
-                outside_row("Claude Code outside Nier", "Claude Code and other agents that no topic holds: terminal sessions, pi, scripts", &outside.held),
-                outside_row("Not Claude Code", "Use that did not go through the shared pool: claude.ai, the phone and desktop apps", &outside.elsewhere),
+                outside_row(shown!("Claude Code outside Nier"), shown!("Claude Code and other agents that no topic holds: terminal sessions, pi, scripts"), &outside.held),
+                outside_row(shown!("Not Claude Code"), shown!("Use that did not go through the shared pool: claude.ai, the phone and desktop apps"), &outside.elsewhere),
             ]
         },
         topics,

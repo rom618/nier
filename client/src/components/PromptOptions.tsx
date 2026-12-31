@@ -4,6 +4,7 @@ import { MdInline, onLink } from "./Md";
 import { denyPrompt, promptNote, promptSelect, promptSubmit, promptTab } from "../store/actions";
 import { scriptLabel } from "../logic/topics";
 import { FormField } from "./PromptField";
+import { t as tr } from "../lang";
 
 export const ownsField = (item: Item): boolean => (!!item.form || item.kind === "question") && choicesOf(item).some((c) => c.free);
 
@@ -61,23 +62,24 @@ export function ReviewList({ items, form }: { items: Item[]; form: FormState }) 
   return (
     <div className="rvl">
       {items.map((t, i) => {
-        const a = t.kind === "script" ? (t.run ? "running" : "not run yet") : isAnswered(t, form) ? answerText(t, form) : "not answered";
+        const none = t.kind === "script" ? !t.run : !isAnswered(t, form);
+        const a = t.kind === "script" ? (t.run ? tr("running") : tr("not run yet")) : none ? tr("not answered") : answerText(t, form);
         return (
           <button key={t.id} className={`rvr${at === i ? " cur" : ""}`} onClick={() => promptTab(i)}>
             <span className="rvq">{t.kind === "script" ? scriptLabel(t).name || t.text : t.text}</span>
-            <span className={`rva${a === "not answered" || a === "not run yet" ? " none" : ""}`}>{a}</span>
+            <span className={`rva${none ? " none" : ""}`}>{a}</span>
           </button>
         );
       })}
-      {takesNote(items) && <FormField className="pfin" label="Anything to add?" placeholder="Anything to add for the agent (optional)" value={form.note ?? ""} onText={promptNote} />}
+      {takesNote(items) && <FormField className="pfin" label={tr("Anything to add?")} placeholder={tr("Anything to add for the agent (optional)")} value={form.note ?? ""} onText={promptNote} />}
       <div className="opts rvacts">
         <button className={`opt${at === items.length ? " cur" : ""}`} data-act="review-submit" onClick={promptSubmit}>
           <span className="optn" aria-hidden="true">1</span>
-          <span className="optl">Submit answers</span>
+          <span className="optl">{tr("Submit answers")}</span>
         </button>
         <button className={`opt${at === items.length + 1 ? " cur" : ""}`} data-act="review-cancel" onClick={() => denyPrompt(true)}>
           <span className="optn" aria-hidden="true">2</span>
-          <span className="optl">Cancel</span>
+          <span className="optl">{tr("Cancel")}</span>
         </button>
       </div>
     </div>

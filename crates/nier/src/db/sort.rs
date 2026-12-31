@@ -107,14 +107,18 @@ pub async fn pending_of_run(pool: &Pool, run_id: Option<i64>) -> Result<Vec<Prop
 }
 
 pub async fn first_user_of_topic(pool: &Pool, topic_id: i64, limit: i64) -> Result<Vec<String>, DbError> {
+    let folders: Vec<String> = sqlx::query_scalar("SELECT path FROM topic_folders WHERE topic_id = ?1 UNION SELECT folder FROM topics WHERE id = ?1").bind(topic_id).fetch_all(pool).await?;
+    // A session names its folder by where it leads, a topic keeps it as written.
+    let spelled: Vec<String> = folders.iter().flat_map(|f| crate::platform::spellings(f.as_ref())).map(|p| p.to_string_lossy().into_owned()).collect();
     let rows: Vec<Option<String>> = sqlx::query_scalar(
         "SELECT first_user FROM transcripts
          WHERE parent_id IS NULL AND state IN ('linked', 'unsorted') AND first_user IS NOT NULL
-           AND (topic_id = ?1 OR start_cwd IN (SELECT path FROM topic_folders WHERE topic_id = ?1 UNION SELECT folder FROM topics WHERE id = ?1))
+           AND (topic_id = ?1 OR start_cwd IN (SELECT value FROM json_each(?3)))
          ORDER BY started DESC, id DESC LIMIT ?2",
     )
     .bind(topic_id)
     .bind(limit)
+    .bind(serde_json::Value::from(spelled).to_string())
     .fetch_all(pool)
     .await?;
     Ok(rows.into_iter().flatten().filter_map(|j| serde_json::from_str::<Vec<String>>(&j).ok()).filter_map(|v| v.into_iter().next()).collect())
@@ -139,6 +143,10 @@ pub struct ThreadSnap {
     pub parent_thread_id: Option<i64>,
     pub state: String,
     pub depth: i64,
+    /// A merge moves them to the thread that takes the events; absent from records made before listeners.
+    #[serde(default)]
+    #[sqlx(skip)]
+    pub listeners: Vec<i64>,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize, FromRow)]
@@ -149,7 +157,11 @@ pub struct EventSnap {
 }
 
 pub async fn thread_snaps(pool: &Pool, topic_id: i64) -> Result<Vec<ThreadSnap>, DbError> {
-    sqlx::query_as("SELECT id, topic_id, parent_thread_id, state, depth FROM threads WHERE topic_id = ? ORDER BY id").bind(topic_id).fetch_all(pool).await
+    let mut snaps: Vec<ThreadSnap> = sqlx::query_as("SELECT id, topic_id, parent_thread_id, state, depth FROM threads WHERE topic_id = ? ORDER BY id").bind(topic_id).fetch_all(pool).await?;
+    for t in &mut snaps {
+        t.listeners = sqlx::query_scalar("SELECT id FROM listeners WHERE thread_id = ? ORDER BY id").bind(t.id).fetch_all(pool).await?;
+    }
+    Ok(snaps)
 }
 
 pub async fn event_snaps(pool: &Pool, thread_ids: &[i64]) -> Result<Vec<EventSnap>, DbError> {
@@ -181,6 +193,7 @@ pub async fn restore_threads(pool: &Pool, snaps: &[ThreadSnap]) -> Result<(), Db
     for t in snaps {
         sqlx::query("UPDATE threads SET topic_id = ?, parent_thread_id = ?, state = ?, depth = ? WHERE id = ?").bind(t.topic_id).bind(t.parent_thread_id).bind(&t.state).bind(t.depth).bind(t.id).execute(&mut *tx).await?;
         sqlx::query("UPDATE events_fts SET topic_id = ? WHERE thread_id = ?").bind(t.topic_id).bind(t.id).execute(&mut *tx).await?;
+        sqlx::query("UPDATE listeners SET thread_id = ? WHERE id IN (SELECT value FROM json_each(?))").bind(t.id).bind(json_list(t.listeners.iter().map(|l| l.to_string()))).execute(&mut *tx).await?;
     }
     tx.commit().await
 }
@@ -231,6 +244,7 @@ pub async fn merge_threads_in(tx: &mut sqlx::SqliteConnection, from_threads: &[i
     sqlx::query("UPDATE events_fts SET thread_id = ?1, topic_id = ?2 FROM json_each(?3) AS n WHERE events_fts.rowid = n.value AND (events_fts.thread_id IS NOT ?1 OR events_fts.topic_id IS NOT ?2)").bind(into_thread).bind(into_topic).bind(&order).execute(&mut *tx).await?;
     for t in from_threads {
         sqlx::query("UPDATE transcripts SET thread_id = ?, topic_id = ? WHERE thread_id = ?").bind(into_thread).bind(into_topic).bind(t).execute(&mut *tx).await?;
+        sqlx::query("UPDATE listeners SET thread_id = ? WHERE thread_id = ?").bind(into_thread).bind(t).execute(&mut *tx).await?;
         sqlx::query("UPDATE threads SET state = 'done' WHERE id = ?").bind(t).execute(&mut *tx).await?;
     }
     Ok(())

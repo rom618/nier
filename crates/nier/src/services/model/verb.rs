@@ -1,3 +1,5 @@
+use crate::util::said::shown;
+
 pub struct Verb {
     pub name: &'static str,
     pub blocking: bool,
@@ -6,8 +8,8 @@ pub struct Verb {
     pub choices: &'static [(&'static str, &'static str)],
 }
 
-const ACCEPT: &[(&str, &str)] = &[("accept", "Accept"), ("refuse", "Refuse")];
-const APPROVE: &[(&str, &str)] = &[("approve", "Approve"), ("reject", "Reject")];
+const ACCEPT: &[(&str, &str)] = &[("accept", shown!("Accept")), ("refuse", shown!("Refuse"))];
+const APPROVE: &[(&str, &str)] = &[("approve", shown!("Approve")), ("reject", shown!("Reject"))];
 const NONE: &[&str] = &[];
 
 pub const REGISTRY: &[Verb] = &[

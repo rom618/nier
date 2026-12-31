@@ -3,6 +3,7 @@ import type { ReaderRepo } from "../api/types";
 import { askDraft, parseDocPage, refreshNote, resolveLink } from "../logic/reader";
 import { openChatWith, toast } from "./actions";
 import { type ReaderState, getState, initialReader, set } from "./store";
+import { t } from "../lang";
 
 const msg = (e: unknown) => (e instanceof Error ? e.message : String(e));
 
@@ -91,7 +92,7 @@ export function showPageList() {
 export async function openDocPage(docPage: string) {
   const ref = parseDocPage(docPage, await loadRepos());
   if (!ref) {
-    toast(`Cannot open ${docPage}`);
+    toast(t("Cannot open {page}", { page: docPage }));
     return;
   }
   await openReader(ref.repo, ref.path);
@@ -128,7 +129,7 @@ export async function refreshRepo() {
     const out = await api.readerRefresh(repo);
     patch({ refreshNote: refreshNote(kindOf(repo), out) });
   } catch (e) {
-    patch({ refreshNote: `Could not update: ${msg(e)}` });
+    patch({ refreshNote: t("Could not update: {error}", { error: msg(e) }) });
   }
   patch({ refreshing: false });
   await Promise.all([loadIndex(repo), loadLog(repo)]);

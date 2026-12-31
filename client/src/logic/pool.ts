@@ -1,4 +1,6 @@
 import type { PoolCap, PoolFamily, StatsDay, StatsTopic } from "../api/types";
+import { dateTimeText, num, percent } from "./format";
+import { type PlainKey, known, t } from "../lang";
 
 export const FAMILY_OF_ENGINE: Record<string, string> = { "claude-code": "claude", codex: "codex", agy: "antigravity" };
 
@@ -13,6 +15,12 @@ export const familyFor = (families: PoolFamily[], engine: string | null | undefi
 
 export const familyLabel = (name: string) => name.charAt(0).toUpperCase() + name.slice(1);
 
+/** Why the pool is not well: the one sentence with values is read back from the server's English. */
+export function poolWhy(why: string): string {
+  const cap = /^your cap(?: (.+))? is at ([\d.]+)%$/.exec(why);
+  return cap ? t("your cap{name} is at {pct}%", { name: cap[1] ? ` ${cap[1]}` : "", pct: num(Number(cap[2]), 1) }) : known(why);
+}
+
 const ENGINE_NAMES: Record<string, string> = { claude: "Claude", codex: "OpenAI", antigravity: "Gemini" };
 
 export const engineName = (family: string) => ENGINE_NAMES[family] ?? (family === "pi" ? family : familyLabel(family));
@@ -25,54 +33,59 @@ export function byEngine<T>(list: T[], family: (x: T) => string): T[] {
   return [...list].sort((a, b) => rank(a) - rank(b));
 }
 
-export const pct = (p: number) => `${p.toFixed(1)}%`;
+export const pct = (p: number) => percent(num(p, 1));
 
-export const eurExclTax = (x: number) => `${x.toFixed(2)} € excl. tax`;
+export const eurExclTax = (x: number) => t("{n} € excl. tax", { n: num(x, 2) });
 
 export const last7Pct = (f: PoolFamily) => f.days.reduce((s, d) => s + d.account_pct, 0);
 
 function dayTime(ms: number): string {
-  return new Date(ms).toLocaleString(undefined, { weekday: "short", hour: "2-digit", minute: "2-digit" });
+  return dateTimeText(ms, { weekday: "short", hour: "2-digit", minute: "2-digit" });
 }
 
 function day(ms: number): string {
-  return new Date(ms).toLocaleString(undefined, { weekday: "short", day: "numeric", month: "short" });
+  return dateTimeText(ms, { weekday: "short", day: "numeric", month: "short" });
 }
 
 export function poolLine(f: Pick<PoolFamily, "serving" | "total" | "forecast">): string {
-  const lasts = f.forecast?.dry_at ? `runs dry around ${dayTime(f.forecast.dry_at)}` : "lasts until reset";
-  return `${f.serving} of ${f.total} accounts serving · ${lasts}`;
+  const lasts = f.forecast?.dry_at ? t("runs dry around {when}", { when: dayTime(f.forecast.dry_at) }) : t("lasts until reset");
+  return t("{n} of {total} accounts serving · {lasts}", { n: f.serving, total: f.total, lasts });
 }
 
-export const leftPct = (f: PoolFamily) => (f.forecast ? `${Math.max(0, Math.round(f.forecast.left_accounts * 100))}%` : "unknown");
+export const leftPct = (f: PoolFamily) => (f.forecast ? percent(Math.max(0, Math.round(f.forecast.left_accounts * 100))) : t("unknown"));
 
-export const poolLeft = (f: PoolFamily) => (f.forecast ? `${leftPct(f)} left` : "left unknown");
+export const poolLeft = (f: PoolFamily) => (f.forecast ? t("{figure} left", { figure: leftPct(f) }) : t("left unknown"));
 
 export const poolEmpty = (f: PoolFamily) => f.total === 0 || f.serving === 0;
 
-export const poolFigure = (f: PoolFamily) => (poolEmpty(f) ? "no account" : f.forecast ? leftPct(f) : "-");
+export const poolFigure = (f: PoolFamily) => (poolEmpty(f) ? t("no account") : f.forecast ? leftPct(f) : "-");
 
 export function poolTone(f: PoolFamily): "" | "amber" | "red" {
   if (f.status === "red" || poolEmpty(f) || (f.forecast && f.forecast.left_accounts <= 0)) return "red";
   return f.status === "amber" ? "amber" : "";
 }
 
+const STATUS: Record<PoolFamily["status"], PlainKey> = { green: "green##status", amber: "amber##status", red: "red##status" };
+
 export function engineSentence(f: PoolFamily, current: boolean): string {
-  return `${engineName(f.name)}${current ? ", this conversation" : ""}: today ${pct(f.today_pct)} of an account, this week since Monday ${pct(f.week_pct)} of an account, shared pool ${poolLeft(f)}, ${f.status}${f.why ? `, ${f.why}` : ""}.`;
+  const head = current ? t("{engine}, this conversation", { engine: engineName(f.name) }) : engineName(f.name);
+  const status = `${t(STATUS[f.status])}${f.why ? `, ${poolWhy(f.why)}` : ""}`;
+  return t("{head}: today {today} of an account, this week since Monday {week} of an account, shared pool {left}, {status}.", { head, today: pct(f.today_pct), week: pct(f.week_pct), left: poolLeft(f), status });
 }
 
 function allEnginesRows(families: PoolFamily[]): TipRow[] {
   if (families.length < 2) return [];
   const sum = (of: (f: PoolFamily) => number) => pct(families.reduce((s, f) => s + of(f), 0));
-  return [{ key: "all", b: "All engines", em: `today ${sum((f) => f.today_pct)} · week ${sum((f) => f.week_pct)} of an account`, span: "" }];
+  return [{ key: "all", b: t("All engines"), em: t("today {today} · week {week} of an account", { today: sum((f) => f.today_pct), week: sum((f) => f.week_pct) }), span: "" }];
 }
 
 export function capText(c: PoolCap): string {
-  return `${c.name ? `${c.name} ` : ""}${pct(c.used_pct)} used${c.resets_at ? `, resets ${day(c.resets_at)}` : ""}`;
+  const used = `${c.name ? `${c.name} ` : ""}${t("{figure} used", { figure: pct(c.used_pct) })}`;
+  return c.resets_at ? t("{limit}, resets {when}", { limit: used, when: day(c.resets_at) }) : used;
 }
 
 export function capsLine(f: PoolFamily): string {
-  return f.caps.length ? f.caps.map(capText).join(" · ") : "none";
+  return f.caps.length ? f.caps.map(capText).join(" · ") : t("none");
 }
 
 export interface TipRow {
@@ -86,21 +99,21 @@ export interface TipRow {
 export function poolTipRows(f: PoolFamily, families: PoolFamily[]): TipRow[] {
   return [
     ...allEnginesRows(families),
-    { key: "today", engine: f.name, b: `Today, ${engineName(f.name)}`, em: `${pct(f.today_pct)} of an account · ${eurExclTax(f.today_eur)}`, span: "" },
-    { key: "week", b: "This week (since Monday)", em: `${pct(f.week_pct)} of an account · ${eurExclTax(f.week_eur)}`, span: "" },
-    { key: "last7", b: "Last 7 days", em: pct(last7Pct(f)), span: "" },
-    ...byEngine(families, (x) => x.name).map((x) => ({ key: `pool-${x.name}`, engine: x.name, b: `Pool, ${engineName(x.name)}`, em: `${poolLeft(x)}${x.forecast ? ", 100% = one account's full week" : ""} · ${poolLine(x)}${x.why ? ` · ${x.why}` : ""}`, span: "" })),
-    { key: "caps", b: "Your caps", em: capsLine(f), span: "" },
+    { key: "today", engine: f.name, b: t("Today, {engine}", { engine: engineName(f.name) }), em: t("{figure} of an account · {money}", { figure: pct(f.today_pct), money: eurExclTax(f.today_eur) }), span: "" },
+    { key: "week", b: t("This week (since Monday)"), em: t("{figure} of an account · {money}", { figure: pct(f.week_pct), money: eurExclTax(f.week_eur) }), span: "" },
+    { key: "last7", b: t("Last 7 days"), em: pct(last7Pct(f)), span: "" },
+    ...byEngine(families, (x) => x.name).map((x) => ({ key: `pool-${x.name}`, engine: x.name, b: t("Pool, {engine}", { engine: engineName(x.name) }), em: `${poolLeft(x)}${x.forecast ? `, ${t("100% = one account's full week")}` : ""} · ${poolLine(x)}${x.why ? ` · ${poolWhy(x.why)}` : ""}`, span: "" })),
+    { key: "caps", b: t("Your caps"), em: capsLine(f), span: "" },
   ];
 }
 
 export function forecastText(f: Pick<PoolFamily, "forecast">): string {
   const fc = f.forecast;
-  if (!fc) return "No forecast for this pool.";
-  const left = `About ${fc.left_accounts.toFixed(1)} accounts of this week are left`;
-  const dry = fc.dry_at ? `, the pool runs dry around ${dayTime(fc.dry_at)}${fc.shortfall_pct ? `, ${pct(fc.shortfall_pct)} of an account short` : ""}` : ", enough until the reset";
-  const banked = fc.holds_with_banked ? " thanks to banked resets" : "";
-  const next = fc.next_week_needed !== null && fc.next_week_have !== null ? ` Next week needs ${fc.next_week_needed.toFixed(1)} accounts, ${fc.next_week_have.toFixed(1)} are planned.` : "";
+  if (!fc) return t("No forecast for this pool.");
+  const left = t("About {n} accounts of this week are left", { n: num(fc.left_accounts, 1) });
+  const dry = fc.dry_at ? `, ${t("the pool runs dry around {when}", { when: dayTime(fc.dry_at) })}${fc.shortfall_pct ? `, ${t("{figure} of an account short", { figure: pct(fc.shortfall_pct) })}` : ""}` : `, ${t("enough until the reset")}`;
+  const banked = fc.holds_with_banked ? ` ${t("thanks to banked resets")}` : "";
+  const next = fc.next_week_needed !== null && fc.next_week_have !== null ? ` ${t("Next week needs {need} accounts, {have} are planned.", { need: num(fc.next_week_needed, 1), have: num(fc.next_week_have, 1) })}` : "";
   return `${left}${dry}${banked}.${next}`;
 }
 
@@ -131,12 +144,12 @@ export function daySlices(day: StatsDay, estimated = false): DaySlice[] {
   const eurIn = sumKnown(day.topics, (d) => d.eur);
   if (estimated) {
     const pct = day.pct === null || day.topics.some((t) => t.pct === null) ? 0 : day.pct - (pctIn ?? 0);
-    if (pct >= 0.05) slices.push({ name: "Outside Nier", pct, eur: day.eur === null ? null : day.eur - (eurIn ?? 0), outside: true });
+    if (pct >= 0.05) slices.push({ name: t("Outside Nier"), pct, eur: day.eur === null ? null : day.eur - (eurIn ?? 0), outside: true });
     return slices;
   }
   if (day.pct === null || day.eur === null || pctIn === null || eurIn === null) return slices;
   const rest = { pct: Math.max(0, day.pct - pctIn), eur: Math.max(0, day.eur - eurIn) };
-  if (rest.pct >= 0.05 || rest.eur >= 0.005) slices.push({ name: "Outside Nier", ...rest, outside: true });
+  if (rest.pct >= 0.05 || rest.eur >= 0.005) slices.push({ name: t("Outside Nier"), ...rest, outside: true });
   return slices;
 }
 

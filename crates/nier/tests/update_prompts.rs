@@ -7,7 +7,7 @@ use nier::services::agent_lists::{self, ItemFilter, TopicFilter};
 use nier::services::topics;
 use nier::services::update_prompts::at_start;
 use nier::services::update_prompts::file::{self, FILES, Kind, PromptFile, load, parse};
-use nier::services::update_prompts::question::{self, ItemQuestion, Question, TopicQuestion};
+use nier::services::update_prompts::question::Question;
 use serde_json::{Value, json};
 
 const EXAMPLE: &str = "---
@@ -52,8 +52,8 @@ fn a_full_file_is_read() {
     assert_eq!(file.body, "The prompt, in Markdown.\n");
     let Question::Items(when) = &file.front.when else { panic!("{:?}", file.front.when) };
     assert_eq!((when.owner, when.kind.as_deref(), when.imported, when.private, when.before_first_seen), (Some(Owner::Person), Some("later"), Some(false), Some(false), true));
-    let with_done = parse("2026-01-05-later-sort.md", leak(EXAMPLE.replace("replaces: []\n", "done:\n  topics: {has_goal: false}\n"))).unwrap();
-    assert!(matches!(with_done.front.done, Some(Question::Topics(_))));
+    let with_done = parse("2026-01-05-later-sort.md", leak(EXAMPLE.replace("replaces: []\n", "done:\n  items: {state: open}\n"))).unwrap();
+    assert!(matches!(with_done.front.done, Some(Question::Items(_))));
 }
 
 #[test]
@@ -179,28 +179,6 @@ async fn each_topic_filter_alone_and_together() {
     assert_eq!(listed.len(), all.len());
     assert!(listed.iter().all(|t| t["private"] == (t["name"] == "diary")), "{listed:?}");
     assert_eq!(get(&env, "/api/agent/topics?has_goal=false&private=false").await.len(), 1);
-}
-
-#[tokio::test]
-async fn the_address_of_a_question_gives_the_same_rows() {
-    let env = common::env().await;
-    let bed = topic(&env, "herb bed & pots", "task").await;
-    let other = topic(&env, "garden", "task").await;
-    let first = item(&env, Some(bed), "later", "water").await;
-    item(&env, Some(other), "later", "prune").await;
-    item(&env, Some(bed), "check", "gate").await;
-    let closed = item(&env, Some(bed), "later", "done").await;
-    sql(&env, "UPDATE items SET state = 'closed' WHERE id = ?", closed).await;
-    let items = |state: Option<&str>| Question::Items(ItemQuestion { topic: Some("herb bed & pots".into()), state: state.map(str::to_string), kind: Some("later".into()), owner: Some(Owner::Person), imported: Some(false), private: Some(false), before_first_seen: true });
-    let topics = Question::Topics(TopicQuestion { state: Some("active".into()), has_goal: Some(false), private: Some(false), ..Default::default() });
-    for (q, expected) in [(items(None), vec![first]), (items(Some("closed")), vec![closed]), (topics, vec![bed, other])] {
-        let mut rows: Vec<i64> = question::rows(&env.state, &q, 100).await.unwrap().into_iter().map(|r| r.id).collect();
-        let url = question::url(&q, 100);
-        let mut served = ids(&get(&env, &url).await);
-        rows.sort();
-        served.sort();
-        assert_eq!((&rows, &served), (&expected, &expected), "{url}");
-    }
 }
 
 async fn states(env: &Env) -> Vec<(String, String, i64)> {

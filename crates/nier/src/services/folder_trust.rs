@@ -4,7 +4,7 @@ use crate::services::bugs::{self, BugKind};
 use serde_json::{Map, Value};
 use std::path::{Path, PathBuf};
 use std::time::Duration;
-use crate::platform::files;
+use crate::platform::{files, resolved};
 use crate::services::procs::{ProcFs, ProcessLister, claude_processes};
 use crate::util::winpath;
 
@@ -54,8 +54,9 @@ pub(crate) fn read(path: &Path) -> ServiceResult<Value> {
 }
 
 pub(crate) fn covered(doc: &Value, folder: &Path) -> bool {
+    // Claude Code looks a folder up by where it leads, so a key spelled through a link does not count.
     let normal: PathBuf = folder.components().collect();
-    normal.ancestors().any(|a| is_trusted(doc, &a.to_string_lossy()))
+    resolved(&normal).ancestors().any(|a| is_trusted(doc, &a.to_string_lossy()))
 }
 
 pub fn missing(path: &Path, folders: &[&PathBuf]) -> ServiceResult<Vec<String>> {
@@ -122,6 +123,7 @@ pub enum Outcome {
 }
 
 pub fn ensure(path: &Path, folder: &str, dry_run: bool, verify_wait: Duration) -> ServiceResult<Outcome> {
+    let folder = &*resolved(Path::new(folder)).to_string_lossy().into_owned();
     let mut doc = read(path)?;
     if covered(&doc, Path::new(folder)) {
         return Ok(Outcome::Already);
@@ -235,7 +237,7 @@ mod tests {
     fn repos_already_covered_by_a_parent_is_used_as_is() {
         let d = tempfile::tempdir().unwrap();
         let f = d.path().join("c.json");
-        std::fs::write(&f, serde_json::json!({"projects": {winpath::forward(&d.path().to_string_lossy()): {KEY: true}}}).to_string()).unwrap();
+        std::fs::write(&f, serde_json::json!({"projects": {winpath::forward(&resolved(d.path()).to_string_lossy()): {KEY: true}}}).to_string()).unwrap();
         let repos = d.path().join("repos");
         assert!(matches!(ensure_repos(&f, &repos, &Procs(vec!["claude"]), 1, Duration::ZERO), Repos::Trusted));
         assert!(repos.is_dir());
@@ -250,7 +252,7 @@ mod tests {
         assert!(matches!(ensure_repos(&f, &repos, &Procs(vec!["claude", "bash"]), 1, Duration::ZERO), Repos::Untrusted(m) if m.contains("1 claude process")));
         assert!(!is_trusted(&read(&f).unwrap(), &repos.to_string_lossy()));
         assert!(matches!(ensure_repos(&f, &repos, &Procs(vec!["bash"]), 1, Duration::ZERO), Repos::TrustedNow));
-        assert!(is_trusted(&read(&f).unwrap(), &repos.to_string_lossy()));
+        assert!(is_trusted(&read(&f).unwrap(), &resolved(&repos).to_string_lossy()));
     }
 
     #[test]

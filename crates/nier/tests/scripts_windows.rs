@@ -153,13 +153,13 @@ async fn names_windows_cannot_hold_are_refused_on_every_way_in() {
     let folder = env.topic_folder("names").await;
     for bad in ["NUL.txt", "a:b", "a.", "a ", "a?b", "com1"] {
         let refused = topic_files::save_upload(&env.state, id, bad, b"x", false).await;
-        assert!(matches!(&refused, Err(ServiceError::BadRequest(m)) if m.contains("on Windows")), "{bad}: {refused:?}");
+        assert!(matches!(&refused, Err(e) if e.status() == 400 && e.to_string().contains("on Windows")), "{bad}: {refused:?}");
     }
     std::fs::write(folder.join("out/a.txt"), "x").unwrap();
     let areas = topic_files::areas_of(&env.state, id).await.unwrap();
     assert!(topic_files::resolve(&areas, "out/a.txt").is_ok());
     for bad in ["out/a.txt:x", "out/a.txt.", "out/a.txt ", r"out\a.txt", r"out/..\..\x", "C:/Windows/win.ini", r"C:\Windows\win.ini", "out/../a.txt"] {
-        assert!(matches!(topic_files::resolve(&areas, bad), Err(ServiceError::BadRequest(_))), "{bad}");
+        assert!(matches!(topic_files::resolve(&areas, bad), Err(e) if e.status() == 400), "{bad}");
     }
     let listed = topic_files::list_dir(&areas, "out").unwrap();
     assert_eq!(listed.iter().map(|e| e.path.as_str()).collect::<Vec<_>>(), ["out/a.txt"]);

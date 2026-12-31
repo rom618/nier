@@ -5,6 +5,7 @@ use crate::services::items::{self, ItemAnswer, ItemView};
 use crate::services::item_actions;
 use crate::services::phone_rights;
 use crate::services::scratch_sweep;
+use crate::services::update_prompts::card;
 use axum::extract::{Path, Query, State};
 use axum::{Extension, Json};
 use crate::services::todo_import::{self, ImportReport};
@@ -39,6 +40,9 @@ pub async fn closed(State(state): State<AppState>, Query(q): Query<ClosedQuery>)
 #[utoipa::path(post, path = "/api/items/{id}/answer", params(("id" = i64, Path)), request_body = ItemAnswer, responses((status = 200, body = ItemView), (status = 400), (status = 404), (status = 409)))]
 pub async fn answer(State(state): State<AppState>, Extension(person): Extension<Person>, Path(id): Path<i64>, Json(body): Json<ItemAnswer>) -> ServiceResult<Json<ItemView>> {
     phone_rights::item_answer(&state, &person, id, &body).await?;
+    if let Some(view) = card::answer_if_card(&state, id, body.choice.as_deref(), body.note.as_deref()).await? {
+        return Ok(Json(view));
+    }
     if let Some(view) = scratch_sweep::answer_if_worktree(&state, id, &body).await? {
         return Ok(Json(view));
     }
@@ -47,7 +51,8 @@ pub async fn answer(State(state): State<AppState>, Extension(person): Extension<
 
 #[utoipa::path(get, path = "/api/items/{id}/preview", params(("id" = i64, Path)), responses((status = 200, description = "{summary}: what accepting the proposal will do; nothing is written"), (status = 400, description = "not a proposal, or the proposal cannot be applied as it stands"), (status = 404), (status = 409, description = "a topic name is taken, or a worker is busy")))]
 pub async fn preview(State(state): State<AppState>, Path(id): Path<i64>) -> ServiceResult<Json<Value>> {
-    Ok(Json(json!({"summary": item_actions::preview(&state, id).await?})))
+    let said = item_actions::preview(&state, id).await?;
+    Ok(Json(json!({"summary": said.text, "said": said})))
 }
 
 #[utoipa::path(post, path = "/api/items/{id}/undo", params(("id" = i64, Path)), responses((status = 200, body = ItemView), (status = 404), (status = 409)))]
@@ -57,6 +62,9 @@ pub async fn undo(State(state): State<AppState>, Path(id): Path<i64>) -> Service
 
 #[utoipa::path(post, path = "/api/items/{id}/dismiss", params(("id" = i64, Path)), responses((status = 200, body = ItemView), (status = 404), (status = 409)))]
 pub async fn dismiss(State(state): State<AppState>, Path(id): Path<i64>) -> ServiceResult<Json<ItemView>> {
+    if let Some(view) = card::answer_if_card(&state, id, Some("skip"), None).await? {
+        return Ok(Json(view));
+    }
     Ok(Json(item_actions::dismiss(&state, id).await?))
 }
 

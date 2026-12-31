@@ -1,0 +1,1 @@
+CREATE TABLE listener_processes (pid INTEGER PRIMARY KEY, born INTEGER NOT NULL);

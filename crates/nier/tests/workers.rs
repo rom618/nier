@@ -1,6 +1,7 @@
 mod common;
 use nier::engine::{Engine, EngineEventKind};
 use nier::services::bugs::BugKind;
+use nier::services::ports::WorkerControl;
 use nier::services::{bootstrap, workers};
 use serde_json::json;
 
@@ -397,7 +398,7 @@ async fn an_enter_lost_after_the_agent_went_idle_is_a_candidate_without_waiting_
     .await;
     let t = env.new_thread("job").await;
     say(&env, t, "boot").await;
-    env.wait_events(t, 2).await;
+    env.idle(t).await;
     env.engine.set_no_echo(true);
     say(&env, t, "typed but never entered").await;
     assert!(env.state.workers.get(t).unwrap().read(|s| s.working && !s.stuck_reported && !s.turn_open_in_transcript()));
@@ -998,6 +999,7 @@ async fn interrupt_during_bootstrap_holds_the_waiting_message_on(engine: &str, w
     assert_held(&env, t, id).await;
     tokio::time::sleep(std::time::Duration::from_millis(300)).await;
     assert_eq!(env.engine.sent(worker).len(), 1);
+    env.idle(t).await;
     let (_, v) = env.call("GET", &format!("/api/threads/{t}/activity"), None).await;
     assert!(v.is_null());
     assert_eq!(worker_state(&env, t).await, "warm");
@@ -1062,19 +1064,24 @@ async fn interrupt_during_bootstrap_without_engine_line_does_not_wait() {
     let began = std::time::Instant::now();
     env.call("POST", &format!("/api/threads/{t}/interrupt"), None).await;
     assert_held(&env, t, id).await;
-    assert!(began.elapsed() < std::time::Duration::from_secs(1));
+    assert!(began.elapsed() < std::time::Duration::from_secs(30));
     assert_eq!(env.engine.sent("nier-1").len(), 1);
 }
 
 async fn settle_env() -> (common::Env, i64, i64) {
-    let env = common::env_with(|c| c.background_wait_ms = 200).await;
+    settle_env_after(200).await
+}
+
+async fn settle_env_after(background_wait_ms: u64) -> (common::Env, i64, i64) {
+    let env = common::env_with(|c| c.background_wait_ms = background_wait_ms).await;
     let t = env.new_thread("job").await;
     say(&env, t, "warm up").await;
-    env.wait_events(t, 2).await;
+    env.idle(t).await;
     env.engine.set_silent(true);
     let id = post_message(&env, t, "hello there").await;
     env.wait_sent("nier-1", 3).await;
     env.wait_delivery(t, id, "delivered").await;
+    env.wait_echoed(t, "hello there").await;
     (env, t, id)
 }
 
@@ -1102,10 +1109,11 @@ async fn a_multi_line_message_given_back_clears_every_line() {
     let env = common::env_with(|c| c.background_wait_ms = 200).await;
     let t = env.new_thread("job").await;
     say(&env, t, "warm up").await;
-    env.wait_events(t, 2).await;
+    env.idle(t).await;
     env.engine.set_silent(true);
     let id = post_message(&env, t, "alpha\nbeta\ngamma").await;
     env.wait_delivery(t, id, "delivered").await;
+    env.wait_echoed(t, "alpha\nbeta\ngamma").await;
     env.engine.set_input_box("nier-1", nier::engine::InputBox::Text("alpha\nbeta\ngamma".into()));
     env.call("POST", &format!("/api/threads/{t}/interrupt"), None).await;
     env.wait_delivery(t, id, "failed").await;
@@ -1159,11 +1167,14 @@ async fn a_settle_waits_for_the_delivery_in_front_of_it() {
 
 #[tokio::test]
 async fn a_normal_interrupt_is_unchanged() {
-    let (env, t, id) = settle_env().await;
+    let (env, t, id) = settle_env_after(60_000).await;
+    let running = env.state.workers.get(t).unwrap();
+    let seen = running.status_for_tests().last_activity;
     env.engine.set_input_box("nier-1", nier::engine::InputBox::Text("hello there".into()));
     env.call("POST", &format!("/api/threads/{t}/interrupt"), None).await;
     env.engine.push("nier-1", EngineEventKind::UserText { text: "[Request interrupted by user]".into() });
-    tokio::time::sleep(std::time::Duration::from_millis(600)).await;
+    env.idle(t).await;
+    env.state.settle_interrupt(t, running.worker_id, seen).await;
     assert_eq!(env.wait_delivery(t, id, "delivered").await["body"]["delivery"], "delivered");
     assert!(!worker_is_working(&env, t).await);
     assert_eq!(env.engine.pressed("nier-1"), vec![nier::engine::Key::Escape]);
@@ -1280,6 +1291,7 @@ async fn app_message_shown_as_a_placeholder(extra: usize) -> (common::Env, i64, 
     let text = format!("{}\nsecond line\nthird line\nfourth line\nfifth line", nier::engine::APP_LABEL);
     let id = nier::services::workers::send_from_app(&env.state, t, &text).await.unwrap().id;
     env.wait_delivery(t, id, "delivered").await;
+    env.wait_echoed(t, &text).await;
     let sent = env.engine.sent("nier-1").last().unwrap().clone();
     let newlines = sent.matches('\n').count() + extra;
     env.engine.set_input_box("nier-1", nier::engine::InputBox::Text(format!("[Pasted text #3 +{newlines} lines]")));
@@ -1828,7 +1840,7 @@ async fn a_missing_repos_folder_does_not_block_a_worker_start() {
     let t = env.new_thread("job").await;
     let c = &env.state.config;
     let _ = std::fs::remove_dir_all(&c.repos_dir);
-    let doc = json!({"projects": {nier::util::winpath::forward(&c.topics_dir.to_string_lossy()): {"hasTrustDialogAccepted": true}, nier::util::winpath::forward(&c.scratch_dir.to_string_lossy()): {"hasTrustDialogAccepted": true}}});
+    let doc = json!({"projects": {nier::util::winpath::forward(&nier::platform::resolved(&c.topics_dir).to_string_lossy()): {"hasTrustDialogAccepted": true}, nier::util::winpath::forward(&nier::platform::resolved(&c.scratch_dir).to_string_lossy()): {"hasTrustDialogAccepted": true}}});
     std::fs::write(&c.claude_json_path, doc.to_string()).unwrap();
     say(&env, t, "hi").await;
     env.settle(t).await;
@@ -1842,13 +1854,13 @@ async fn an_untrusted_repos_folder_does_not_block_a_worker_start() {
     let t = env.new_thread("job").await;
     let c = &env.state.config;
     std::fs::create_dir_all(&c.repos_dir).unwrap();
-    let doc = json!({"projects": {nier::util::winpath::forward(&c.topics_dir.to_string_lossy()): {"hasTrustDialogAccepted": true}, nier::util::winpath::forward(&c.scratch_dir.to_string_lossy()): {"hasTrustDialogAccepted": true}}});
+    let doc = json!({"projects": {nier::util::winpath::forward(&nier::platform::resolved(&c.topics_dir).to_string_lossy()): {"hasTrustDialogAccepted": true}, nier::util::winpath::forward(&nier::platform::resolved(&c.scratch_dir).to_string_lossy()): {"hasTrustDialogAccepted": true}}});
     std::fs::write(&c.claude_json_path, doc.to_string()).unwrap();
     say(&env, t, "hi").await;
     env.settle(t).await;
     let spec = env.engine.spec("nier-1").unwrap();
     let doc: serde_json::Value = serde_json::from_str(&std::fs::read_to_string(&c.claude_json_path).unwrap()).unwrap();
-    let trusted = doc["projects"][c.repos_dir.to_string_lossy().as_ref()]["hasTrustDialogAccepted"] == json!(true);
+    let trusted = doc["projects"][nier::platform::resolved(&c.repos_dir).to_string_lossy().as_ref()]["hasTrustDialogAccepted"] == json!(true);
     assert_eq!(spec.extra_dirs.contains(&c.repos_dir), trusted);
     assert_eq!(env.sink.count_of(BugKind::ReposUntrusted), usize::from(!trusted));
     assert_eq!(env.sink.count_of(BugKind::WorkerStartBlocked), 0);

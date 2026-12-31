@@ -75,7 +75,7 @@ test.describe("rules", () => {
   test("UC-rules-6: the coding list keeps nothing before Use these rules, and Back changes nothing", async ({ page }) => {
     test.skip(isPhone(page), "a phone only reads");
     await open(page);
-    await expect(page.locator("#v-rules .rcard")).toContainText("0 of 7 chosen");
+    await expect(page.locator("#codingCard")).toContainText("0 of 7 chosen");
     await page.locator("#codingChoose").click();
     const list = page.locator("#coding");
     const box = (id: string) => list.locator(`[data-rule="${id}"]`);
@@ -92,7 +92,7 @@ test.describe("rules", () => {
     await page.locator("#codingChoose").click();
     await box("own-files").click();
     await page.locator("#codingUse").click();
-    await expect(page.locator("#v-rules .rcard")).toContainText("3 of 7 chosen");
+    await expect(page.locator("#codingCard")).toContainText("3 of 7 chosen");
     expect((await saved(page)).map((s) => s.id)).toEqual(["plan-first", "review", "ui-proof"]);
     await row(page, "follow-plan").getByRole("checkbox").click();
     await expect(page.getByRole("status")).toHaveCount(0);
@@ -117,5 +117,69 @@ test.describe("rules", () => {
     await page.locator("#optApply").click();
     await expect(page.locator("#options")).toHaveCount(0);
     expect((await saved(page)).map((s) => s.id)).toEqual(["plan-first", "own-files", "review", "ui-proof"]);
+  });
+
+  test("UC-rules-8: with no repository the card takes an address; plugged in, its rules join the table; unplugged, they leave", async ({ page }) => {
+    test.skip(isPhone(page), "a phone only reads");
+    await open(page);
+    const card = page.locator("#repoCard");
+    await expect(card).toContainText("No rules repository yet");
+    await expect(page.locator("#repoPlug")).toBeDisabled();
+    await page.locator("#repoAddress").fill("/nowhere");
+    await page.locator("#repoPlug").click();
+    await expect(card.getByRole("alert")).toContainText("Nothing found at /nowhere");
+    await expect(rows(page)).toHaveCount(16);
+    await page.locator("#repoAddress").fill("/srv/garden-rules");
+    await page.locator("#repoPlug").click();
+    await expect(card).toContainText("garden-rules");
+    await expect(card).toContainText(/Your repository, read today \d\d:\d\d, 1 rule changed/);
+    await expect(rows(page)).toHaveCount(19);
+    await expect(row(page, "repo-asking").locator(".c-state")).toHaveText("changed today");
+    await expect(row(page, "questions").locator(".c-state")).toHaveText("garden-rules wins");
+    await expect(row(page, "questions").getByRole("checkbox")).toHaveAttribute("aria-disabled", "true");
+    await expect(row(page, "outside-0").getByRole("checkbox")).toHaveCount(0);
+    await expect(row(page, "outside-0").locator(".c-order")).toHaveText("-");
+    expect((await ids(page)).pop()).toBe("outside-0");
+    await page.locator("#repoChange").click();
+    await expect(page.locator("#repoAddress")).toHaveValue("/srv/garden-rules");
+    await card.getByRole("button", { name: "Cancel" }).click();
+    await page.locator("#repoUnplug").click();
+    await expect(card).toContainText("No rules repository yet");
+    await expect(rows(page)).toHaveCount(16);
+  });
+
+  test("UC-rules-11: the card and the table change by themselves when a read ends", async ({ page }) => {
+    await start(page);
+    await page.request.post("/dev/rules-read", { data: { read: false } });
+    await page.locator("#gear").click();
+    await page.locator("#rulesBtn").click();
+    await expect(page.locator("#repoCard")).toContainText("Your repository, not read yet");
+    await expect(row(page, "repo-tone")).toHaveCount(0);
+    await page.request.post("/dev/rules-read", { data: { read: true } });
+    await expect(page.locator("#repoCard")).toContainText("Your repository, read today");
+    await expect(row(page, "repo-tone")).toBeVisible();
+  });
+
+  test("UC-rules-9: a phone reads the repository's part and has nothing to press", async ({ page }) => {
+    test.skip(!isPhone(page), "phone width");
+    await start(page);
+    await page.request.post("/api/rules/repo", { data: { address: "/srv/garden-rules" } });
+    await page.locator("#gear").click();
+    await page.locator("#rulesBtn").click();
+    await expect(page.locator("#repoCard")).toContainText("Your repository, read today");
+    await expect(page.locator("#repoCard").getByRole("button")).toHaveCount(0);
+    await expect(row(page, "questions").locator(".rsub").last()).toHaveText("garden-rules wins");
+  });
+
+  test("UC-rules-10: the company's rules have no box, and its card has nothing to press", async ({ page }) => {
+    await start(page);
+    await page.request.post("/api/rules/repo", { data: { address: "/srv/workshop-rules" } });
+    await page.locator("#gear").click();
+    await page.locator("#rulesBtn").click();
+    const held = row(page, "repo-release");
+    await expect(held.getByRole("checkbox")).toHaveCount(0);
+    await expect(held).toContainText("from your company");
+    await expect(page.locator("#repoCard")).toContainText("From your company, read today");
+    await expect(page.locator("#repoCard").getByRole("button")).toHaveCount(0);
   });
 });

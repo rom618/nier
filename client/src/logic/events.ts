@@ -1,4 +1,7 @@
 import type { OpenTarget, ResultsItem, AppSender, ConversationEvent, Delivery, ShellOutputBody, ToolCallBody, ToolResultBody } from "../api/types";
+import { monthDay } from "./format";
+import { type PlainKey, known, t } from "../lang";
+import { type Said } from "../api/types";
 
 export const INTERRUPTED_START = "not sent: you interrupted while the agent was starting";
 export const INTERRUPTED_BEFORE_READ = "not sent: interrupted before the agent read it";
@@ -8,7 +11,9 @@ export const givesTextBack = (error: string | null | undefined): boolean => erro
 export const UNSENT_RETRYING = "not sent yet, retrying";
 
 export function failedStamp(error: string | null | undefined): string {
-  return error?.startsWith("not delivered") || error?.startsWith("not sent") ? error : `not sent: ${error || "unknown error"}`;
+  if (error?.startsWith(`${UNSENT_RETRYING} (`)) return t("not sent yet, retrying ({why})", { why: known(error.slice(UNSENT_RETRYING.length + 2, -1)) });
+  if (error?.startsWith("not delivered") || error?.startsWith("not sent")) return known(error);
+  return t("not sent: {error}", { error: error ? known(error) : t("unknown error") });
 }
 
 export interface ToolLine {
@@ -48,11 +53,16 @@ export interface AppLabel {
 const APP_MARKER = /^\s*<nier-app>[\s\S]*?<\/nier-app>\s*/;
 const HEADER_START = "Message from the agent of topic ";
 const FIRST_WORDS_MAX = 80;
+const UPDATE_LEADS: Record<string, PlainKey> = {
+  "": "Nier sent the prompt of this update",
+  ", not finished": "Nier asked the agent to finish this update",
+  ", after a restart": "Nier asked the agent to go on after a restart",
+};
 
 export const appLabelText = (l: AppLabel): string => (l.link ? `${l.lead} ${l.link.text}` : l.lead);
 
 export function appTooltip(from: AppSender): string {
-  return from.kind === "agent" ? "Sent by the agent of that topic through Nier" : "Sent by the Nier app, not typed by the person";
+  return from.kind === "agent" ? t("Sent by the agent of that topic through Nier") : t("Sent by the Nier app, not typed by the person");
 }
 
 const afterFirstParagraph = (text: string): string => {
@@ -63,21 +73,25 @@ const afterFirstParagraph = (text: string): string => {
 export function appView(from: AppSender, raw: string): { label: AppLabel; text: string } {
   const text = raw.replace(APP_MARKER, "").trim();
   if (from.kind === "agent" && text.startsWith(HEADER_START)) {
-    return { label: { lead: "Message from", link: { thread: from.thread_id, text: `${from.topic} \u203a ${from.thread}` } }, text: afterFirstParagraph(text) };
+    return { label: { lead: t("Message from"), link: { thread: from.thread_id, text: `${from.topic} \u203a ${from.thread}` } }, text: afterFirstParagraph(text) };
   }
+  const update = /^Update of Nier: [^\n]*\(run \d+\)(, not finished|, after a restart)?\n/.exec(text);
+  if (update) return { label: { lead: t(UPDATE_LEADS[update[1] ?? ""]) }, text };
+  const listener = /^Listener "(.+)" \(#\d+\)/.exec(text);
+  if (listener) return { label: { lead: t("Listener: {name}", { name: listener[1] }) }, text };
   const reminder = /^Reminder from Nier: ([^.\n]+)/.exec(text);
-  if (reminder) return { label: { lead: `Reminder: ${reminder[1]}` }, text };
+  if (reminder) return { label: { lead: t("Reminder: {what}", { what: reminder[1] }) }, text };
   const first = text.split("\n")[0].trim();
-  return { label: { lead: `Nier: ${first.length > FIRST_WORDS_MAX ? `${first.slice(0, FIRST_WORDS_MAX - 1)}\u2026` : first}` }, text };
+  return { label: { lead: t("Nier: {line}", { line: first.length > FIRST_WORDS_MAX ? `${first.slice(0, FIRST_WORDS_MAX - 1)}\u2026` : first }) }, text };
 }
 
 export function answersSummary(answers: AnswerLine[]): string {
-  if (answers.length !== 1) return `Your answers in Nier (${answers.length})`;
+  if (answers.length !== 1) return resultsSummary(answers.length);
   const [a] = answers;
-  return `Your answers in Nier \u00b7 ${a.question ? `${a.question} \u2192 ` : ""}${a.answer}`;
+  return t("Your answers in Nier \u00b7 {answer}", { answer: `${a.question ? `${a.question} \u2192 ` : ""}${a.answer}` });
 }
 
-export const resultsSummary = (n: number): string => `Your answers in Nier (${n})`;
+export const resultsSummary = (n: number): string => t("Your answers in Nier ({n})", { n });
 
 export type AgentPart = { kind: "text"; text: string } | { kind: "tools"; tools: ToolLine[] };
 
@@ -102,17 +116,20 @@ export type Block =
   | { type: "chip"; key: string; text: string; link?: string; open?: OpenTarget; ts: number }
   | { type: "note"; key: string; text: string }
   | { type: "results"; key: string; items: ResultsItem[]; also?: string }
-  | { type: "system"; key: string; text: string }
-  | { type: "marker"; key: string; kind: string; text: string; ts: number; sessionId: string | null; tokens: number | null; engine: string | null }
+  | { type: "system"; key: string; text: string; said?: Said; outage?: { from: number; to: number } }
+  | { type: "marker"; key: string; kind: string; text: string; said?: Said; ts: number; sessionId: string | null; tokens: number | null; engine: string | null }
   | { type: "flow"; key: string; itemId: number; line: string; state: "sent" | "pending"; fail: boolean; log: string[] };
 
+export function nearDay(ts: number, now: number): "today" | "yesterday" | null {
+  const day = new Date(ts).toDateString();
+  if (day === new Date(now).toDateString()) return "today";
+  return day === new Date(now - 86400000).toDateString() ? "yesterday" : null;
+}
+
 export function dayLabel(ts: number, now: number): string {
-  const d = new Date(ts);
-  const n = new Date(now);
-  if (d.toDateString() === n.toDateString()) return "Today";
-  const y = new Date(now - 86400000);
-  if (d.toDateString() === y.toDateString()) return "Yesterday";
-  return d.toLocaleDateString(undefined, { month: "short", day: "numeric" });
+  const near = nearDay(ts, now);
+  if (near) return near === "today" ? t("Today") : t("Yesterday");
+  return monthDay(ts);
 }
 
 export function mergeEvent(list: ConversationEvent[], ev: ConversationEvent): ConversationEvent[] {
@@ -252,11 +269,11 @@ export function groupEvents(events: ConversationEvent[], now: number): Block[] {
         break;
       case "system": case "note":
         closeAgent();
-        out.push({ type: e.kind, key: `e${e.id}`, text: e.body.text });
+        out.push({ type: e.kind, key: `e${e.id}`, ...e.body });
         break;
       case "marker":
         closeAgent();
-        out.push({ type: "marker", key: `e${e.id}`, kind: e.body.kind, text: e.body.text, ts: e.ts, sessionId: e.body.session_id ?? null, tokens: e.body.context_tokens ?? null, engine: e.body.engine ?? null });
+        out.push({ type: "marker", key: `e${e.id}`, kind: e.body.kind, text: e.body.text, said: e.body.said, ts: e.ts, sessionId: e.body.session_id ?? null, tokens: e.body.context_tokens ?? null, engine: e.body.engine ?? null });
         break;
       case "flow":
         closeAgent();

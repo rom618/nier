@@ -4,6 +4,7 @@ use crate::db::agent_runs::{self as q, RunRow};
 use crate::db::{now_ms, topics as topics_q, transcripts as transcripts_q};
 use crate::engine::{EngineEvent, EngineEventKind, EngineResult, FailKind, INTERRUPT_NOTICE, RULES_FILE, WorkerHandle, is_cut};
 use crate::services::bugs::{self, BugKind};
+use crate::util::said::shown;
 use tokio::sync::mpsc::Receiver;
 
 /// Attaches to the process of a run that outlived Nier.
@@ -58,7 +59,7 @@ async fn on_event(state: &AppState, id: i64, handle: &WorkerHandle, event: Engin
         EngineEventKind::UserText { text } if text.starts_with(INTERRUPT_NOTICE) => fail(state, id, FailKind::Interrupted, text).await,
         EngineEventKind::Failed { kind, text } => fail(state, id, *kind, text).await,
         EngineEventKind::Cut { text } => fail(state, id, FailKind::Other, text).await,
-        kind if is_cut(kind) => fail(state, id, FailKind::Other, "its answer was cut").await,
+        kind if is_cut(kind) => fail(state, id, FailKind::Other, shown!("its answer was cut")).await,
         _ => {}
     }
 }
@@ -83,6 +84,11 @@ async fn write_session(state: &AppState, id: i64, handle: &WorkerHandle) -> Resu
 
 /// The turn ended with an answer: the process is stopped unless a message takes the run back to work.
 async fn done(state: &AppState, id: i64, handle: &WorkerHandle) {
+    // A message is sent under the gate: the engine has it here, or it finds the run done and takes it back to work.
+    let _gate = state.runs.gate.lock().await;
+    if state.engine.working(handle).await {
+        return;
+    }
     match q::to_state(&state.pool, id, &["running"], "done", None, now_ms()).await {
         Ok(true) => {}
         Ok(false) => return,

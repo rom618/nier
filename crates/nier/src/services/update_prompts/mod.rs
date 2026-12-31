@@ -1,6 +1,13 @@
+pub mod card;
 pub mod file;
+pub mod limits;
 pub mod question;
+pub mod rows;
+pub mod run;
+pub mod undo;
+pub mod view;
 
+use crate::util::said::said;
 use crate::AppState;
 use crate::db::items::{self as iq, By};
 use crate::db::now_ms;
@@ -33,15 +40,23 @@ pub async fn at_start(state: &AppState, files: &[PromptFile]) -> ServiceResult<(
         let new_state = if found == 0 { "unneeded" } else { "offered" };
         q::insert(&state.pool, id, &file.front.title, new_state, seen, found).await?;
     }
-    if q::all(&state.pool).await?.iter().any(|r| r.state != "unneeded") {
+    let rows = q::all(&state.pool).await?;
+    if rows.iter().any(|r| r.state != "unneeded") {
         crate::services::topics::ensure_update(state).await?;
+    }
+    for row in rows.iter().filter(|r| r.item_id.is_none() && matches!(r.state.as_str(), "offered" | "later")) {
+        if let Some(file) = files.iter().find(|f| f.front.id == row.id) {
+            card::offer(state, file, row).await?;
+        }
     }
     Ok(())
 }
 
 async fn replace(state: &AppState, old: &PromptRow, by: &str) -> ServiceResult<()> {
     if let Some(item_id) = old.item_id {
-        iq::close(&state.pool, item_id, &format!("replaced by {by}"), false, By::Nier, now_ms()).await?;
+        let line = said!("replaced by {by}", by = by);
+        iq::close(&state.pool, item_id, &line.text, false, By::Nier, now_ms()).await?;
+        iq::say_closed(&state.pool, item_id, &line).await?;
         if let Some(item) = iq::get(&state.pool, item_id).await? {
             items::publish(state, item).await?;
         }

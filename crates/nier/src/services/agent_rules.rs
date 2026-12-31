@@ -45,6 +45,8 @@ pub struct AgentRules {
     pub max_depth: u8,
     pub network: bool,
     pub guide: String,
+    /// Agent type without its plug-in prefix, to the engine that really answers it.
+    pub plugin_engines: BTreeMap<String, EngineKind>,
 }
 
 impl Default for AgentRules {
@@ -61,6 +63,7 @@ impl Default for AgentRules {
             max_depth: 1,
             network: false,
             guide: String::new(),
+            plugin_engines: BTreeMap::new(),
         }
     }
 }
@@ -97,6 +100,10 @@ fn engine_list(name: &str, value: Value) -> Result<Vec<EngineKind>, String> {
     read::<Vec<String>>(name, value)?.iter().map(|id| engine(id).map_err(|e| format!("setting `{name}`: {e}"))).collect()
 }
 
+fn engine_map(name: &str, value: Value) -> Result<BTreeMap<String, EngineKind>, String> {
+    read::<BTreeMap<String, String>>(name, value)?.into_iter().map(|(agent, id)| engine(&id).map(|kind| (agent, kind)).map_err(|e| format!("setting `{name}`: {e}"))).collect()
+}
+
 fn set(rules: &mut AgentRules, name: &str, value: Value) -> Result<(), String> {
     match name {
         "subagents.offer" => rules.offer = engine_list(name, value)?,
@@ -114,6 +121,7 @@ fn set(rules: &mut AgentRules, name: &str, value: Value) -> Result<(), String> {
         "subagents.only_listed" => rules.only_listed = read(name, value)?,
         "subagents.guide" => rules.guide = read(name, value)?,
         "subagents.network" => rules.network = read(name, value)?,
+        "subagents.plugin_engines" => rules.plugin_engines = engine_map(name, value)?,
         _ => return Err(format!("unknown setting `{name}`")),
     }
     Ok(())
@@ -246,9 +254,10 @@ mod tests {
 
     #[test]
     fn every_setting_is_read() {
-        let r = rules(r#"{"subagents.offer": [], "subagents.engines": ["codex"], "subagents.max": 7, "subagents.max_per_conversation": 2, "subagents.max_depth": 3, "subagents.only_listed": true, "subagents.guide": "g", "subagents.network": true, "subagents.ask": "never", "subagents.ask_for": "listed"}"#);
+        let r = rules(r#"{"subagents.offer": [], "subagents.engines": ["codex"], "subagents.max": 7, "subagents.max_per_conversation": 2, "subagents.max_depth": 3, "subagents.only_listed": true, "subagents.guide": "g", "subagents.network": true, "subagents.ask": "never", "subagents.ask_for": "listed", "subagents.plugin_engines": {"large": "agy"}}"#);
         assert_eq!((r.offer, r.engines, r.max, r.max_per_conversation, r.max_depth), (vec![], vec![EngineKind::Codex], Some(7), Some(2), 3));
         assert_eq!((r.only_listed, r.guide.as_str(), r.network, r.ask, r.ask_for), (true, "g", true, Ask::Never, AskFor::Listed));
+        assert_eq!(r.plugin_engines, BTreeMap::from([("large".to_string(), EngineKind::Agy)]));
     }
 
     #[test]
@@ -258,6 +267,7 @@ mod tests {
             (r#"{"settings": {"subagents.max_depth": 4}}"#, "subagents.max_depth"),
             (r#"{"settings": {"subagents.ask": "sometimes"}}"#, "subagents.ask"),
             (r#"{"settings": {"subagents.engines": ["nope"]}}"#, "`nope`"),
+            (r#"{"settings": {"subagents.plugin_engines": {"large": "nope"}}}"#, "setting `subagents.plugin_engines`: `nope`"),
             (r#"{"roles": {"code": {"nope": {"model": "m"}}}}"#, "`nope`"),
             (r#"{"roles": {"code": {"codex": {"model": "m", "access": "full"}}}}"#, "access"),
             (r#"{"rights": {}}"#, "rights"),

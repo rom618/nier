@@ -1,4 +1,6 @@
 import type { RoadChapter, RoadNode, RoadState } from "../api/types";
+import { language, type PlainKey, t } from "../lang";
+import { dateText } from "./format";
 
 export interface RoadBox {
   node: RoadNode;
@@ -32,7 +34,7 @@ export interface RoadOptions {
 const WIDE = { w: 150, h: 66, minGap: 24, maxGap: 50, crossGap: 30, pad: 24, between: 30 };
 const PHONE = { minW: 116, maxW: 150, h: 76, gap: 36, crossGap: 10, pad: 16, between: 36 };
 
-const STATE_LABEL: Record<RoadState, string> = {
+const STATE_LABEL: Record<RoadState, PlainKey> = {
   done: "Done",
   run: "Running now",
   you: "Waits for you",
@@ -45,18 +47,21 @@ const STATE_LABEL: Record<RoadState, string> = {
 const DAYS = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
 const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
 
-export const stateLabel = (state: RoadState) => STATE_LABEL[state];
+export const stateLabel = (state: RoadState) => t(STATE_LABEL[state]);
 
 export function gateText(at: number): { day: string; time: string } {
   const d = new Date(at);
   const two = (n: number) => String(n).padStart(2, "0");
-  return { day: `${DAYS[d.getDay()]} ${d.getDate()} ${MONTHS[d.getMonth()]}`, time: `${two(d.getHours())}:${two(d.getMinutes())}` };
+  const day = language() === "en" ? `${DAYS[d.getDay()]} ${d.getDate()} ${MONTHS[d.getMonth()]}` : dateText(at, { weekday: "short", day: "numeric", month: "short" });
+  return { day, time: `${two(d.getHours())}:${two(d.getMinutes())}` };
 }
 
 export const nodeTitle = (n: RoadNode) => (n.state === "gate" && n.at != null ? gateText(n.at).day : n.text);
 
 export function nodeSub(n: RoadNode, topic: string | null): string {
-  const own = n.state === "gate" && n.at != null ? gateText(n.at).time : n.sub || stateLabel(n.state);
+  // A dated node's sub-line is the server's "from <date>"; any other is a person's or an agent's words.
+  const sub = n.at != null && n.sub?.startsWith("from ") ? t("from {when}", { when: n.sub.slice("from ".length) }) : n.sub;
+  const own = n.state === "gate" && n.at != null ? gateText(n.at).time : sub || stateLabel(n.state);
   return topic ? `${own} \u00b7 ${topic}` : own;
 }
 

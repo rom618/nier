@@ -1,4 +1,5 @@
 use crate::engine::EngineEventKind;
+use crate::util::said::shown;
 use crate::engine::claude_code::subagents::End;
 use crate::services::model::turn::is_shell;
 use crate::services::live::WorkerMeta;
@@ -297,7 +298,7 @@ pub fn transition(s: &mut Status, ev: WorkerEvent, now: i64) -> Effects {
         }
         WorkerEvent::CompactRequested => {
             if s.compacting_since.is_some() {
-                fx.refused = Some("the conversation is already being compacted");
+                fx.refused = Some(shown!("the conversation is already being compacted"));
             } else {
                 s.compacting_since = Some(now);
             }

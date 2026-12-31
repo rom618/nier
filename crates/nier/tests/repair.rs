@@ -18,8 +18,7 @@ async fn rig() -> Rig {
     .await;
     let thread = env.new_thread("job").await;
     env.call("POST", &format!("/api/threads/{thread}/messages"), Some(json!({"text": "boot"}))).await;
-    env.wait_events(thread, 2).await;
-    env.settle(thread).await;
+    env.idle(thread).await;
     let name = env.engine.names()[0].clone();
     env.engine.set_no_echo(true);
     Rig { env, thread, name }
@@ -143,7 +142,7 @@ async fn a_message_sent_less_than_the_wait_ago_is_not_touched() {
     let env = common::env_with(|c| c.undelivered_secs = 30).await;
     let thread = env.new_thread("job").await;
     env.call("POST", &format!("/api/threads/{thread}/messages"), Some(json!({"text": "boot"}))).await;
-    env.wait_events(thread, 2).await;
+    env.idle(thread).await;
     env.engine.set_no_echo(true);
     env.call("POST", &format!("/api/threads/{thread}/messages"), Some(json!({"text": "fresh"}))).await;
     env.settle(thread).await;

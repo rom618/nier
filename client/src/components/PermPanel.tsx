@@ -4,6 +4,7 @@ import type { PermMode, PermRule } from "../api/types";
 import { chooseMode, removeRule, setModal } from "../store/actions";
 import { useCurrent } from "../store/selectors";
 import { Btn, Modal } from "./Primitives";
+import { t } from "../lang";
 
 const MODES: PermMode[] = ["default", "accept edits", "plan", "auto"];
 
@@ -36,8 +37,8 @@ export function PermPanel() {
     <Modal id="perms" className="sheet" onClose={() => setModal(null)}>
       <div className="mbox">
         <div className="metam permm">
-          <h3>Permission mode</h3>
-          <div className="seg" role="radiogroup" aria-label="Permission mode">
+          <h3>{t("Permission mode")}</h3>
+          <div className="seg" role="radiogroup" aria-label={t("Permission mode")}>
             {MODES.map((x) => (
               <button
                 key={x}
@@ -55,9 +56,9 @@ export function PermPanel() {
               </button>
             ))}
           </div>
-          <h3>Rules you allowed always</h3>
+          <h3>{t("Rules you allowed always")}</h3>
           {err && <div className="mnote">{err}</div>}
-          {rules && !rules.length && <div className="swg">No saved rules</div>}
+          {rules && !rules.length && <div className="swg">{t("No saved rules")}</div>}
           {rules?.map((r) => (
             <div className="prr" key={r.id} data-rule={r.id}>
               <code>{r.rule}</code>
@@ -69,10 +70,10 @@ export function PermPanel() {
                   const applies = await removeRule(topic, r.id);
                   if (applies === null) return;
                   setRules((l) => (l ?? []).filter((x) => x.id !== r.id));
-                  setNote(applies === "now" ? "Removed, applies now" : applies === "next_start" ? "Removed, applies at the next start" : "Removed, applies after the current turn");
+                  setNote(applies === "now" ? t("Removed, applies now") : applies === "next_start" ? t("Removed, applies at the next start") : t("Removed, applies after the current turn"));
                 }}
               >
-                Remove
+                {t("Remove")}
               </Btn>
             </div>
           ))}

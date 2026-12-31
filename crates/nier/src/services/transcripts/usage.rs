@@ -2,6 +2,7 @@
 
 use crate::AppState;
 use crate::db::file_usage::{self as q, Tokens, Unread};
+use crate::engine::claude_code::subagents::{PLUGIN_MESSAGE_ID, short_type_of};
 use crate::engine::{EngineEventKind, transcript_parser};
 use crate::error::ServiceResult;
 use std::collections::BTreeMap;
@@ -45,6 +46,7 @@ fn appended(file: Unread) -> std::io::Result<Appended> {
     handle.seek(SeekFrom::Start(read.offset as u64))?;
     let mut reader = BufReader::new(handle);
     let mut line = Vec::new();
+    let mut plugin = None;
     loop {
         line.clear();
         let n = reader.read_until(b'\n', &mut line)?;
@@ -62,6 +64,8 @@ fn appended(file: Unread) -> std::io::Result<Appended> {
             if input + cache_write + cache_read + output == 0 {
                 continue;
             }
+            // Claude did not answer these, so they are no part of its meter.
+            let model = if read.last.starts_with(PLUGIN_MESSAGE_ID) { plugin.get_or_insert_with(|| format!("plugin:{}", short_type_of(file.path.as_ref()))).clone() } else { model };
             let sum = read.rows.entry((ts - ts.rem_euclid(SLOT_MS), model)).or_default();
             sum.input += input;
             sum.cache_write += cache_write;

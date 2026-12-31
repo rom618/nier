@@ -1,4 +1,5 @@
-#![cfg(unix)]
+// `install.sh` installs on Linux (GNU tools, systemd); a Mac gets an installer and tests of its own.
+#![cfg(target_os = "linux")]
 use sha2::{Digest, Sha256};
 use std::collections::BTreeMap;
 use std::os::unix::fs::{MetadataExt, PermissionsExt};
@@ -124,7 +125,7 @@ exit 0"#,
         std::fs::create_dir_all(src.join("web")).unwrap();
         std::fs::create_dir_all(src.join("deploy")).unwrap();
         std::fs::create_dir_all(src.join("desktop/icons")).unwrap();
-        for e in std::fs::read_dir(repo().join("deploy")).unwrap().flatten() {
+        for e in std::fs::read_dir(repo().join("deploy")).unwrap().flatten().filter(|e| e.path().is_file()) {
             std::fs::copy(e.path(), src.join("deploy").join(e.file_name())).unwrap();
         }
         std::fs::copy(repo().join("client/deploy/nier.desktop"), src.join("desktop/nier.desktop")).unwrap();
@@ -287,6 +288,18 @@ fn uc_install_10_enable_links_in_wants_directories_point_at_the_unit_in_the_user
     let o = env.run(&["--yes"], &SCREEN);
     assert_eq!(o.code, Some(0), "{}{}", o.out, o.err);
     assert_eq!(link_target(&wants), units.join("nier.service").to_string_lossy());
+}
+
+#[test]
+fn uc_install_10_enable_links_are_repointed_when_the_home_is_behind_a_link() {
+    let Some(env) = Env::new("d9d9d9d9d9d9") else { return };
+    let real = env.home.with_file_name("elsewhere");
+    std::fs::rename(&env.home, &real).unwrap();
+    std::os::unix::fs::symlink(&real, &env.home).unwrap();
+    let tar = env.tarball("d9d9d9d9d9d9");
+    assert_eq!(env.run(&install_args(tar.to_str().unwrap()), &SCREEN).code, Some(0));
+    let units = env.path(".config/systemd/user");
+    assert_eq!(link_target(&units.join("default.target.wants/nier.service")), units.join("nier.service").to_string_lossy());
 }
 
 #[test]

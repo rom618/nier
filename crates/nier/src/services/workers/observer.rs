@@ -1,4 +1,5 @@
 use super::projection;
+use crate::util::said::shown;
 use crate::AppState;
 use crate::db::{limits, now_ms};
 use crate::engine::{EngineEvent, EngineEventKind, EngineKind, MeterWindow};
@@ -139,7 +140,7 @@ async fn to_append(state: &AppState, running: &Running, event: &EngineEvent, int
         EngineEventKind::Failed { .. } if uuid.is_none() => None,
         EngineEventKind::Notice { text } | EngineEventKind::Failed { text, .. } => Some(Append { thread_id, kind: "notice", role: "system", body: json!({"text": text}), internal: false, source_uuid: uuid, ts: event.ts }),
         EngineEventKind::Cut { text } => Some(Append { thread_id, kind: "notice", role: "system", body: json!({"text": text, "cut": true}), internal: false, source_uuid: uuid, ts: event.ts }),
-        EngineEventKind::Compacted => Some(Append { thread_id, kind: "marker", role: "system", body: json!({"kind": "compact", "text": "Conversation compacted"}), internal: false, source_uuid: uuid, ts: event.ts }),
+        EngineEventKind::Compacted => Some(Append { thread_id, kind: "marker", role: "system", body: json!({"kind": "compact", "text": shown!("Conversation compacted")}), internal: false, source_uuid: uuid, ts: event.ts }),
         EngineEventKind::HarnessText { text } => Some(harness_append(state, thread_id, text, uuid.clone(), event.ts, internal).await),
         EngineEventKind::UserText { text } if text.starts_with(INTERRUPT_NOTICE) => {
             Some(Append { thread_id, kind: "notice", role: "system", body: json!({"text": text}), internal: internal, source_uuid: uuid, ts: event.ts })

@@ -4,6 +4,7 @@ import { type DispatchState, WORDS, sentWhen, totals, unseen } from "../logic/se
 import { openTarget } from "../store/actions";
 import { loadLocal, saveLocal, useStore } from "../store/store";
 import { Btn, Ind, useMobile, useNow } from "./Primitives";
+import { t } from "../lang";
 
 const OPEN_KEY = "nier-sent-open";
 
@@ -17,14 +18,14 @@ function Row({ d, now, mobile }: { d: Dispatch; now: number; mobile: boolean }) 
       <b>{d.topic}</b>
       <span className="what">{d.message}</span>
       <span className={`st ${d.state}`}>
-        {WORDS[d.state].full} {"\u00b7"} {sentWhen(d.sent_at, now)}
+        {t(WORDS[d.state].full)} {"\u00b7"} {sentWhen(d.sent_at, now)}
       </span>
     </>
   );
   if (mobile)
     return (
       <li>
-        <button className="sr" data-act="open-topic" aria-label={`Open ${d.topic}: ${d.message}, ${WORDS[d.state].full}`} onClick={open}>
+        <button className="sr" data-act="open-topic" aria-label={t("Open {name}: {message}, {state}", { name: d.topic, message: d.message, state: t(WORDS[d.state].full) })} onClick={open}>
           {inside}
           <span className="rchev go" />
         </button>
@@ -34,7 +35,7 @@ function Row({ d, now, mobile }: { d: Dispatch; now: number; mobile: boolean }) 
     <li className="sr">
       {inside}
       <Btn small data-act="open-topic" onClick={open}>
-        Open {d.topic}
+        {t("Open {name}", { name: d.topic })}
       </Btn>
       {d.answer && <span className="ans">{`\u201c${d.answer}\u201d`}</span>}
     </li>
@@ -54,13 +55,13 @@ export function SentStrip() {
     setOpen(!open);
   };
   return (
-    <section className="sentstrip" id="sentstrip" aria-label="Sent to topics">
+    <section className="sentstrip" id="sentstrip" aria-label={t("Sent to topics")}>
       <button className={`sum${open ? " open" : ""}`} aria-expanded={open} onClick={toggle}>
-        <b>Sent</b>
-        {totals(mobile ? list.map((d) => (d.state === "finished" ? { ...d, state: "answered" as const } : d)) : list).map((t) => (
-          <span key={t.state} data-state={t.state}>
-            <Ind mark={MARK[t.state]} />
-            {t.count} {mobile ? WORDS[t.state].short : WORDS[t.state].full}
+        <b>{t("Sent")}</b>
+        {totals(mobile ? list.map((d) => (d.state === "finished" ? { ...d, state: "answered" as const } : d)) : list).map((x) => (
+          <span key={x.state} data-state={x.state}>
+            <Ind mark={MARK[x.state]} />
+            {x.count} {t(mobile ? WORDS[x.state].short : WORDS[x.state].full)}
           </span>
         ))}
         <span className="rchev" />

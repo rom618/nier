@@ -142,7 +142,7 @@ pub async fn refuse(State(state): State<AppState>, WriteKey(key): WriteKey, Path
 #[utoipa::path(post, path = "/api/agent/undo/{id}", tag = "agent", operation_id = "agent_sort_undo", params(("id" = i64, Path, description = "sort_applied id from a change answer or GET /api/agent/sort/applied")), request_body = UndoIn, responses((status = 200, body = UndoOut), (status = 404), (status = 409, description = "a later change depends on it, or it was undone")))]
 pub async fn undo(State(state): State<AppState>, WriteKey(key): WriteKey, Path(id): Path<i64>, AgentJson(body): AgentJson<UndoIn>) -> Result<Json<Value>, AgentError> {
     write(&state, &key, "POST /api/agent/undo/{id}", body.dry_run, async {
-        let out = topic_change::undo(&state, id, body.dry_run).await?;
+        let out = topic_change::undo(&state, id, body.dry_run).await?.for_agent();
         done(&out, format!("undid change {id}"), None)
     })
     .await

@@ -1,4 +1,5 @@
 use crate::platform::dirs;
+use crate::util::said::shown;
 use crate::platform::files::{self, FileId};
 use crate::services::proc_use::{self, Holders};
 use std::collections::HashSet;
@@ -138,8 +139,8 @@ fn is_submodule_link(git: &Path, store: &Path) -> bool {
     to.is_some_and(|to| to.starts_with(store))
 }
 
-pub(crate) const HOLDS_REPOSITORY: &str = "holds a git repository";
-pub(crate) const TOO_MANY_FILES: &str = "too many files to check";
+pub(crate) const HOLDS_REPOSITORY: &str = shown!("holds a git repository");
+pub(crate) const TOO_MANY_FILES: &str = shown!("too many files to check");
 
 /// Why a repository in `root` keeps it, or cannot be ruled out. For a worktree, `store` is where git keeps its own submodules.
 pub(crate) fn repository_in(root: &Path, skip: &[PathBuf], store: Option<&Path>) -> Option<&'static str> {

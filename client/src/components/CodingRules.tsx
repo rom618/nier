@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import type { ToldRule } from "../api/types";
 import { togglePick } from "../logic/rules";
 import { Btn, Chev } from "./Primitives";
+import { t, known, told } from "../lang";
 
 interface Props {
   rules: ToldRule[];
@@ -12,11 +13,11 @@ interface Props {
 
 function Choice({ rule, on, onPick }: { rule: ToldRule; on: boolean; onPick: () => void }) {
   return (
-    <button type="button" className={`opt hasd${on ? " on" : ""}`} data-rule={rule.id} role="checkbox" aria-checked={on} aria-disabled={rule.unavailable ? true : undefined} title={rule.unavailable?.why} onClick={onPick}>
+    <button type="button" className={`opt hasd${on ? " on" : ""}`} data-rule={rule.id} role="checkbox" aria-checked={on} aria-disabled={rule.unavailable ? true : undefined} title={rule.unavailable ? told(rule.unavailable.why_said, known(rule.unavailable.why)) : undefined} onClick={onPick}>
       <span className="optt">
         <span className="optl">
           {rule.title}
-          {rule.unavailable && <span className="tag">{rule.unavailable.tag}</span>}
+          {rule.unavailable && <span className="tag">{known(rule.unavailable.tag)}</span>}
         </span>
         <span className="optd">{rule.why}</span>
       </span>
@@ -47,9 +48,9 @@ export function CodingRules({ rules, initial, onBack, onUse }: Props) {
       <div className="page">
         <div className="pin">
           <div className="phead">
-            <h2 id="codingTitle">Coding rules</h2>
+            <h2 id="codingTitle">{t("Coding rules")}</h2>
           </div>
-          <p className="rsum">Tick the ones you want. Nothing applies before you confirm.</p>
+          <p className="rsum">{t("Tick the ones you want. Nothing applies before you confirm.")}</p>
           <div className="optrows">
             {rules.map((r) => (
               <div className="optbox" key={r.id}>
@@ -64,7 +65,7 @@ export function CodingRules({ rules, initial, onBack, onUse }: Props) {
                 {at === r.id && (
                   <div className="optread">
                     <button type="button" className="optsum" aria-expanded={reading} onClick={() => setReading(!reading)}>
-                      What the agent reads
+                      {t("What the agent reads")}
                       <Chev open={reading} />
                     </button>
                     {reading && <p className="txt">{r.text}</p>}
@@ -78,14 +79,14 @@ export function CodingRules({ rules, initial, onBack, onUse }: Props) {
       <div className="optfoot">
         <div className="pin optrow">
           <p className="csum" aria-live="polite">
-            {picks.length} of {rules.length} chosen
+            {t("{n} of {total} chosen", { n: picks.length, total: rules.length })}
           </p>
           <div className="optend">
             <Btn id="codingBack" onClick={onBack}>
-              Back
+              {t("Back")}
             </Btn>
             <Btn variant="primary" id="codingUse" onClick={() => onUse(picks)}>
-              Use these rules
+              {t("Use these rules")}
             </Btn>
           </div>
         </div>

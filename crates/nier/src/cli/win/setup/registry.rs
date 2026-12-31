@@ -14,6 +14,11 @@ pub const RUN_KEY: &str = r"Software\Microsoft\Windows\CurrentVersion\Run";
 pub const UNINSTALL_KEY: &str = r"Software\Microsoft\Windows\CurrentVersion\Uninstall\Nier";
 /// Windows shows the desktop client's notifications only when its app id, `identifier` of `tauri.conf.json`, is here.
 pub const APP_ID_KEY: &str = r"Software\Classes\AppUserModelId\app.nier.client";
+/// The `nier:` link a notification of the desktop client carries starts the program this names.
+pub const PROTOCOL_KEY: &str = r"Software\Classes\nier";
+pub const PROTOCOL_COMMAND_KEY: &str = r"Software\Classes\nier\shell\open\command";
+/// Empty, and there only so that Windows takes the key for a protocol.
+pub const PROTOCOL_VALUE: &str = "URL Protocol";
 pub const ENVIRONMENT_KEY: &str = "Environment";
 pub const PATH_VALUE: &str = "Path";
 /// The folder setup added to the user's `Path`, kept in the uninstall entry.
@@ -107,6 +112,19 @@ impl Registry {
             Some(root) => format!(r"{root}\{key}"),
             None => key.to_string(),
         }
+    }
+
+    pub fn has(&self, key: &str) -> io::Result<bool> {
+        Ok(open(HKEY_CURRENT_USER, &self.at(key), KEY_QUERY_VALUE)?.is_some())
+    }
+
+    /// Whether the key is there for the whole machine; a test root holds that one under `machine`.
+    pub fn machine_has(&self, key: &str) -> io::Result<bool> {
+        let (hive, at) = match &self.0 {
+            Some(_) => (HKEY_CURRENT_USER, self.at(&format!(r"machine\{key}"))),
+            None => (HKEY_LOCAL_MACHINE, key.to_string()),
+        };
+        Ok(open(hive, &at, KEY_QUERY_VALUE)?.is_some())
     }
 
     pub fn get(&self, key: &str, value: &str) -> io::Result<Option<(u32, String)>> {

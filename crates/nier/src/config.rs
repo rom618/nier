@@ -79,6 +79,10 @@ pub struct Config {
     pub worker_disabled_plugins: Vec<String>,
     /// Tools of this machine's plugins that Chat's worker is refused too, such as those that start agents.
     pub chat_denied_tools: Vec<String>,
+    /// Files an engine reads by itself, shown beside the rules: a title and a path.
+    pub outside_rules: Vec<(String, PathBuf)>,
+    /// `NIER_RULES_REPO`: the rules repository, set for this computer rather than plugged in on the screen.
+    pub rules_repo: Option<String>,
     pub worker_append_prompt_file: Option<PathBuf>,
     pub held_flush_secs: i64,
     pub gate_secret: Option<String>,
@@ -100,6 +104,22 @@ pub struct Config {
     /// Captures work on Linux only; a field so that a test can be another system.
     pub capture_here: bool,
     pub docker_bin: String,
+    /// `NIER_RUNNER`: whether what commands started with `nier run` take is recorded.
+    pub runner: Runner,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Runner {
+    Off,
+    BuiltIn,
+}
+
+pub fn parse_runner(value: Option<&str>) -> Result<Runner, String> {
+    match value.map(str::trim).filter(|v| !v.is_empty()) {
+        None | Some("off") => Ok(Runner::Off),
+        Some("built-in") => Ok(Runner::BuiltIn),
+        Some(_) => Err("the value is not a runner: off (default) or built-in".into()),
+    }
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -237,6 +257,13 @@ pub fn bad_setting(name: &str, why: &str) -> ! {
     std::process::exit(BAD_SETTING_EXIT)
 }
 
+fn rules_address(address: String) -> String {
+    if crate::util::net::holds_secret(&address) {
+        bad_setting("NIER_RULES_REPO", crate::util::net::SECRET_IN_ADDRESS);
+    }
+    address
+}
+
 pub fn home() -> PathBuf {
     dirs::home_opt().unwrap_or_else(|| PathBuf::from("."))
 }
@@ -333,6 +360,14 @@ pub fn claude_program(windows: bool, env: Option<String>, path: Option<OsString>
     found.map_or(name, |p| p.to_string_lossy().into_owned())
 }
 
+fn outside_rule_files(home: &std::path::Path) -> Vec<(String, PathBuf)> {
+    let title = |(folder, file): (&str, &str)| match folder {
+        "" => (format!("{file} in your home folder"), home.join(file)),
+        _ => (format!("{file} in ~/{folder}"), home.join(folder).join(file)),
+    };
+    [("", "CLAUDE.md"), (".claude", "CLAUDE.md"), (".codex", "AGENTS.md"), (".gemini", "GEMINI.md"), (".gemini/config", "AGENTS.md"), (".pi/agent", "AGENTS.md")].map(title).to_vec()
+}
+
 pub fn resolve_web_dir(env: Option<PathBuf>, exe: Option<&std::path::Path>, compiled: &std::path::Path) -> Option<PathBuf> {
     env.filter(|p| !p.as_os_str().is_empty())
         .or_else(|| exe.and_then(|e| e.parent()).map(|d| d.join("web")).filter(|p| p.join("index.html").is_file()))
@@ -353,8 +388,18 @@ pub fn default_key_file() -> PathBuf {
 
 impl Config {
     /// The files that hold Nier's secrets, which no worker may read.
-    pub fn secret_files(&self) -> [PathBuf; 3] {
-        [self.client_token_path.clone(), default_key_file(), self.gate_secret_file.clone()]
+    pub fn secret_files(&self) -> [PathBuf; 5] {
+        [self.client_token_path.clone(), default_key_file(), self.gate_secret_file.clone(), self.hook_key_path(), self.hook_secrets_path()]
+    }
+
+    /// The key every webhook secret is computed from.
+    pub fn hook_key_path(&self) -> PathBuf {
+        self.client_token_path.with_file_name("hook-key")
+    }
+
+    /// The secrets sites gave for their webhooks.
+    pub fn hook_secrets_path(&self) -> PathBuf {
+        self.client_token_path.with_file_name("hook-secrets.json")
     }
 
     pub fn from_env() -> Self {
@@ -383,7 +428,7 @@ impl Config {
             workers_dir: env_path("NIER_WORKERS_DIR", || db_path.parent().map(|p| p.join("workers")).unwrap_or_else(|| data.join("workers"))),
             dsn_path: env_path("NIER_ERRORS_DSN", || home.join(".config/nier/errors-dsn")),
             sso_url: env_opt("NIER_SSO_URL"), logs_url: logs_url(env_opt("NIER_LOGS_URL")), log_days: log_days_from(env_opt("NIER_LOG_DAYS")),
-            signin_user: env_opt("NIER_SIGNIN_USER"), phone_url: env_opt("NIER_PHONE_URL"),
+            signin_user: env_opt("NIER_SIGNIN_USER"), phone_url: env_opt("NIER_PHONE_URL"), rules_repo: env_opt("NIER_RULES_REPO").map(rules_address), outside_rules: outside_rule_files(&home),
             claude_bin: claude_program(cfg!(windows), std::env::var("NIER_CLAUDE_BIN").ok(), std::env::var_os("PATH"), &home), claude_code_only: cfg!(windows),
             codex_bin: std::env::var("NIER_CODEX_BIN").unwrap_or_else(|_| "codex".into()), pi_bin: std::env::var("NIER_PI_BIN").unwrap_or_else(|_| home.join(".pi/agent/bin/pi").to_string_lossy().into_owned()),
             agy_bin: std::env::var("NIER_AGY_BIN").unwrap_or_else(|_| "agy".into()),
@@ -427,7 +472,7 @@ impl Config {
             mirror_state_path: env_path("NIER_MIRROR_STATE", || home.join(".local/state/nier/mirror-state")),
             mirror_tmp_dir: env_path("NIER_MIRROR_TMP", || dirs::runtime_dir().filter(|r| !r.as_os_str().is_empty()).map(|r| r.join("nier-mirror")).unwrap_or_else(|| home.join(".cache/nier/mirror"))),
             mirror_host_label: env_opt("NIER_MIRROR_HOST_LABEL"), agent_rules_file: env_opt("NIER_AGENT_RULES_FILE").map(PathBuf::from),
-            permission_judge: parse_permission_judge(std::env::var("NIER_PERMISSION_JUDGE").ok().as_deref()).unwrap_or_else(|e| bad_setting("NIER_PERMISSION_JUDGE", &e)),
+            permission_judge: parse_permission_judge(std::env::var("NIER_PERMISSION_JUDGE").ok().as_deref()).unwrap_or_else(|e| bad_setting("NIER_PERMISSION_JUDGE", &e)), runner: parse_runner(std::env::var("NIER_RUNNER").ok().as_deref()).unwrap_or_else(|e| bad_setting("NIER_RUNNER", &e)),
             update_url: env_opt("NIER_UPDATE_URL").map(|v| v.trim_end_matches('/').to_string()),
             systemctl_bin: service::default_bin(), capture: std::env::var("NIER_CAPTURE").is_ok_and(|v| v == "on"), capture_here: cfg!(target_os = "linux"), docker_bin: "docker".into(),
             update_dir: env_path("NIER_UPDATE_DIR", || home.join(".local/lib/nier")),
@@ -473,6 +518,8 @@ impl Config {
         c.worker_disabled_plugins = Vec::new();
         c.chat_denied_tools = Vec::new();
         c.worker_append_prompt_file = None;
+        c.rules_repo = None;
+        c.outside_rules = outside_rule_files(&dir.join("home"));
         c.dsn_path = dir.join("errors-dsn");
         c.docs_repos = vec![dir.join("docs")];
         c.docs_pull = false;
@@ -502,6 +549,7 @@ impl Config {
         c.mirror_tmp_dir = dir.join("mirror-tmp");
         c.mirror_host_label = None;
         c.permission_judge = PermissionJudge::Nier;
+        c.runner = Runner::Off;
         c.agent_rules_file = None;
         c.auto_items = false;
         c.sso_url = None;
@@ -671,6 +719,17 @@ mod tests {
         assert_eq!(claude_program(true, Some("claude".into()), path.clone(), home), "claude");
         std::fs::write(dir.path().join("claude.cmd"), "").unwrap();
         assert_eq!(claude_program(true, Some("claude".into()), path, home), dir.path().join("claude.cmd").to_string_lossy());
+    }
+
+    #[test]
+    fn the_runner_is_off_unless_built_in_is_asked_for() {
+        for off in [None, Some(""), Some(" "), Some("off")] {
+            assert_eq!(parse_runner(off), Ok(Runner::Off), "{off:?}");
+        }
+        assert_eq!(parse_runner(Some("built-in")), Ok(Runner::BuiltIn));
+        for other in ["external", "biult-in", "on"] {
+            assert!(parse_runner(Some(other)).unwrap_err().contains("off (default) or built-in"), "{other}");
+        }
     }
 
     #[test]

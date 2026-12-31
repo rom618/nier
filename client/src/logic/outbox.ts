@@ -1,4 +1,5 @@
-import type { Item } from "../api/types";
+import type { Choice, Item } from "../api/types";
+import { t, known, told } from "../lang";
 
 export interface Pick {
   ans: string;
@@ -9,28 +10,38 @@ export interface Pick {
 
 export type Picks = Record<number, Pick>;
 
+const NIER_CHOICES: Item["kind"][] = ["permission", "proposal", "route", "decision"];
+
+export function choiceLabel(item: Item, c: Choice): string {
+  if (!c.said) return NIER_CHOICES.includes(item.kind) && c.id !== c.label ? known(c.label) : c.label;
+  const text = told(c.said, c.label);
+  // The server cuts a long label at 70 characters.
+  return c.label.endsWith("...") && [...text].length > 70 ? `${[...text].slice(0, 70).join("")}...` : text;
+}
+
+// An agent's own choices are bare strings, so their id is their label: only Nier's are translated.
 export function rowChoices(item: Item): { label: string; ans: string }[] {
-  if (item.choices && item.choices.length) return item.choices.map((c) => ({ label: c.label, ans: c.id }));
+  if (item.choices && item.choices.length) return item.choices.map((c) => ({ label: choiceLabel(item, c), ans: c.id }));
   if (item.kind === "permission") {
     return [
-      { label: "Allow", ans: "allow" },
-      { label: "Allow always", ans: "allow_always" },
-      { label: "Deny", ans: "deny" },
+      { label: t("Allow"), ans: "allow" },
+      { label: t("Allow always"), ans: "allow_always" },
+      { label: t("Deny"), ans: "deny" },
     ];
   }
   if (item.kind === "proposal") {
     return [
-      { label: "Accept", ans: "accept" },
-      { label: "Refuse", ans: "refuse" },
+      { label: t("Accept"), ans: "accept" },
+      { label: t("Refuse"), ans: "refuse" },
     ];
   }
   if (item.kind === "check" || item.kind === "decision") {
     return [
-      { label: "Yes", ans: "yes" },
-      { label: "No", ans: "no" },
+      { label: t("Yes"), ans: "yes" },
+      { label: t("No"), ans: "no" },
     ];
   }
-  if (item.kind === "later") return [{ label: "Done", ans: "done" }];
+  if (item.kind === "later") return [{ label: t("Done##later"), ans: "done" }];
   return [];
 }
 
@@ -81,12 +92,12 @@ export function clearPick(picks: Picks, id: number): Picks {
 export function closedLine(item: Item, pick: Pick): string {
   const label = pick.label.toLowerCase();
   if (item.kind === "permission") return `${label}: ${item.short}`;
-  if (item.kind === "question") return `answered: ${pick.note || pick.label}`;
+  if (item.kind === "question") return t("answered: {answer}", { answer: pick.note || pick.label });
   return `${pick.label}: ${item.short}${pick.note ? ` (${pick.note})` : ""}`;
 }
 
 export function labelFor(item: Item, choice: string | null | undefined): string {
-  if (!choice) return "Note";
+  if (!choice) return t("Note");
   return rowChoices(item).find((c) => c.ans === choice)?.label ?? choice;
 }
 

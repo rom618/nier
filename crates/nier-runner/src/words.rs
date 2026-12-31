@@ -89,6 +89,12 @@ pub fn words(argv: &[String]) -> String {
     std::iter::once(name).chain(more).collect::<Vec<_>>().join(" ")
 }
 
+/// The program that is run, by name only, never what a shell is given to run. Empty when it could hold text or a secret.
+pub fn program(argv: &[String]) -> String {
+    let name = unwrapped(argv).first().map_or("", |first| file_name(first));
+    Some(name).filter(|name| plain(name)).unwrap_or_default().to_string()
+}
+
 /// `argv` without its leading `NAME=value` and wrappers.
 fn unwrapped(mut argv: &[String]) -> &[String] {
     while let Some((first, rest)) = argv.split_first() {
@@ -185,6 +191,20 @@ mod tests {
 
     fn name(parts: &[&str]) -> String {
         words(&argv(parts))
+    }
+
+    #[test]
+    fn a_program_is_named_without_its_folder_or_what_follows() {
+        let of = |parts: &[&str]| program(&argv(parts));
+        assert_eq!(of(&["/opt/x/cargo", "test", "hunter2"]), "cargo");
+        assert_eq!(of(&["API_KEY=hunter2", "timeout", "5", "./run.sh"]), "run.sh");
+        assert_eq!(of(&["bash", "-c", "cd /a && npm ci"]), "bash");
+        assert_eq!(of(&["sh", "-c", "echo <<EOF\nhunter2 x\nEOF"]), "sh");
+        assert_eq!(of(&["timeout", "5", "/bin/zsh", "-lc", "echo <<'EOF'\nhunter3\nEOF"]), "zsh");
+        assert_eq!(of(&["env", "-S", "sh -c 'cd /x/hunter2 && ls'"]), "");
+        assert_eq!(of(&["sk-0123456789abcdef0123"]), "");
+        assert_eq!(of(&["my tool"]), "");
+        assert_eq!(of(&[]), "");
     }
 
     #[test]

@@ -1,3 +1,4 @@
+use crate::util::said::shown;
 use crate::AppState;
 use crate::db::topic_roles as q;
 use crate::error::{ServiceError, ServiceResult};
@@ -10,7 +11,7 @@ pub async fn is_update(state: &AppState, topic_id: i64) -> ServiceResult<bool> {
 
 pub async fn ensure_not_update(state: &AppState, topic_id: i64) -> ServiceResult<()> {
     if is_update(state, topic_id).await? {
-        return Err(ServiceError::BadRequest("nier-update takes no work from other topics".into()));
+        return Err(ServiceError::BadRequest(shown!("nier-update takes no work from other topics").into()));
     }
     Ok(())
 }
@@ -18,7 +19,7 @@ pub async fn ensure_not_update(state: &AppState, topic_id: i64) -> ServiceResult
 pub async fn ensure_free(state: &AppState, topic_ids: &[i64]) -> ServiceResult<()> {
     for id in topic_ids {
         if is_update(state, *id).await? {
-            return Err(ServiceError::Conflict("nier-update is Nier's own topic: it cannot be renamed, merged, moved, split or archived".into()));
+            return Err(ServiceError::Conflict(shown!("nier-update is Nier's own topic: it cannot be renamed, merged, moved, split or archived").into()));
         }
     }
     Ok(())

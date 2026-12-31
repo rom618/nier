@@ -1,5 +1,6 @@
 import type { ReaderRefresh, ReaderRepo } from "../api/types";
 import { dur } from "./format";
+import { t } from "../lang";
 
 export interface PageRef {
   repo: string;
@@ -55,9 +56,9 @@ export function askDraft(repo: string, path: string): string {
 }
 
 export function refreshNote(kind: ReaderRepo["kind"] | undefined, out: ReaderRefresh): string {
-  if (kind === "packages") return "Reloaded";
-  if (!out.ok) return `Could not update: ${out.outcome}`;
-  return out.outcome.includes("up to date") ? "Already up to date" : "Updated";
+  if (kind === "packages") return t("Reloaded");
+  if (!out.ok) return t("Could not update: {error}", { error: out.outcome });
+  return out.outcome.includes("up to date") ? t("Already up to date") : t("Updated");
 }
 
 export function hasHeading(text: string): boolean {
@@ -82,5 +83,5 @@ export function statusTone(status: string | null | undefined): "ok" | "muted" | 
 
 export function commitAge(ms: number, now: number): string {
   const min = Math.max(0, Math.floor((now - ms) / 60000));
-  return `${dur(min * 60, () => `${Math.max(min, 1)} min`)} ago`;
+  return t("{time} ago", { time: dur(min * 60, () => t("{n} min", { n: Math.max(min, 1) })) });
 }

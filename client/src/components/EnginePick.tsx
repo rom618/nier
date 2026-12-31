@@ -2,6 +2,7 @@ import { useEffect, useMemo, useRef } from "react";
 import { engineAtDigit, pickable, stepEngine } from "../logic/engines";
 import { digitOf } from "../logic/keys";
 import { useStore } from "../store/store";
+import { t } from "../lang";
 
 export function EnginePick({ value, onChange, onSubmit, autoFocus = false }: { value: string; onChange: (engine: string) => void; onSubmit?: () => void; autoFocus?: boolean }) {
   const engines = useStore((s) => s.engines);
@@ -20,7 +21,7 @@ export function EnginePick({ value, onChange, onSubmit, autoFocus = false }: { v
       className="enginepick"
       id="enginePick"
       role="radiogroup"
-      aria-label="Engine"
+      aria-label={t("Engine")}
       onKeyDown={(e) => {
         const digit = digitOf(e);
         const stop = () => {
@@ -58,7 +59,7 @@ export function EnginePick({ value, onChange, onSubmit, autoFocus = false }: { v
         >
           <span className="epk">{i + 1}</span>
           {p.label}
-          {p.auto && <span className="tag">Auto</span>}
+          {p.auto && <span className="tag">{t("Auto")}</span>}
         </button>
       ))}
     </div>

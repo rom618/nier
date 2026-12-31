@@ -1,3 +1,5 @@
+import { t } from "../lang";
+
 export interface Me {
   read_only: boolean;
   mirror: boolean;
@@ -13,12 +15,12 @@ const READS_ONLY = /^\/api\/topics\/\d+\/folder\/preview$/;
 export const blocksWrite = (readOnly: boolean, method: string, path = ""): boolean => readOnly && !["GET", "HEAD"].includes(method.toUpperCase()) && !READS_ONLY.test(path);
 
 export function mirrorLine(asOf: number | null, host: string | null): string {
-  const offline = `${host ?? "the main computer"} is offline`;
-  if (asOf === null) return `Copy of an earlier state, ${offline}`;
-  const t = new Date(asOf);
-  const hh = String(t.getHours()).padStart(2, "0");
-  const mm = String(t.getMinutes()).padStart(2, "0");
-  return `Copy from ${hh}:${mm}, ${offline}`;
+  const offline = t("{host} is offline", { host: host ?? t("the main computer") });
+  if (asOf === null) return t("Copy of an earlier state, {offline}", { offline });
+  const at = new Date(asOf);
+  const hh = String(at.getHours()).padStart(2, "0");
+  const mm = String(at.getMinutes()).padStart(2, "0");
+  return t("Copy from {time}, {offline}", { time: `${hh}:${mm}`, offline });
 }
 
 export function meChanged(before: Me, after: Me): boolean {

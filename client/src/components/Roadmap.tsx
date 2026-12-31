@@ -5,6 +5,7 @@ import { chooseChapter, selectNode, showRoadmap } from "../store/actions";
 import { useStore } from "../store/store";
 import { useMobile } from "./Primitives";
 import { RoadChapterMap, RoadDetail } from "./RoadmapParts";
+import { t } from "../lang";
 
 const MARGIN = 2;
 
@@ -39,12 +40,12 @@ function Caps({ chapters, current }: { chapters: RoadChapter[]; current: number 
     strip.current?.querySelector('[aria-pressed="true"]')?.scrollIntoView({ block: "nearest", inline: "nearest" });
   }, [current]);
   return (
-    <div className="roadcaps" role="group" aria-label="Chapters" ref={strip}>
+    <div className="roadcaps" role="group" aria-label={t("Chapters")} ref={strip}>
       <button type="button" aria-pressed={current === "all"} data-chapter="all" onClick={() => chooseChapter("all")}>
-        All topics
+        {t("All topics")}
       </button>
       {chapters.map((c) => (
-        <button type="button" key={c.topic_id} aria-pressed={current === c.topic_id} data-chapter={c.topic_id} title={c.total > 0 ? `${c.done} of ${c.total} done` : "Nothing yet"} onClick={() => chooseChapter(c.topic_id)}>
+        <button type="button" key={c.topic_id} aria-pressed={current === c.topic_id} data-chapter={c.topic_id} title={c.total > 0 ? t("{n} of {total} done", { n: c.done, total: c.total }) : t("Nothing yet")} onClick={() => chooseChapter(c.topic_id)}>
           {c.name}
           {c.total > 0 && (
             <span>
@@ -75,7 +76,7 @@ export function Roadmap() {
   const now = shown.length ? pickNow(shown[0]) : null;
   const sel = picked !== null && all.some((n) => n.id === picked) ? picked : now;
   const node = nodesOf(shown).find((n) => n.id === sel) ?? all.find((n) => n.id === sel);
-  const topicName = (id: number) => every.find((c) => c.topic_id === id)?.name ?? topics.find((t) => t.id === id)?.name ?? "another topic";
+  const topicName = (id: number) => every.find((c) => c.topic_id === id)?.name ?? topics.find((t) => t.id === id)?.name ?? t("another topic");
 
   const pick = (n: RoadNode) => {
     if (!nodesOf(shown).some((x) => x.id === n.id)) chooseChapter(n.topic_id);
@@ -97,18 +98,18 @@ export function Roadmap() {
   }, [width, data, current, now, body]);
 
   return (
-    <section className="view road" id="v-roadmap" aria-label="Road map">
+    <section className="view road" id="v-roadmap" aria-label={t("Road map")}>
       <div className="roadpanel">
         <div className="roadtop">
-          <h2>Road map</h2>
+          <h2>{t("Road map")}</h2>
           {data && chapters.length > 0 && <Caps chapters={chapters} current={current} />}
-          <button type="button" className="quiet roadback" data-act="road-back" title="Back to the conversation (Esc)" onClick={() => showRoadmap(false)}>
-            Back
+          <button type="button" className="quiet roadback" data-act="road-back" title={t("Back to the conversation (Esc)")} onClick={() => showRoadmap(false)}>
+            {t("Back")}
           </button>
         </div>
         <div className="roadbody" ref={body} onWheel={slide}>
-          {!data && <p className="roadempty">{error ? `Road map not loaded: ${error}` : "Loading the road map..."}</p>}
-          {data && !shown.length && <p className="roadempty">Nothing is planned yet: the tasks of your topics show here with their order.</p>}
+          {!data && <p className="roadempty">{error ? t("Road map not loaded: {error}", { error }) : t("Loading the road map...")}</p>}
+          {data && !shown.length && <p className="roadempty">{t("Nothing is planned yet: the tasks of your topics show here with their order.")}</p>}
           {width > 0 && shown.map((c) => <RoadChapterMap key={c.topic_id} chapter={c} named={current === "all"} width={width} vertical={vertical} sel={sel} topicName={topicName} onPick={pick} />)}
         </div>
         {node && (

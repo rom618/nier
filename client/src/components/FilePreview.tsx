@@ -5,6 +5,7 @@ import { set, useStore } from "../store/store";
 import { Lightbox } from "./Images";
 import { Md } from "./Md";
 import { Btn, Modal } from "./Primitives";
+import { t } from "../lang";
 
 function PreviewModal({ topic, path, preview, onClose }: { topic: number; path: string; preview: FileView; onClose: () => void }) {
   useEffect(() => {
@@ -19,10 +20,10 @@ function PreviewModal({ topic, path, preview, onClose }: { topic: number; path: 
         <div className="fph">
           <b title={path}>{baseName(path)}</b>
           <Btn small data-act="open-desktop" onClick={() => openOnDesktop(topic, path)}>
-            Open on desktop
+            {t("Open on desktop")}
           </Btn>
           <Btn small variant="ghost" data-act="close-preview" onClick={onClose}>
-            Close
+            {t("Close")}
           </Btn>
         </div>
         <div className="fpb" id="filePreview">

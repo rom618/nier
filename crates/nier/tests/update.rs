@@ -7,15 +7,15 @@ use axum::routing::get;
 use nier::platform::{files, shell};
 use nier::services::update::{self, Options, Outcome, Phase};
 use sha2::{Digest, Sha256};
-#[cfg(unix)]
+#[cfg(target_os = "linux")]
 use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 const LINUX_ARM64: bool = cfg!(all(target_os = "linux", target_arch = "aarch64"));
-const MANIFEST: &str = if cfg!(windows) { "/latest-windows.json" } else if LINUX_ARM64 { "/latest-aarch64.json" } else { "/latest.json" };
-const ARCHIVE: &str = if cfg!(windows) { "nier-windows-x86_64.tar.gz" } else if LINUX_ARM64 { "nier-linux-aarch64.tar.gz" } else { "nier-linux-x86_64.tar.gz" };
+const MANIFEST: &str = if cfg!(windows) { "/latest-windows.json" } else if cfg!(target_os = "macos") { "/latest-macos.json" } else if LINUX_ARM64 { "/latest-aarch64.json" } else { "/latest.json" };
+const ARCHIVE: &str = if cfg!(windows) { "nier-windows-x86_64.tar.gz" } else if cfg!(target_os = "macos") { "nier-macos-aarch64.tar.gz" } else if LINUX_ARM64 { "nier-linux-aarch64.tar.gz" } else { "nier-linux-x86_64.tar.gz" };
 const NIER: &str = if cfg!(windows) { "nier.exe" } else { "nier" };
 const CLIENT: &str = if cfg!(windows) { "nier-client.exe" } else { "nier-client" };
 
@@ -107,7 +107,7 @@ async fn setup(new_build: &str, running: &str, health_build: &str) -> Setup {
     let addr = listener.local_addr().unwrap();
     tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
     let calls = work.path().join("systemctl-calls");
-    let script = common::fake_program(work.path(), "systemctl", &format!("echo \"$(date +%s%N) $@\" >> {}", common::sh_path(&calls)));
+    let script = common::fake_program(work.path(), "systemctl", &format!("echo \"{NOW} $@\" >> {}", common::sh_path(&calls)));
     let dir = work.path().join("lib");
     std::fs::create_dir_all(dir.join("releases")).unwrap();
     let db_path = work.path().join("nier.db");
@@ -130,14 +130,17 @@ async fn setup(new_build: &str, running: &str, health_build: &str) -> Setup {
     Setup { _work: work, dir, calls, fake, opts }
 }
 
+/// The time in nanoseconds: the `date` of a Mac has none.
+const NOW: &str = if cfg!(target_os = "macos") { "$(perl -MTime::HiRes=time -e 'printf \"%.0f\", time * 1e9')" } else { "$(date +%s%N)" };
+
 fn call_lines(calls: &Path) -> Vec<(u128, String)> {
     std::fs::read_to_string(calls)
         .unwrap()
         .lines()
         .map(|l| {
             let (t, rest) = l.split_once(' ').unwrap();
-            // On Windows `systemctl --user` is `nier service`.
-            let rest = if cfg!(windows) { rest.replacen("service ", "--user ", 1) } else { rest.to_string() };
+            // On Windows and on a Mac `systemctl --user` is `nier service`.
+            let rest = if cfg!(any(windows, target_os = "macos")) { rest.replacen("service ", "--user ", 1) } else { rest.to_string() };
             (t.parse().unwrap(), rest)
         })
         .collect()
@@ -169,8 +172,11 @@ fn old_client(dir: &Path) {
     std::fs::write(dir.join(CLIENT), "client old1").unwrap();
 }
 
-fn client(dir: &Path) -> String {
-    std::fs::read_to_string(dir.join(CLIENT)).unwrap()
+/// The client of a Mac is the application in `~/Applications`, not a file of the releases folder.
+fn assert_client(dir: &Path, holds: &str) {
+    if !cfg!(target_os = "macos") {
+        assert_eq!(std::fs::read_to_string(dir.join(CLIENT)).unwrap(), holds);
+    }
 }
 
 fn releases(dir: &Path) -> Vec<String> {
@@ -196,8 +202,8 @@ async fn uc_update_1_apply_switches_current_installs_the_client_and_keeps_three_
     assert_eq!(out, Outcome::Updated { build: "newbuild0001".into() });
     assert_eq!(link(&s.dir).unwrap(), Path::new("releases/newbuild0001"));
     assert_eq!(std::fs::read_to_string(s.dir.join("current").join(NIER)).unwrap(), "binary newbuild0001");
-    assert_eq!(std::fs::read_to_string(s.dir.join(CLIENT)).unwrap(), "client newbuild0001");
-    #[cfg(unix)]
+    assert_client(&s.dir, "client newbuild0001");
+    #[cfg(target_os = "linux")]
     assert!(std::fs::metadata(s.dir.join(CLIENT)).unwrap().permissions().mode() & 0o111 != 0);
     assert_eq!(releases(&s.dir), ["newbuild0001", "old3", "old4"]);
     assert_eq!(restart_times(&s.calls).len(), 1);
@@ -238,7 +244,7 @@ async fn uc_update_3_health_that_never_reaches_the_new_build_rolls_back() {
     let st = update::read_state(&s.dir).unwrap();
     assert_eq!((st.state, st.build.as_str(), st.step.as_str()), (Phase::RolledBack, "newbuild0001", "health"));
     assert!(st.error.is_some());
-    assert_eq!(client(&s.dir), "client old1");
+    assert_client(&s.dir, "client old1");
 }
 
 #[tokio::test]
@@ -460,21 +466,21 @@ fn assert_kept(s: &Setup) {
     assert_eq!(calls[calls.len() - 3..], ["--user stop nier", "--user daemon-reload", "--user start nier"]);
     let st = update::read_state(&s.dir).unwrap();
     assert_eq!((st.state, st.step.as_str()), (Phase::Failed, "kept"));
-    assert_eq!(client(&s.dir), "client newbuild0001");
+    assert_client(&s.dir, "client newbuild0001");
 }
 
 #[tokio::test]
 async fn uc_update_3_a_crash_during_startup_with_nothing_pending_rolls_back() {
     let (s, _) = crash_during("startup", false).await;
     assert_rolled_back(&s, "health");
-    assert_eq!(client(&s.dir), "client old1");
+    assert_client(&s.dir, "client old1");
 }
 
 #[tokio::test]
 async fn uc_update_3_a_crash_during_migrate_before_the_migration_is_applied_rolls_back() {
     let (s, _) = crash_during("migrate", false).await;
     assert_rolled_back(&s, "health");
-    assert_eq!(client(&s.dir), "client old1");
+    assert_client(&s.dir, "client old1");
 }
 
 #[tokio::test]
@@ -489,7 +495,7 @@ async fn failing_restart(migration_applied: bool) -> (Setup, String) {
     old_release(&s.dir, "old1", 1000);
     common::symlink_dir(Path::new("releases/old1"), &s.dir.join("current"));
     *s.fake.health.lock().unwrap() = ready_release();
-    common::fake_program(s.calls.parent().unwrap(), "systemctl", &format!("echo \"$(date +%s%N) $@\" >> {}\n[ \"$2\" != restart ]", common::sh_path(&s.calls)));
+    common::fake_program(s.calls.parent().unwrap(), "systemctl", &format!("echo \"{NOW} $@\" >> {}\n[ \"$2\" != restart ]", common::sh_path(&s.calls)));
     if migration_applied {
         apply_an_unknown_migration(&s.opts.db_path).await;
     }
@@ -589,4 +595,42 @@ async fn a_release_file_that_cannot_be_read_is_a_failed_update_with_its_reason()
     assert_eq!((state.state, state.step.as_str()), (Phase::Failed, "check"));
     assert!(state.error.as_deref().is_some_and(|e| e.contains("Connect")), "{:?}", state.error);
     assert!(!update::in_progress(&s.dir), "uninstall and a new update are allowed again");
+}
+
+#[tokio::test]
+async fn two_applies_at_once_update_once_and_refuse_the_other() {
+    let s = setup("newbuild0001", "old1", "newbuild0001").await;
+    old_release(&s.dir, "old1", 1000);
+    common::symlink_dir(Path::new("releases/old1"), &s.dir.join("current"));
+    let (first, second) = tokio::join!(update::apply(&s.opts, &|_| {}), update::apply(&s.opts, &|_| {}));
+    assert_eq!(first.unwrap(), Outcome::Updated { build: "newbuild0001".into() });
+    assert_eq!(second.unwrap_err().to_string(), "an update is already running");
+    assert_eq!(*s.fake.served.lock().unwrap(), 1);
+    assert_eq!(releases(&s.dir), ["newbuild0001", "old1"]);
+    assert_eq!(std::fs::read_to_string(s.dir.join("current").join(NIER)).unwrap(), "binary newbuild0001");
+    assert_eq!(restart_times(&s.calls).len(), 1);
+    assert_eq!(update::read_state(&s.dir).unwrap().state, Phase::Done);
+}
+
+#[tokio::test]
+async fn while_another_update_holds_the_lock_the_button_and_apply_change_nothing() {
+    let s = setup("newbuild0001", "old1", "newbuild0001").await;
+    let state = r#"{"state":"done","build":"old1","step":"done","at":1}"#;
+    std::fs::write(s.dir.join(update::STATE_FILE), state).unwrap();
+    let lock = std::fs::File::create(s.dir.join("update.lock")).unwrap();
+    lock.try_lock().unwrap();
+    let mut config = nier::config::Config::for_dir(s.dir.parent().unwrap());
+    config.update_url = Some(s.opts.url.clone());
+    config.update_dir = s.dir.clone();
+    config.systemctl_bin = s.opts.systemctl.clone();
+    let button = update::start(&config).await.unwrap_err();
+    assert!(button.to_string().contains("already running"), "{button}");
+    let typed = update::apply(&s.opts, &|_| {}).await.unwrap_err();
+    assert_eq!(typed.to_string(), "an update is already running");
+    assert_eq!(std::fs::read_to_string(s.dir.join(update::STATE_FILE)).unwrap(), state);
+    assert!(releases(&s.dir).is_empty());
+    assert!(!s.calls.exists());
+    // Not drop alone: a child started by another test still shares the lock until it runs its program.
+    lock.unlock().unwrap();
+    update::start(&config).await.unwrap();
 }

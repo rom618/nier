@@ -99,7 +99,7 @@ fn thread_params(spec: &WorkerSpec, rules: Option<&str>) -> Value {
 }
 
 /// Why the answer to `thread/start` or `thread/resume` does not start the worker.
-fn refusal(asked: &Value, response: &Value, profiled: bool) -> Option<EngineError> {
+fn refusal(asked: &Value, response: &Value, profiled: bool, managed: bool) -> Option<EngineError> {
     if let Some(error) = response.get("error") {
         let method = asked["method"].as_str().unwrap_or("thread/start");
         let message = format!("codex refused {method}: {}", error.get("message").and_then(Value::as_str).unwrap_or(""));
@@ -107,7 +107,10 @@ fn refusal(asked: &Value, response: &Value, profiled: bool) -> Option<EngineErro
     }
     // Managed rules put their own profile in place of a refused one and only warn.
     let applied = response.pointer("/result/activePermissionProfile/id").and_then(Value::as_str).unwrap_or("none");
-    (profiled && applied != limits::PROFILE).then(|| EngineError::NoSandbox(format!("Codex applied the permission profile `{applied}` in place of the one asked")))
+    if profiled && applied != limits::PROFILE {
+        return Some(EngineError::NoSandbox(format!("Codex applied the permission profile `{applied}` in place of the one asked")));
+    }
+    (managed && applied_of(response, profiled).managed_profile.is_none()).then(|| EngineError::NoSandbox("Codex did not apply its managed profile".into()))
 }
 
 /// The permission profile and the network Codex says the thread has.
@@ -332,7 +335,7 @@ impl Engine for CodexEngine {
         };
         fifo.write(&first).await?;
         let response = self.wait_for_response(&spec.name, &dir, START_ID, deadline).await?;
-        if let Some(refused) = refusal(&first, &response, profiled) {
+        if let Some(refused) = refusal(&first, &response, profiled, spec.limits.as_ref().is_some_and(|l| l.managed)) {
             let _ = self.kill(&spec.name).await;
             return Err(refused);
         }
@@ -494,6 +497,22 @@ mod tests {
         }
     }
 
+    #[test]
+    fn a_managed_start_needs_the_profile_of_the_administrator() {
+        let answer = |profile: Value| json!({"result": {"activePermissionProfile": profile}});
+        let asked = json!({"method": "thread/start"});
+        let cases = [
+            (answer(json!({"id": "example-profile"})), true),
+            (answer(json!({"id": ":danger-full-access"})), false),
+            (answer(Value::Null), false),
+            (json!({"result": {}}), false),
+        ];
+        for (response, applied) in cases {
+            assert_eq!(refusal(&asked, &response, false, true).is_none(), applied, "{response}");
+            assert!(refusal(&asked, &response, false, false).is_none(), "{response}");
+        }
+    }
+
     #[cfg(unix)]
     #[test]
     fn script_makes_the_fifo_holds_it_open_keeps_the_pane_tty_open_and_keeps_secrets_out_of_the_command_line() {
@@ -509,7 +528,7 @@ mod tests {
     }
 
     fn limits(access: Access) -> Limits {
-        Limits { access, network: false, writable: vec!["/t/topic".into()], deny_read: vec![] }
+        Limits { access, network: false, writable: vec!["/t/topic".into()], deny_read: vec![], managed: false }
     }
 
     #[cfg(unix)]

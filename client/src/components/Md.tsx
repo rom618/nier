@@ -7,6 +7,7 @@ import { currentTopicId } from "../store/selectors";
 import { CodeBlock } from "./CodeBlock";
 import { Diagram, Tex } from "./Diagram";
 import "../md.css";
+import { t } from "../lang";
 
 export type PageLink = (href: string) => (() => void) | null;
 
@@ -30,7 +31,7 @@ function FileLink({ path, children }: { path: string; children: ReactNode }) {
     if (topic !== null) openFile(topic, path);
   };
   return (
-    <button type="button" className="mdfile" data-path={path} title={`Open ${path}`} onClick={open}>
+    <button type="button" className="mdfile" data-path={path} title={t("Open {name}", { name: path })} onClick={open}>
       {children}
     </button>
   );
@@ -60,7 +61,7 @@ function segs(list: Seg[], key: string, ctx: Ctx): ReactNode[] {
         return ctx.linked ? (
           g.text
         ) : (
-          <button key={k} type="button" className="mditem" data-item={g.id} title={`Open item #${g.id}`} onClick={() => void openItemRef(g.id)}>
+          <button key={k} type="button" className="mditem" data-item={g.id} title={t("Open item #{id}", { id: g.id })} onClick={() => void openItemRef(g.id)}>
             {g.text}
           </button>
         );

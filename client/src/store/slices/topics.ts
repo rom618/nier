@@ -28,6 +28,7 @@ import { fail, focusComposer, openThread, openWait, saveLastThreads, toast } fro
 import { showApplied } from "./stats";
 import { placeTopic, unpinSlot } from "./slots";
 import { loadTopics, refresh } from "./stream";
+import { t as tr } from "../../lang";
 
 export interface TopicsSlice {
   topics: Topic[];
@@ -83,7 +84,7 @@ export async function togglePause() {
     const th = cur.thread.base === "paused" ? await api.resumeThread(cur.thread.id) : await api.pauseThread(cur.thread.id);
     upsertTopicThread(th);
   } catch (e) {
-    toast(`Could not change the thread: ${fail(e)}`);
+    toast(tr("Could not change the thread: {error}", { error: fail(e) }));
   }
 }
 
@@ -96,7 +97,7 @@ export async function toggleArchive() {
     const i = getState().slots.indexOf(topic.id);
     if (topic.state === "archived" && i >= 0) await unpinSlot(i);
   } catch (e) {
-    toast(`Could not archive: ${fail(e)}`);
+    toast(tr("Could not archive: {error}", { error: fail(e) }));
   }
 }
 
@@ -115,7 +116,7 @@ export async function toggleDone() {
       if (i >= 0) await unpinSlot(i);
     }
   } catch (e) {
-    toast(`Could not change state: ${fail(e)}`);
+    toast(tr("Could not change state: {error}", { error: fail(e) }));
   }
 }
 
@@ -135,13 +136,13 @@ export async function applyMove(): Promise<boolean> {
   try {
     await api.moveThread(mv.thread, mv.topicId, false);
   } catch (e) {
-    toast(`Could not move: ${fail(e)}`);
+    toast(tr("Could not move: {error}", { error: fail(e) }));
     return false;
   }
   set({ move: null, modal: null });
   await refresh();
   await openThread(mv.thread);
-  toast(`Moved to ${mv.topicName}`, { label: "Undo", run: showApplied });
+  toast(tr("Moved to {name}", { name: mv.topicName }), { label: tr("Undo"), run: showApplied });
   return true;
 }
 
@@ -155,9 +156,10 @@ export async function toggleThreadArchive() {
     await refresh();
     const next = archiving ? getState().topics.find((t) => t.id === cur.topic.id)?.threads.find((t) => !t.archived) : undefined;
     if (next) await openThread(next.id);
-    toast(`Thread ${cur.thread.title} ${archiving ? "archived" : "unarchived"}`, { label: "Undo", run: showApplied });
+    const title = cur.thread.title;
+    toast(archiving ? tr("Thread {title} archived", { title }) : tr("Thread {title} unarchived", { title }), { label: tr("Undo"), run: showApplied });
   } catch (e) {
-    toast(`Could not ${archiving ? "archive" : "unarchive"} the thread: ${fail(e)}`);
+    toast(archiving ? tr("Could not archive the thread: {error}", { error: fail(e) }) : tr("Could not unarchive the thread: {error}", { error: fail(e) }));
   }
 }
 
@@ -167,7 +169,7 @@ export async function renameThread(thread: number, title: string): Promise<strin
     set({ modal: null });
     if (!out.changed) return null;
     await refresh();
-    toast(`Thread renamed to ${title.trim()}`, { label: "Undo", run: showApplied });
+    toast(tr("Thread renamed to {title}", { title: title.trim() }), { label: tr("Undo"), run: showApplied });
     return null;
   } catch (e) {
     return fail(e);
@@ -217,7 +219,7 @@ function failCreation(kind: "topic" | "thread", name: string, localTopic: number
     if (fallback !== null) void openThread(fallback);
     else set({ current: null });
   }
-  toast(`Not created: ${fail(e)}`);
+  toast(tr("Not created: {error}", { error: fail(e) }));
 }
 
 export function takeRetryName(kind: "topic" | "thread"): string {
@@ -240,7 +242,7 @@ export function createTopicNamed(name: string, engine: string, slot: number | nu
     .createTopic({ name: name.trim(), kind: "task", engine })
     .then((made) => {
       const real = made.threads[0]?.id;
-      if (real === undefined) throw new Error("the server returned no thread");
+      if (real === undefined) throw new Error(tr("the server returned no thread"));
       set((st) => ({ topics: settleTopic(st.topics, localTopic, made) }));
       moveLocalState(localThread, real, localTopic, made.id);
       rt.creations.delete(localThread);
@@ -280,7 +282,7 @@ export function createThreadNamed(title: string, engine: string) {
     .then(() => api.createTopic({ name: title.trim(), kind: "task", parent_topic: topicId, engine }))
     .then((made) => {
       const real = made.threads.find((t) => t.title === title.trim());
-      if (!real) throw new Error("the server returned no thread");
+      if (!real) throw new Error(tr("the server returned no thread"));
       set((st) => ({ topics: settleThread(st.topics, localThread, made) }));
       moveLocalState(localThread, real.id, null, made.id);
       rt.creations.delete(localThread);
@@ -313,10 +315,10 @@ export async function runSplit(parts: SplitPartIn[], dryRun: boolean): Promise<S
     await refresh();
     const first = out.topics[0];
     if (first) await openThread(first.thread_id);
-    toast(`Split into ${out.topics.map((t) => t.name).join(", ")}`, { label: "Undo", run: showApplied });
+    toast(tr("Split into {list}", { list: out.topics.map((t) => t.name).join(", ") }), { label: tr("Undo"), run: showApplied });
     return out;
   } catch (e) {
-    toast(`${dryRun ? "Cannot split" : "Could not split"}: ${fail(e)}`);
+    toast(dryRun ? tr("Cannot split: {error}", { error: fail(e) }) : tr("Could not split: {error}", { error: fail(e) }));
     return null;
   }
 }
@@ -339,7 +341,7 @@ export async function changeEngine(topicId: number, threadId: number, engine: st
       rt.engineOverrides.delete(threadId);
       patch(before);
     }
-    toast(`Not changed: ${fail(e)}`);
+    toast(tr("Not changed: {error}", { error: fail(e) }));
     void loadTopics();
   }
 }
@@ -354,7 +356,7 @@ export async function changeTopicEngine(topicId: number, engine: string) {
     if (r.default_engine !== engine) patch(r.default_engine);
   } catch (e) {
     patch(before);
-    toast(`Not changed: ${fail(e)}`);
+    toast(tr("Not changed: {error}", { error: fail(e) }));
   }
 }
 
@@ -388,7 +390,7 @@ async function chatThread(): Promise<number | null> {
       thread = out.thread_id;
       if (!findThread(getState().topics, thread)) await refresh();
     } catch (e) {
-      if (!(e instanceof api.ApiError && e.status === 404)) toast(`Could not open Chat: ${fail(e)}`);
+      if (!(e instanceof api.ApiError && e.status === 404)) toast(tr("Could not open Chat: {error}", { error: fail(e) }));
       return null;
     }
   }

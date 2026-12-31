@@ -37,7 +37,7 @@ async fn rig(settings: Value) -> Rig {
     let mut env = env_with(|_| {}).await;
     env.state.runs = Arc::new(Shared::new(Arc::new(Plenty), Duration::from_millis(500)));
     env.state.agent_rules = Arc::new(agent_rules::parse(&json!({"settings": settings}).to_string()).unwrap());
-    for (key, models) in [("codex", "gpt-example"), ("codex probe", "gpt-example"), ("claude-code probe", "sonnet")] {
+    for (key, models) in [("codex", "gpt-example"), ("codex probe", "gpt-example"), ("claude-code probe", "sonnet"), ("pi", "prov/model-a"), ("pi probe", "prov/model-a"), ("agy", "gemini-example"), ("agy probe", "gemini-example")] {
         let choice = ModelChoice { id: models.into(), label: models.into(), group: "main".into(), provider: None };
         let answer = Answer { state: EngineState::Ready, models: Ok(vec![choice]), full_only: false };
         env.state.models.lock().await.insert(key.into(), Arc::new(tokio::sync::Mutex::new(Some((Instant::now(), answer)))));
@@ -121,14 +121,14 @@ fn free() -> Value {
 async fn the_five_tools_are_listed_only_where_sub_agents_are_offered() {
     let rig = rig(free()).await;
     let without = rig.listed("wrong token").await;
-    assert_eq!((without, rig.listed("tok-alpha").await), (10, 15));
+    assert_eq!((without, rig.listed("tok-alpha").await), (14, 19));
     sqlx::query("UPDATE topics SET kind = 'chat'").execute(&rig.env.state.pool).await.unwrap();
-    assert_eq!(rig.listed("tok-alpha").await, 11, "Chat has list_sent and none of the five");
+    assert_eq!(rig.listed("tok-alpha").await, 15, "Chat has list_sent and none of the five");
     let why = rig.refused("tok-alpha", "agent_start", ask()).await;
     assert!(why.contains("not offered"), "{why}");
 
     let other = self::rig(json!({"subagents.offer": [EngineKind::Codex.id()]})).await;
-    assert_eq!(other.listed("tok-alpha").await, 10);
+    assert_eq!(other.listed("tok-alpha").await, 14);
 }
 
 #[tokio::test]
@@ -191,29 +191,51 @@ async fn what_is_missing_from_a_start_is_named() {
 }
 
 #[tokio::test]
+async fn an_engine_is_taken_by_its_usual_name_and_an_unknown_word_gets_the_list() {
+    let rig = rig(free()).await;
+    let models = rig.tool("agent_models", json!({"engine": "antigravity"})).await;
+    assert!(models.starts_with("Antigravity (engine \"agy\")"), "{models}");
+    let mut arguments = ask();
+    arguments["engine"] = json!("gpt");
+    assert_eq!(rig.refused("tok-alpha", "agent_start", arguments).await, "gpt is not an engine: claude-code, codex, agy or pi");
+}
+
+#[tokio::test]
 async fn a_level_this_computer_refuses_is_not_offered_and_the_reason_is_said() {
     let rig = rig(free()).await;
     rig.env.state.models.lock().await["codex probe"].lock().await.as_mut().unwrap().1.full_only = true;
     let said = "Codex on this computer only runs with its managed profile: `full` only";
-    let from_claude = rig.tool("agent_models", json!({"engine": "codex"})).await;
-    assert!(from_claude.contains(&format!("{said}, which this conversation cannot give")), "{from_claude}");
-    assert!(!from_claude.contains("highest access") && !from_claude.contains("work"), "{from_claude}");
+    let from_automatic = rig.tool("agent_models", json!({"engine": "codex"})).await;
+    assert!(from_automatic.contains(said) && !from_automatic.contains("cannot give"), "{from_automatic}");
+    assert!(!from_automatic.contains("highest access") && !from_automatic.contains("work"), "{from_automatic}");
+    sqlx::query("UPDATE topics SET perm_mode = 'default'").execute(&rig.env.state.pool).await.unwrap();
+    let from_asking = rig.tool("agent_models", json!({"engine": "codex"})).await;
+    assert!(from_asking.contains(&format!("{said}, which this conversation cannot give")), "{from_asking}");
     sqlx::query("UPDATE threads SET engine = 'codex' WHERE id = ?").bind(rig.thread).execute(&rig.env.state.pool).await.unwrap();
     let from_codex = rig.tool("agent_models", json!({"engine": "codex"})).await;
     assert!(from_codex.contains(said) && !from_codex.contains("cannot give") && !from_codex.contains("network below full"), "{from_codex}");
 }
 
 #[tokio::test]
+async fn antigravity_is_listed_as_full_only() {
+    let rig = rig(free()).await;
+    sqlx::query("UPDATE threads SET engine = 'codex' WHERE id = ?").bind(rig.thread).execute(&rig.env.state.pool).await.unwrap();
+    let models = rig.tool("agent_models", json!({"engine": "agy"})).await;
+    assert!(models.contains("models: gemini-example") && models.contains("  Antigravity cannot be limited: ask for full"), "{models}");
+    assert!(!models.contains("highest access") && !models.contains("cannot give") && !models.contains("network"), "{models}");
+}
+
+#[tokio::test]
 async fn a_cap_is_spoken_of_only_when_one_is_set() {
     let rig = rig(free()).await;
     let models = rig.tool("agent_models", json!({})).await;
-    for words in ["Codex (engine \"", "models: gpt-example", "highest access from here: work", "models: opus, sonnet", "pi cannot run as a sub-agent yet"] {
+    for words in ["Codex (engine \"", "models: gpt-example", "highest access from here: work", "models: opus, sonnet", "highest access from here: read; no network below full", "Antigravity cannot be limited: ask for full, which this conversation cannot give"] {
         assert!(models.contains(words), "{words}: {models}");
     }
     let (started, _) = rig.start_silent().await;
     let waiting = rig.tool("agent_wait", json!({"seconds": 0})).await;
     for text in [models, started, waiting] {
-        for word in ["limit", "at most", "at once"] {
+        for word in ["limit of", "max_per", "at most", "at once"] {
             assert!(!text.to_lowercase().contains(word), "{word}: {text}");
         }
     }

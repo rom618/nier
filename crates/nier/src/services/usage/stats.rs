@@ -1,3 +1,4 @@
+use crate::util::said::shown;
 use crate::AppState;
 use crate::db::warmups as q;
 pub use crate::db::warmups::WarmupRow;
@@ -55,7 +56,7 @@ impl UsageSource for Meter {
     }
     async fn stats(&self, state: &AppState, now_ms: i64) -> ServiceResult<StatsView> {
         let groups = stats(self.api.as_ref(), &self.days, state, now_ms as f64).await?;
-        Ok(StatsView::Stats { page: StatsPage { group_label: "Engine family".into(), groups, pending: false } })
+        Ok(StatsView::Stats { page: StatsPage { group_label: shown!("Engine family").into(), groups, pending: false } })
     }
     async fn thread_accounts(&self, state: &AppState, now_ms: i64) -> ServiceResult<Vec<ThreadAccount>> {
         thread_accounts(self.api.as_ref(), state, now_ms).await

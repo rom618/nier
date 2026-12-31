@@ -1,5 +1,6 @@
 //! What setup reads of the machine: processes, the programs Nier uses, and the server's answer.
 
+pub use crate::cli::setup_common::{health, mcp_command, output};
 use super::registry::{self, Registry};
 use crate::cli::win::supervisor::env::Env;
 use crate::platform::{dirs, proc, service};
@@ -7,15 +8,12 @@ use std::ffi::OsString;
 use std::io;
 use std::os::windows::ffi::OsStringExt;
 use std::path::{Path, PathBuf};
-use std::process::Stdio;
 use std::time::Duration;
 use windows_sys::Win32::Foundation::CloseHandle;
 use windows_sys::Win32::System::Threading::{OpenProcess, PROCESS_QUERY_LIMITED_INFORMATION, QueryFullProcessImageNameW};
 
 pub const WEBVIEW_LINK: &str = "https://developer.microsoft.com/microsoft-edge/webview2/";
 const WEBVIEW_ID: &str = "{F3017226-FE2A-4295-8BDF-00C3A9A7E4C5}";
-const TOOL_WAIT: Duration = Duration::from_secs(20);
-const HEALTH_WAIT: Duration = Duration::from_secs(5);
 const END_WAIT: Duration = Duration::from_secs(10);
 
 /// Both paths in the one form Windows compares: links resolved, case ignored.
@@ -68,28 +66,11 @@ pub fn end_all_under(dir: &Path) -> io::Result<Vec<PathBuf>> {
     Ok(ended)
 }
 
-/// The standard output of a program that ends well.
-pub async fn output(program: &Path, args: &[&str], path: Option<String>) -> Option<String> {
-    let mut command = tokio::process::Command::new(program);
-    command.args(args).stdin(Stdio::null()).kill_on_drop(true);
-    if let Some(path) = path {
-        command.env("PATH", path);
-    }
-    let out = tokio::time::timeout(TOOL_WAIT, command.output()).await.ok()?.ok()?;
-    out.status.success().then(|| String::from_utf8_lossy(&out.stdout).trim().to_string())
-}
-
 /// `NIER_CLAUDE_BIN`, else where the official installer puts it. A `.cmd` shim cannot be used.
 pub fn claude(env: &Env, home: &Path) -> Option<PathBuf> {
     let set = env.text("NIER_CLAUDE_BIN").filter(|v| !v.is_empty());
     let path = set.map_or_else(|| home.join(".local").join("bin").join("claude.exe"), PathBuf::from);
     (path.is_file() && path.extension().is_some_and(|e| e.eq_ignore_ascii_case("exe"))).then_some(path)
-}
-
-/// The command of the MCP server `nier` in the person's Claude Code, `None` when there is none.
-pub async fn mcp_command(claude: &Path) -> Option<String> {
-    let text = output(claude, &["mcp", "get", "nier"], None).await?;
-    Some(text.lines().find_map(|l| l.trim().strip_prefix("Command: ")).unwrap_or_default().to_string())
 }
 
 fn on_path(env: &Env, name: &str) -> Option<PathBuf> {
@@ -121,10 +102,15 @@ pub fn webview_version(registry: &Registry) -> Option<String> {
     [machine, user].into_iter().filter_map(|v| v.ok().flatten()).find(|v| !v.is_empty() && v != "0.0.0.0")
 }
 
-/// The body of `/api/health` when it answers with success.
-pub async fn health(address: &str) -> Option<serde_json::Value> {
-    let _ = rustls::crypto::ring::default_provider().install_default();
-    let client = reqwest::Client::builder().timeout(HEALTH_WAIT).no_proxy().build().ok()?;
-    let answer = client.get(format!("http://{address}/api/health")).send().await.ok()?.error_for_status().ok()?;
-    answer.json().await.ok()
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[tokio::test]
+    async fn a_program_the_installer_asks_never_borrows_our_console() {
+        const LIST: &str = r#"$m = '[DllImport("kernel32.dll")] public static extern uint GetConsoleProcessList(uint[] l, uint n);'; $k = Add-Type -Name K -Namespace N -MemberDefinition $m -PassThru; $l = New-Object uint32[] 256; $n = $k::GetConsoleProcessList($l, 256); $l[0..($n - 1)] -join ' '"#;
+        let powershell = crate::platform::shell::system_root().join(r"System32\WindowsPowerShell\v1.0\powershell.exe");
+        let listed = output(&powershell, &["-NoProfile", "-NonInteractive", "-Command", LIST], None).await.expect("powershell failed");
+        assert!(!listed.split_whitespace().any(|pid| pid == std::process::id().to_string()), "in the console of its parent: {listed}");
+    }
 }

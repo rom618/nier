@@ -26,6 +26,7 @@ pub struct FakeEngine {
     start_delay_ms: AtomicU64,
     hold_start: std::sync::atomic::AtomicBool,
     hold_turn_end: std::sync::atomic::AtomicBool,
+    working: std::sync::atomic::AtomicBool,
     contexts: Mutex<HashMap<String, ContextRead>>,
     context_reads: AtomicU64,
     session_reads: Mutex<HashMap<String, SessionRead>>,
@@ -104,6 +105,10 @@ impl FakeEngine {
 
     pub fn set_silent(&self, silent: bool) {
         self.silent.store(silent, Ordering::SeqCst);
+    }
+
+    pub fn set_working(&self, working: bool) {
+        self.working.store(working, Ordering::SeqCst);
     }
 
     pub fn set_no_handoff(&self, v: bool) {
@@ -249,6 +254,10 @@ impl Engine for FakeEngine {
             tokio::time::sleep(std::time::Duration::from_millis(10)).await;
         }
         Ok(())
+    }
+
+    async fn working(&self, _handle: &WorkerHandle) -> bool {
+        self.working.load(Ordering::SeqCst)
     }
 
     async fn send(&self, handle: &WorkerHandle, text: &str) -> EngineResult<()> {

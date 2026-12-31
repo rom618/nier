@@ -10,6 +10,7 @@ import {
   type UsageView,
   type WorkerMeta,
   type DiskView,
+  type ListenerView,
   type StreamMessage,
   type BootHealthOut,
 } from "../../api/types";
@@ -24,6 +25,7 @@ import { keepPending } from "../../logic/pending";
 import { type Me, NOT_READ_ONLY, meChanged } from "../../logic/readonly";
 import { rt } from "../runtime";
 import { checkUpdate } from "../update";
+import { reloadListeners, refreshListeners } from "../listeners";
 import { getState, loadLocal, pruneLocal, saveLocal, set } from "../store";
 import {
   applyEvent,
@@ -44,6 +46,9 @@ import { abandonSend } from "../unsent";
 import { givesTextBack } from "../../logic/events";
 import { drafts, returnedDraft } from "../../logic/drafts";
 import { currentThread } from "../selectors";
+import { loadUpdates } from "./updates";
+import { t } from "../../lang";
+import { toldItem } from "../../logic/said";
 
 const RETURNED_KEEP_MS = 7 * 24 * 3600 * 1000;
 
@@ -68,7 +73,7 @@ export function editFailed(thread: number, eventId: number, opts?: { auto?: bool
   if (eventId > 0)
     api.withdrawMessage(thread, eventId).catch((e) => {
       if (opts?.auto && e instanceof api.ApiError && (e.status === 404 || e.status === 409)) return;
-      toast(`Could not withdraw: ${fail(e)}`);
+      toast(t("Could not withdraw: {error}", { error: fail(e) }));
     });
 }
 
@@ -91,6 +96,10 @@ export interface StreamSlice {
   hostLabel: string | null;
   phone: boolean;
   phoneJoined: { name: string } | null;
+  /** By topic, once read. */
+  listeners: Record<number, ListenerView[]>;
+  /** Goes up each time the server says the rules may have changed. */
+  rulesRead: number;
   serverApi: number | null;
   disk: DiskView | null;
   updateBanner: boolean;
@@ -116,6 +125,8 @@ export function streamInitial(): StreamSlice {
     hostLabel: null,
     phone: false,
     phoneJoined: null,
+    listeners: {},
+    rulesRead: 0,
     serverApi: null,
     disk: null,
     updateBanner: false,
@@ -180,7 +191,7 @@ export async function loadEngines() {
     set({ engines: enginesMap(await api.getEngines()) });
   } catch (e) {
     // Without an answer of the server the connection line already says why.
-    if (e instanceof api.ApiError) toast(`Engine features unknown: ${fail(e)}`);
+    if (e instanceof api.ApiError) toast(t("Engine features unknown: {error}", { error: fail(e) }));
   }
 }
 
@@ -215,6 +226,7 @@ async function load() {
   try {
     const topics = await api.listTopics();
     set({ topics });
+    void loadUpdates();
     const items = await loadItems();
     set({ items });
     await loadWorkers();
@@ -299,10 +311,12 @@ async function runRefresh() {
   try {
     const requested = ++rt.topicsSeq;
     applyTopics(await api.listTopics(), requested, true);
+    void loadUpdates();
     set({ items: await loadItems() });
     await loadWorkers();
     await loadSlots();
     void loadSent();
+    void reloadListeners();
     const cur = getState().current;
     if (cur !== null) await loadThread(cur, true);
     if (getState().view === "roadmap") void refreshRoadmap();
@@ -384,6 +398,7 @@ export function handleStream(m: StreamMessage) {
       applyItem(m.data);
       scheduleRoadmap();
       scheduleSent();
+      if (getState().updates.some((u) => u.state === "running")) void loadUpdates();
       break;
     case "button":
       set((s) => ({ buttonNote: { ...s.buttonNote, [m.data.thread_id]: m.data.text } }));
@@ -410,9 +425,7 @@ export function handleStream(m: StreamMessage) {
       set({ serverApi: m.data.api, disk: m.data.disk });
       void checkUpdate().catch((e) => console.warn("update check", e));
       break;
-    case "disk":
-      set({ disk: m.data });
-      break;
+    case "disk": return set({ disk: m.data });
     case "slots":
       applySlots(m.data);
       break;
@@ -421,15 +434,17 @@ export function handleStream(m: StreamMessage) {
       break;
     case "phone":
       set({ phoneJoined: { name: m.data.name } });
-      toast(`A phone was connected: ${m.data.name}`);
+      toast(t("A phone was connected: {name}", { name: m.data.name }));
       break;
     case "visit":
       visited(m.data.thread_id, m.data.read_at);
       break;
+    case "rules": return set((s) => ({ rulesRead: s.rulesRead + 1 }));
+    case "listeners": return void refreshListeners(m.data.topic_id);
     case "topics":
       scheduleRoadmap();
       scheduleSent();
-      void loadTopics();
+      void loadTopics().then(reloadListeners);
       break;
     case "worker":
       applyWorker(m.data);
@@ -439,6 +454,7 @@ export function handleStream(m: StreamMessage) {
 }
 
 export async function loadTopics() {
+  void loadUpdates();
   try {
     const requested = ++rt.topicsSeq;
     applyTopics(await api.listTopics(), requested, false);
@@ -449,7 +465,7 @@ export async function loadTopics() {
 
 async function loadItems(): Promise<Item[]> {
   try {
-    return await api.listItems();
+    return (await api.listItems()).map(toldItem);
   } catch {
     return getState().items;
   }

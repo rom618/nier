@@ -1,3 +1,4 @@
+use super::warmups::CACHE_TTL_MS;
 use super::{DbError, Pool};
 use sqlx::FromRow;
 
@@ -61,8 +62,17 @@ pub async fn all_live(pool: &Pool) -> Result<Vec<WorkerRow>, DbError> {
     sqlx::query_as(worker_select!("WHERE state <> 'dead' ORDER BY id")).fetch_all(pool).await
 }
 
+pub async fn any_live_in_topic(pool: &Pool, topic_id: i64) -> Result<bool, DbError> {
+    sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM workers w JOIN threads t ON t.id = w.thread_id WHERE t.topic_id = ? AND w.state <> 'dead')").bind(topic_id).fetch_one(pool).await
+}
+
 pub async fn by_token_hash(pool: &Pool, hash: &str) -> Result<Option<WorkerRow>, DbError> {
     sqlx::query_as(worker_select!("WHERE token_hash = ? AND state <> 'dead'")).bind(hash).fetch_optional(pool).await
+}
+
+/// The conversation a token was made for, whether its worker is still alive or not.
+pub async fn thread_of_token(pool: &Pool, hash: &str) -> Result<Option<i64>, DbError> {
+    sqlx::query_scalar("SELECT thread_id FROM workers WHERE token_hash = ? ORDER BY id DESC LIMIT 1").bind(hash).fetch_optional(pool).await
 }
 
 pub async fn sessions_for_thread(pool: &Pool, thread_id: i64) -> Result<Vec<String>, DbError> {
@@ -84,6 +94,25 @@ pub async fn session_start(pool: &Pool, thread_id: i64) -> Result<Option<i64>, D
     .bind(thread_id)
     .bind(thread_id)
     .bind(thread_id)
+    .fetch_one(pool)
+    .await
+}
+
+/// When the oldest session that may go on without a new start message began: held by a live worker, used recently enough
+/// for a message to resume it, or left by the last swap of its conversation, which "Resume full context" offers at any age.
+pub async fn oldest_open_session(pool: &Pool, now: i64) -> Result<Option<i64>, DbError> {
+    sqlx::query_scalar(
+        "SELECT MIN(COALESCE((SELECT MIN(x.started) FROM workers x WHERE x.thread_id = w.thread_id AND x.session_id = w.session_id), w.started)) FROM workers w
+         WHERE w.state <> 'dead' OR w.last_activity > ?1
+         OR EXISTS (SELECT 1 FROM warmups u WHERE u.session_id = w.session_id AND u.ok = 1 AND u.ts > ?1)
+         OR w.session_id IN (
+             SELECT json_extract(s.body_json, '$.session_id') FROM events s
+             WHERE s.kind = 'marker' AND s.transcript_id IS NULL AND s.internal = 0 AND s.rewound_at IS NULL AND json_extract(s.body_json, '$.kind') = 'swap'
+             AND NOT EXISTS (SELECT 1 FROM events r WHERE r.thread_id = s.thread_id AND r.seq > s.seq AND r.kind = 'marker' AND (
+                 (r.transcript_id IS NULL AND r.internal = 0 AND r.rewound_at IS NULL AND json_extract(r.body_json, '$.kind') IN ('swap', 'clear', 'rewind'))
+                 OR (r.internal = 1 AND json_extract(r.body_json, '$.kind') = 'moved'))))",
+    )
+    .bind(now - CACHE_TTL_MS)
     .fetch_one(pool)
     .await
 }

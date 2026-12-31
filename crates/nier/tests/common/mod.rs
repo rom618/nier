@@ -3,7 +3,10 @@
 pub mod capture;
 pub mod phone;
 pub mod programs;
+pub mod real;
+pub mod repo;
 pub mod scan;
+pub mod updates;
 use axum::Router;
 use axum::body::Body;
 use axum::extract::ConnectInfo;
@@ -21,6 +24,19 @@ use std::sync::Arc;
 use tower::ServiceExt;
 
 pub const CLIENT_TOKEN: &str = "test-client-token-0123456789abcdef0123456789abcdef";
+
+/// Reads a fifo without ever seeing its end. Only Linux opens one handle both ways; elsewhere the writer returned is kept open.
+#[cfg(unix)]
+pub fn fifo_reader(path: &std::path::Path) -> (tokio::net::unix::pipe::Receiver, Option<tokio::net::unix::pipe::Sender>) {
+    use tokio::net::unix::pipe::OpenOptions;
+    #[cfg(target_os = "linux")]
+    return (OpenOptions::new().read_write(true).open_receiver(path).unwrap(), None);
+    #[cfg(not(target_os = "linux"))]
+    {
+        let receiver = OpenOptions::new().open_receiver(path).unwrap();
+        (receiver, Some(OpenOptions::new().open_sender(path).unwrap()))
+    }
+}
 
 /// A link to a folder: a symbolic link on Linux, a junction on Windows.
 pub fn symlink_dir(target: &std::path::Path, link: &std::path::Path) {
@@ -67,7 +83,7 @@ pub async fn env_with(tune: impl FnOnce(&mut Config)) -> Env {
     let mut config = Config::for_dir(dir.path());
     tune(&mut config);
     let config = Arc::new(config);
-    std::fs::write(&config.claude_json_path, serde_json::json!({"projects": {nier::util::winpath::forward(&dir.path().to_string_lossy()): {"hasTrustDialogAccepted": true}}}).to_string()).unwrap();
+    std::fs::write(&config.claude_json_path, serde_json::json!({"projects": {nier::util::winpath::forward(&nier::platform::resolved(dir.path()).to_string_lossy()): {"hasTrustDialogAccepted": true}}}).to_string()).unwrap();
     std::fs::create_dir_all(&config.topics_dir).unwrap();
     let pool = db::connect(&config.db_path).await.unwrap();
     let engine = Arc::new(FakeEngine::new());
@@ -176,6 +192,7 @@ impl Env {
         panic!("messages of thread {thread} stayed queued");
     }
 
+    /// The last turn is over, its end handled: a stored answer comes before that, and a turn left open holds the next repair.
     pub async fn idle(&self, thread: i64) {
         for _ in 0..400 {
             let busy = self.state.lanes.busy(thread)

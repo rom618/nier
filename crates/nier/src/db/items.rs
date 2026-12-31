@@ -1,6 +1,7 @@
 use super::{DbError, Pool, begin_write};
+use crate::util::said::{ItemSaid, Said};
 use serde::{Deserialize, Serialize};
-use sqlx::FromRow;
+use sqlx::{FromRow, SqliteConnection};
 
 #[derive(Clone, Debug, Default, FromRow)]
 pub struct ItemRow {
@@ -48,6 +49,8 @@ pub struct ItemRow {
     /// Set on a row being sent whose answer is older than the last message the agent got.
     #[sqlx(default)]
     pub answered_on: Option<String>,
+    /// How the window says `text` and `closed_line` in another language.
+    pub said_json: Option<String>,
     pub created: i64,
     pub updated: i64,
 }
@@ -166,7 +169,7 @@ macro_rules! item_select {
     ($tail:literal) => {
         concat!(
             "SELECT id, kind, text, short, topic_id, thread_id, blocking, state, choice, note, choices_json, allow_other, pending_id, cmd, name, what, sudo, body, \
-             source_file, source_line, source_text, run_state, exit_code, log_path, closed_line, closed_fail, result_json, target_topic_id, owner, closed_by, origin, event_id, not_before, woken_at, (SELECT group_concat(after_id) FROM item_links WHERE item_links.item_id = items.id) AS after_ids, task_state, progress, task_note, during_item, also, created, updated FROM items ",
+             source_file, source_line, source_text, run_state, exit_code, log_path, closed_line, closed_fail, result_json, target_topic_id, owner, closed_by, origin, event_id, not_before, woken_at, (SELECT group_concat(after_id) FROM item_links WHERE item_links.item_id = items.id) AS after_ids, task_state, progress, task_note, during_item, also, said_json, created, updated FROM items ",
             $tail
         )
     };
@@ -197,12 +200,29 @@ pub struct NewItem {
     pub owner: Owner,
     pub origin: Option<String>,
     pub event_id: Option<i64>,
+    pub said: Option<Said>,
+}
+
+/// Adds how to say what was just written; a sentence whose text has changed since is not shown.
+pub async fn say(conn: &mut SqliteConnection, id: i64, said: &ItemSaid) -> Result<(), DbError> {
+    sqlx::query("UPDATE items SET said_json = json_patch(COALESCE(said_json, '{}'), ?) WHERE id = ?").bind(serde_json::to_string(said).unwrap_or_default()).bind(id).execute(conn).await?;
+    Ok(())
+}
+
+pub async fn say_closed(pool: &Pool, id: i64, line: &Said) -> Result<(), DbError> {
+    say(&mut *pool.acquire().await?, id, &ItemSaid { text: None, closed_line: Some(line.clone()) }).await
 }
 
 pub async fn insert(pool: &Pool, n: &NewItem, now: i64) -> Result<ItemRow, DbError> {
+    let mut conn = pool.acquire().await?;
+    let id = insert_in(&mut conn, n, now).await?;
+    get_in(&mut conn, id).await?.ok_or(DbError::RowNotFound)
+}
+
+pub async fn insert_in(conn: &mut SqliteConnection, n: &NewItem, now: i64) -> Result<i64, DbError> {
     let id = sqlx::query(
-        "INSERT INTO items (kind, text, short, topic_id, thread_id, blocking, choices_json, allow_other, pending_id, cmd, name, what, sudo, body, source_file, source_line, source_text, target_topic_id, owner, origin, event_id, created, updated)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+        "INSERT INTO items (kind, text, short, topic_id, thread_id, blocking, choices_json, allow_other, pending_id, cmd, name, what, sudo, body, source_file, source_line, source_text, target_topic_id, owner, origin, event_id, said_json, created, updated)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
     )
     .bind(&n.kind)
     .bind(&n.text)
@@ -225,16 +245,27 @@ pub async fn insert(pool: &Pool, n: &NewItem, now: i64) -> Result<ItemRow, DbErr
     .bind(n.owner.as_str())
     .bind(&n.origin)
     .bind(n.event_id)
+    .bind(n.said.as_ref().map(|text| serde_json::to_string(&ItemSaid { text: Some(text.clone()), closed_line: None }).unwrap_or_default()))
     .bind(now)
     .bind(now)
-    .execute(pool)
+    .execute(&mut *conn)
     .await?
     .last_insert_rowid();
-    get(pool, id).await?.ok_or(DbError::RowNotFound)
+    Ok(id)
 }
 
 pub async fn get(pool: &Pool, id: i64) -> Result<Option<ItemRow>, DbError> {
     sqlx::query_as(item_select!("WHERE id = ?")).bind(id).fetch_optional(pool).await
+}
+
+pub async fn get_in(conn: &mut SqliteConnection, id: i64) -> Result<Option<ItemRow>, DbError> {
+    sqlx::query_as(item_select!("WHERE id = ?")).bind(id).fetch_optional(conn).await
+}
+
+/// An agent to-do that nobody will be woken for: the person or the topic's next start picks it up.
+pub async fn mark_woken_in(conn: &mut SqliteConnection, id: i64, now: i64) -> Result<(), DbError> {
+    sqlx::query("UPDATE items SET woken_at = ? WHERE id = ? AND owner = 'agent' AND woken_at IS NULL").bind(now).bind(id).execute(conn).await?;
+    Ok(())
 }
 
 pub async fn by_pending(pool: &Pool, pending_id: i64) -> Result<Option<ItemRow>, DbError> {
@@ -260,6 +291,11 @@ pub async fn blocking_open_count(pool: &Pool, thread_id: i64) -> Result<i64, DbE
     sqlx::query_scalar("SELECT count(*) FROM items WHERE thread_id = ? AND blocking = 1 AND state IN ('open', 'selected')").bind(thread_id).fetch_one(pool).await
 }
 
+/// The open items that stop this conversation.
+pub async fn blocking_of_thread(pool: &Pool, thread_id: i64) -> Result<Vec<ItemRow>, DbError> {
+    sqlx::query_as(item_select!("WHERE thread_id = ? AND blocking = 1 AND state IN ('open', 'selected') ORDER BY id")).bind(thread_id).fetch_all(pool).await
+}
+
 pub async fn select(pool: &Pool, id: i64, choice: Option<&str>, note: Option<&str>, now: i64) -> Result<bool, DbError> {
     select_with_also(pool, id, choice, note, None, now).await
 }
@@ -283,13 +319,17 @@ pub async fn close(pool: &Pool, id: i64, line: &str, fail: bool, by: By, now: i6
 }
 
 pub async fn close_from(pool: &Pool, id: i64, from_state: &str, line: &str, by: By, now: i64) -> Result<bool, DbError> {
+    close_from_in(&mut *pool.acquire().await?, id, from_state, line, by, now).await
+}
+
+pub async fn close_from_in(conn: &mut SqliteConnection, id: i64, from_state: &str, line: &str, by: By, now: i64) -> Result<bool, DbError> {
     let r = sqlx::query("UPDATE items SET state = 'closed', closed_line = ?, closed_fail = 0, closed_by = ?, updated = ? WHERE id = ? AND state = ?")
         .bind(line)
         .bind(by.as_str())
         .bind(now)
         .bind(id)
         .bind(from_state)
-        .execute(pool)
+        .execute(conn)
         .await?;
     Ok(r.rows_affected() == 1)
 }
@@ -312,6 +352,11 @@ pub async fn close_answered(pool: &Pool, id: i64, choice: &str, line: &str, resu
     Ok(r.rows_affected() == 1)
 }
 
+pub async fn set_blocking(pool: &Pool, id: i64, blocking: bool, now: i64) -> Result<(), DbError> {
+    sqlx::query("UPDATE items SET blocking = ?, updated = ? WHERE id = ?").bind(blocking).bind(now).bind(id).execute(pool).await?;
+    Ok(())
+}
+
 pub async fn dismiss(pool: &Pool, id: i64, by: By, now: i64) -> Result<bool, DbError> {
     Ok(sqlx::query("UPDATE items SET state = 'dismissed', closed_by = ?, updated = ? WHERE id = ? AND state IN ('open', 'selected')").bind(by.as_str()).bind(now).bind(id).execute(pool).await?.rows_affected() == 1)
 }
@@ -330,6 +375,10 @@ pub async fn set_topic(pool: &Pool, id: i64, topic_id: i64) -> Result<(), DbErro
 }
 
 pub async fn set_text_topic(pool: &Pool, id: i64, from_state: &str, text: &str, short: &str, topic_id: i64, now: i64) -> Result<bool, DbError> {
+    set_text_topic_in(&mut *pool.acquire().await?, id, from_state, text, short, topic_id, now).await
+}
+
+pub async fn set_text_topic_in(conn: &mut SqliteConnection, id: i64, from_state: &str, text: &str, short: &str, topic_id: i64, now: i64) -> Result<bool, DbError> {
     let r = sqlx::query("UPDATE items SET text = ?, short = ?, topic_id = ?, updated = ? WHERE id = ? AND state = ?")
         .bind(text)
         .bind(short)
@@ -337,14 +386,18 @@ pub async fn set_text_topic(pool: &Pool, id: i64, from_state: &str, text: &str, 
         .bind(now)
         .bind(id)
         .bind(from_state)
-        .execute(pool)
+        .execute(conn)
         .await?;
     Ok(r.rows_affected() == 1)
 }
 
 pub async fn set_owner(pool: &Pool, id: i64, from_state: &str, owner: &str, now: i64) -> Result<bool, DbError> {
+    set_owner_in(&mut *pool.acquire().await?, id, from_state, owner, now).await
+}
+
+pub async fn set_owner_in(conn: &mut SqliteConnection, id: i64, from_state: &str, owner: &str, now: i64) -> Result<bool, DbError> {
     let r =
-        sqlx::query("UPDATE items SET owner = ?, updated = ? WHERE id = ? AND state = ?").bind(owner).bind(now).bind(id).bind(from_state).execute(pool).await?;
+        sqlx::query("UPDATE items SET owner = ?, updated = ? WHERE id = ? AND state = ?").bind(owner).bind(now).bind(id).bind(from_state).execute(conn).await?;
     Ok(r.rows_affected() == 1)
 }
 
@@ -451,7 +504,11 @@ pub async fn set_auto_items(pool: &Pool, topic_id: i64, on: bool) -> Result<(), 
 }
 
 pub async fn reopen(pool: &Pool, id: i64, now: i64) -> Result<bool, DbError> {
-    let res = sqlx::query("UPDATE items SET state = 'open', choice = NULL, note = NULL, closed_line = NULL, closed_fail = 0, closed_by = NULL, updated = ? WHERE id = ? AND state IN ('closed', 'dismissed')").bind(now).bind(id).execute(pool).await;
+    reopen_in(&mut *pool.acquire().await?, id, now).await
+}
+
+pub async fn reopen_in(conn: &mut SqliteConnection, id: i64, now: i64) -> Result<bool, DbError> {
+    let res = sqlx::query("UPDATE items SET state = 'open', choice = NULL, note = NULL, closed_line = NULL, closed_fail = 0, closed_by = NULL, updated = ? WHERE id = ? AND state IN ('closed', 'dismissed')").bind(now).bind(id).execute(conn).await;
     match res {
         Ok(r) => Ok(r.rows_affected() == 1),
         Err(e) if e.as_database_error().is_some_and(|d| d.is_unique_violation()) => Ok(false),
@@ -459,7 +516,8 @@ pub async fn reopen(pool: &Pool, id: i64, now: i64) -> Result<bool, DbError> {
     }
 }
 
-pub async fn restore_snap(pool: &Pool, expected: &ItemSnap, snap: &ItemSnap, now: i64) -> Result<bool, DbError> {
+/// `quiet`: a wait that comes back already due wakes nobody.
+pub async fn restore_snap(pool: &Pool, expected: &ItemSnap, snap: &ItemSnap, quiet: bool, now: i64) -> Result<bool, DbError> {
     let mut tx = begin_write(pool).await?;
     let current: Option<ItemRow> = sqlx::query_as(item_select!("WHERE id = ?")).bind(snap.id).fetch_optional(&mut *tx).await?;
     if current.map(|r| ItemSnap::of(&r)).as_ref() != Some(expected) {
@@ -467,7 +525,7 @@ pub async fn restore_snap(pool: &Pool, expected: &ItemSnap, snap: &ItemSnap, now
     }
     let res = sqlx::query(
         "UPDATE items SET state = ?1, choice = ?2, note = ?3, closed_line = ?4, closed_fail = ?5, closed_by = ?6, text = ?7, short = ?8, topic_id = ?9, owner = ?10, not_before = ?11, \
-         woken_at = CASE WHEN not_before IS ?11 AND ?12 = 0 THEN woken_at ELSE NULL END, updated = ?13 WHERE id = ?14",
+         woken_at = CASE WHEN not_before IS ?11 AND ?12 = 0 THEN woken_at WHEN ?15 THEN ?13 ELSE NULL END, updated = ?13 WHERE id = ?14",
     )
     .bind(&snap.state)
     .bind(&snap.choice)
@@ -483,6 +541,7 @@ pub async fn restore_snap(pool: &Pool, expected: &ItemSnap, snap: &ItemSnap, now
     .bind(snap.after != expected.after)
     .bind(now)
     .bind(snap.id)
+    .bind(quiet)
     .execute(&mut *tx)
     .await;
     match res {

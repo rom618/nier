@@ -44,7 +44,7 @@ async fn the_list_gives_each_rule_the_text_agents_are_sent() {
     let rules = rules(&env).await;
     let own = rule(&rules, &format!("topic-{topic}"));
     assert_eq!((own["order"].as_u64(), own["from"].as_str(), own["title"].as_str()), (Some(1), Some("Topic recipes"), Some("Grams, not cups")));
-    assert_eq!(ids_of(&rules, "needed"), ["nier", "folders", "tasks", "list"]);
+    assert_eq!(ids_of(&rules, "needed"), ["order", "nier", "folders", "tasks", "list"]);
     assert_eq!(ids_of(&rules, "habit"), [rule_texts::QUESTIONS, rule_texts::SHOW_FIRST, rule_texts::QUIET_LIST, rule_texts::SHARED_BUILDS]);
     assert!(rules.iter().filter(|r| r["kind"] == "topic" || r["kind"] == "needed").all(|r| r["always"] == true && r["on"] == true), "{rules:?}");
     assert_eq!(ids_of(&rules, "coding"), ["plan-first", "own-files", "review", "ui-proof", "model-roles", "follow-plan", "batches"]);
@@ -54,6 +54,10 @@ async fn the_list_gives_each_rule_the_text_agents_are_sent() {
     for id in [rule_texts::QUESTIONS, rule_texts::SHOW_FIRST, rule_texts::QUIET_LIST] {
         assert!(sent.contains(rule(&rules, id)["text"].as_str().unwrap()), "{id}");
     }
+    let deferred = "They are deferred: load them with ToolSearch before first use.";
+    assert!(sent.contains(deferred), "{sent}");
+    let shown: Vec<&str> = rules.iter().filter(|r| r["text"].as_str().unwrap().contains(deferred)).map(|r| r["id"].as_str().unwrap()).collect();
+    assert_eq!(shown, ["nier"]);
 }
 
 #[tokio::test]

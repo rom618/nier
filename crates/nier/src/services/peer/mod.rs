@@ -9,7 +9,7 @@ use tokio::sync::OnceCell;
 mod procfs;
 #[cfg(target_os = "linux")]
 pub use procfs::{PeerProcs, judge};
-#[cfg(target_os = "macos")]
+#[cfg(any(target_os = "macos", all(test, unix)))]
 mod macos;
 #[cfg(windows)]
 mod windows;
@@ -24,6 +24,46 @@ pub enum Verdict {
     Root,
     Agent { pid: u32, pane_comm: String },
     Unknown(String),
+}
+
+/// The worker token in the environment of the agent session a process runs in.
+pub trait SessionEnv: Send + Sync {
+    fn worker_token(&self, pid: u32) -> Option<String>;
+
+    /// False where this system cannot read another process's session.
+    fn reads_sessions(&self) -> bool {
+        true
+    }
+}
+
+#[cfg(windows)]
+impl SessionEnv for ProcPeer {
+    fn worker_token(&self, _pid: u32) -> Option<String> {
+        None
+    }
+
+    fn reads_sessions(&self) -> bool {
+        false
+    }
+}
+
+#[cfg(unix)]
+const MAX_HOPS: usize = 128;
+
+/// Climbs from the process that holds the socket to Nier's terminal server.
+#[cfg(unix)]
+fn above(peer: u32, parent: &dyn Fn(u32) -> Option<u32>, is_server: &dyn Fn(u32) -> bool, comm: &dyn Fn(u32) -> String) -> Verdict {
+    let mut below = peer;
+    let mut at = parent(peer);
+    for _ in 0..MAX_HOPS {
+        let Some(pid) = at.filter(|p| *p > 1) else { break };
+        if is_server(pid) {
+            return Verdict::Agent { pid: peer, pane_comm: comm(below) };
+        }
+        below = pid;
+        at = parent(pid);
+    }
+    Verdict::NotAgent
 }
 
 pub trait PeerJudge: Send + Sync {

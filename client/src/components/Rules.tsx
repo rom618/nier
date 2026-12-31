@@ -1,37 +1,46 @@
 import { Fragment, useEffect, useState } from "react";
-import type { ToldRule } from "../api/types";
-import { COLUMNS, type Column, type Filters, type Sort, choicesOf, codingOf, nextSort, shownRules, sizeText, startPicks, stateText, toggleChoice } from "../logic/rules";
-import { loadRules, saveRule } from "../store/rules";
+import type { ToldRule, ToldRules } from "../api/types";
+import { COLUMNS, type Column, type Filters, type Sort, changedToday, choicesOf, codingOf, fromText, nextSort, orderText, replacedEverywhere, ruleSize, shownRules, startPicks, stateText, tagged, toggleChoice } from "../logic/rules";
+import { loadRules, plugRepo, saveRule, unplugRepo } from "../store/rules";
 import { useStore } from "../store/store";
 import { CodingRules } from "./CodingRules";
+import { RepoCard } from "./RulesRepo";
 import { Btn, MenuWrap, useMobile } from "./Primitives";
+import { known, t, told } from "../lang";
 
 const message = (e: unknown) => (e instanceof Error ? e.message : String(e));
 
 const PHONE_COLUMNS: Column[] = ["order", "title"];
 
 function useRules() {
-  const [rules, setRules] = useState<ToldRule[] | null>(null);
+  const [view, setView] = useState<ToldRules | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [note, setNote] = useState<string | null>(null);
+  const read = useStore((s) => s.rulesRead);
   useEffect(() => {
     loadRules()
-      .then(setRules)
-      .catch((e) => setError(`Could not read the rules: ${message(e)}`));
-  }, []);
+      .then(setView)
+      .catch((e) => setError(t("Could not read the rules: {error}", { error: message(e) })));
+  }, [read]);
+  const show = (after: ToldRules) => {
+    setView(after);
+    setError(null);
+  };
   const save = async (changes: { id: string; on: boolean }[]) => {
     try {
-      let after = rules ?? [];
+      let after = view;
       for (const { id, on } of changes) after = await saveRule(id, on);
-      const also = after.filter((r) => !changes.some((c) => c.id === r.id) && rules?.some((o) => o.id === r.id && o.on !== r.on));
-      setNote(also.length ? `Also turned ${also[0].on ? "on" : "off"}: ${also.map((r) => r.title).join(", ")}` : null);
-      setRules(after);
-      setError(null);
+      if (!after) return;
+      const also = after.rules.filter((r) => !changes.some((c) => c.id === r.id) && view?.rules.some((o) => o.id === r.id && o.on !== r.on && !r.replaced_by && !o.replaced_by));
+      const list = also.map((r) => known(r.title)).join(", ");
+      setNote(also.length ? (also[0].on ? t("Also turned on: {list}", { list }) : t("Also turned off: {list}", { list })) : null);
+      show(after);
     } catch (e) {
-      setError(`Could not save: ${message(e)}`);
+      setError(t("Could not save: {error}", { error: message(e) }));
     }
   };
-  return { rules, error, note, save };
+  const repo = { plug: (address: string) => plugRepo(address).then(show), unplug: () => unplugRepo().then(show) };
+  return { view, error, note, save, repo };
 }
 
 interface HeadProps {
@@ -57,7 +66,7 @@ function Head({ column, label, sort, kept, choices, onSort, onChoice }: HeadProp
           <MenuWrap
             menuClass={column === "size" || column === "state" ? "rfilter" : "left rfilter"}
             trigger={({ open, toggle }) => (
-              <button type="button" className={`chevb${kept ? " on" : ""}`} aria-label={`Filter ${label}`} aria-expanded={open} onClick={toggle}>
+              <button type="button" className={`chevb${kept ? " on" : ""}`} aria-label={t("Filter {column}", { column: label })} aria-expanded={open} onClick={toggle}>
                 <i className="chev open" />
               </button>
             )}
@@ -65,7 +74,7 @@ function Head({ column, label, sort, kept, choices, onSort, onChoice }: HeadProp
             {() =>
               choices.map((c) => (
                 <button key={c} type="button" role="menuitemcheckbox" aria-checked={!kept || kept.includes(c)} onClick={() => onChoice(c)}>
-                  <span>{c || "(nothing)"}</span>
+                  <span>{c || t("(nothing)")}</span>
                   <span className="ck">{"\u2713"}</span>
                 </button>
               ))
@@ -88,10 +97,11 @@ interface RowProps {
 }
 
 function OnCell({ rule, editable, onToggle }: Pick<RowProps, "rule" | "editable" | "onToggle">) {
-  if (rule.always) return <span className="mut">always</span>;
-  const can = editable && !rule.unavailable;
+  if (rule.kind === "outside") return null;
+  if (rule.always) return <span className="mut">{t("always##rule")}</span>;
+  const can = editable && !rule.unavailable && !replacedEverywhere(rule);
   return (
-    <button type="button" role="checkbox" className={`tick${rule.on ? " on" : ""}`} aria-checked={rule.on} aria-label={rule.title} aria-disabled={can ? undefined : true} title={rule.unavailable?.why} onClick={() => can && onToggle()}>
+    <button type="button" role="checkbox" className={`tick${rule.on ? " on" : ""}`} aria-checked={rule.on} aria-label={rule.title} aria-disabled={can ? undefined : true} title={rule.unavailable ? told(rule.unavailable.why_said, known(rule.unavailable.why)) : undefined} onClick={() => can && onToggle()}>
       <span className="cb" />
     </button>
   );
@@ -99,24 +109,26 @@ function OnCell({ rule, editable, onToggle }: Pick<RowProps, "rule" | "editable"
 
 function State({ rule }: { rule: ToldRule }) {
   const text = stateText(rule);
-  if (!rule.unavailable && !rule.new_text) return <>{text}</>;
-  return <span className={`tag${rule.new_text ? " rnew" : ""}`}>{text}</span>;
+  if (!tagged(rule)) return <>{text}</>;
+  return <span className={`tag${rule.new_text || changedToday(rule.changed_at) ? " rnew" : ""}`}>{text}</span>;
 }
 
 function Text({ rule, editable, onAccept }: Pick<RowProps, "rule" | "editable" | "onAccept">) {
-  if (!rule.new_text) return <p className="txt">{rule.text}</p>;
+  // An outside rule's text is Nier's note about a file, not something an agent reads.
+  const text = rule.kind === "outside" ? rule.text.split("\n").map(known).join("\n") : rule.text;
+  if (!rule.new_text) return <p className="txt">{text}</p>;
   return (
     <div className="rtwo">
       <div>
-        <b>In use</b>
+        <b>{t("In use##rule")}</b>
         <p className="txt">{rule.text}</p>
       </div>
       <div>
-        <b>New wording</b>
+        <b>{t("New wording")}</b>
         <p className="txt">{rule.new_text}</p>
         {editable && (
           <Btn small onClick={onAccept}>
-            Use it
+            {t("Use it")}
           </Btn>
         )}
       </div>
@@ -135,14 +147,14 @@ function Row({ rule, narrow, editable, open, onOpen, onToggle, onAccept }: RowPr
           </td>
         )}
         <td className="c-order">
-          <span className="optn">{rule.order}</span>
+          <span className="optn">{orderText(rule)}</span>
         </td>
         <td className="c-title">
           <button type="button" className="rname" aria-expanded={open} onClick={onOpen}>
             {rule.title}
           </button>
-          {narrow && <span className="rsub">{off && !rule.unavailable ? `${rule.from}, off` : rule.from}</span>}
-          {narrow && (rule.unavailable || rule.new_text) && (
+          {narrow && <span className="rsub">{off && !rule.unavailable && !replacedEverywhere(rule) ? t("{from}, off", { from: fromText(rule) }) : fromText(rule)}</span>}
+          {narrow && tagged(rule) && (
             <span className="rsub">
               <State rule={rule} />
             </span>
@@ -150,8 +162,8 @@ function Row({ rule, narrow, editable, open, onOpen, onToggle, onAccept }: RowPr
         </td>
         {!narrow && (
           <>
-            <td className="c-from">{rule.from}</td>
-            <td className="c-size">{sizeText(rule.bytes)}</td>
+            <td className="c-from">{fromText(rule)}</td>
+            <td className="c-size">{ruleSize(rule)}</td>
             <td className="c-state">
               <State rule={rule} />
             </td>
@@ -181,7 +193,7 @@ function RulesTable({ rules, editable, narrow, onSave }: { rules: ToldRule[]; ed
         <tr>
           {columns.map(({ key, label }) => {
             const choices = narrow ? null : choicesOf(rules, key);
-            return <Head key={key} column={key} label={label} sort={sort} kept={filters[key]} choices={choices} onSort={() => setSort((s) => nextSort(s, key))} onChoice={(v) => setFilters((f) => toggleChoice(f, key, v, choices ?? []))} />;
+            return <Head key={key} column={key} label={t(label)} sort={sort} kept={filters[key]} choices={choices} onSort={() => setSort((s) => nextSort(s, key))} onChoice={(v) => setFilters((f) => toggleChoice(f, key, v, choices ?? []))} />;
           })}
         </tr>
       </thead>
@@ -192,7 +204,7 @@ function RulesTable({ rules, editable, narrow, onSave }: { rules: ToldRule[]; ed
         {!list.length && (
           <tr>
             <td className="rnone" colSpan={columns.length}>
-              No rule matches these filters
+              {t("No rule matches these filters")}
             </td>
           </tr>
         )}
@@ -208,16 +220,16 @@ function CodingCard({ coding, editable, onUse }: { coding: ToldRule[]; editable:
     onUse(coding.filter((r) => r.on !== picks.includes(r.id)).map((r) => ({ id: r.id, on: !r.on })));
   };
   return (
-    <div className="rcard">
+    <div className="rcard" id="codingCard">
       <div className="setl">
-        <b>Coding rules</b>
+        <b>{t("Coding rules")}</b>
         <span>
-          {coding.filter((r) => r.on).length} of {coding.length} chosen
+          {t("{n} of {total} chosen", { n: coding.filter((r) => r.on).length, total: coding.length })}
         </span>
       </div>
       {editable && (
         <Btn small id="codingChoose" onClick={() => setChoosing(true)}>
-          Choose
+          {t("Choose")}
         </Btn>
       )}
       {choosing && <CodingRules rules={coding} initial={startPicks(coding)} onBack={() => setChoosing(false)} onUse={use} />}
@@ -230,15 +242,16 @@ export function Rules() {
   const readOnly = useStore((s) => s.readOnly);
   const phone = useStore((s) => s.phone);
   const editable = !narrow && !readOnly && !phone;
-  const { rules, error, note, save } = useRules();
+  const { view, error, note, save, repo } = useRules();
   return (
     <section className="view page" id="v-rules">
       <div className="pin wide">
         <div className="phead">
-          <h2>Rules</h2>
+          <h2>{t("Rules")}</h2>
         </div>
-        {rules && <CodingCard coding={codingOf(rules)} editable={editable} onUse={(changes) => void save(changes)} />}
-        <p className="rsum">When two rules disagree, the lower number wins.{!editable && " Change them at the computer."}</p>
+        {view && <RepoCard repo={view.repo ?? null} rules={view.rules} editable={editable} onPlug={repo.plug} onUnplug={repo.unplug} />}
+        {view && <CodingCard coding={codingOf(view.rules)} editable={editable} onUse={(changes) => void save(changes)} />}
+        <p className="rsum">{t("When two rules disagree, the lower number wins.")}{!editable && ` ${t("Change them at the computer.")}`}</p>
         {error && (
           <p className="note bad" role="alert">
             {error}
@@ -249,7 +262,7 @@ export function Rules() {
             {note}
           </p>
         )}
-        {rules && <RulesTable rules={rules} editable={editable} narrow={narrow} onSave={(id, on) => void save([{ id, on }])} />}
+        {view && <RulesTable rules={view.rules} editable={editable} narrow={narrow} onSave={(id, on) => void save([{ id, on }])} />}
       </div>
     </section>
   );

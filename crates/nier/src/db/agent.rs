@@ -141,6 +141,11 @@ pub async fn list_applied(pool: &Pool, limit: i64) -> Result<Vec<AppliedRow>, Db
     sqlx::query_as(applied_select!("ORDER BY id DESC LIMIT ?")).bind(limit).fetch_all(pool).await
 }
 
+/// Every change this actor made, newest first.
+pub async fn applied_of_actor(pool: &Pool, actor: &str) -> Result<Vec<AppliedRow>, DbError> {
+    sqlx::query_as(applied_select!("WHERE actor = ? ORDER BY id DESC")).bind(actor).fetch_all(pool).await
+}
+
 pub async fn standing_after(pool: &Pool, id: i64) -> Result<Vec<AppliedRow>, DbError> {
     sqlx::query_as(applied_select!("WHERE id > ? AND undone IS NULL ORDER BY id")).bind(id).fetch_all(pool).await
 }

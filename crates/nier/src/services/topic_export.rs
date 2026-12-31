@@ -180,17 +180,7 @@ async fn export_from(cfg: &Config, opts: &ExportOpts, topics: &[i64], pool: &db:
     report.lines.push(format!("FILES {} folder file(s), {} bytes", folders.files, folders.bytes));
 
     let projects = cfg.claude_projects_dir.to_string_lossy().into_owned();
-    let map = PathMap {
-        src_home: String::new(),
-        dst_home: String::new(),
-        src_topics: String::new(),
-        dst_topics: String::new(),
-        src_scratch: String::new(),
-        dst_scratch: String::new(),
-        src_projects: projects.clone(),
-        dst_projects: projects,
-        topics: Default::default(),
-    };
+    let map = PathMap { src_projects: projects.clone(), dst_projects: projects, ..PathMap::default() };
     let mut files = CopyStats::default();
     for row in &transcripts {
         let engine = get_str(row, "engine").unwrap_or("");
@@ -220,12 +210,15 @@ async fn export_from(cfg: &Config, opts: &ExportOpts, topics: &[i64], pool: &db:
     }
     report.lines.push(format!("TRANSCRIPT FILES {} file(s), {} bytes", files.files, files.bytes));
 
+    let real = |folder: &Path| crate::platform::spellings(folder).get(1).map(|p| p.to_string_lossy().into_owned());
     let manifest = Manifest {
         format: FORMAT,
         source_host: host_name(),
         source_home: opts.home.to_string_lossy().into_owned(),
         source_topics: cfg.topics_dir.to_string_lossy().into_owned(),
         source_scratch: cfg.scratch_dir.to_string_lossy().into_owned(),
+        source_topics_real: real(&cfg.topics_dir),
+        source_scratch_real: real(&cfg.scratch_dir),
         source_projects: cfg.claude_projects_dir.to_string_lossy().into_owned(),
         schema_version,
         build: crate::BUILD_ID.to_string(),

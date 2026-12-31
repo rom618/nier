@@ -8,6 +8,8 @@ import { adminWordsOf, currentTopicId } from "../selectors";
 import { getState, set } from "../store";
 import { fail, localEvent, openThread, openWaitItem, toast } from "./nav";
 import { showSide } from "./side";
+import { type PlainKey, t, told } from "../../lang";
+import { toldItem } from "../../logic/said";
 
 export interface ItemsSlice {
   items: Item[];
@@ -41,7 +43,8 @@ export function itemsInitial(): ItemsSlice {
   };
 }
 
-export function applyItem(item: Item) {
+export function applyItem(sent: Item) {
+  const item = toldItem(sent);
   const s = getState();
   if (item.state === "dismissed") {
     set({ items: s.items.filter((i) => i.id !== item.id) });
@@ -81,7 +84,7 @@ function announceNew(item: Item) {
   const s = getState();
   set({ newItemId: item.id });
   const topic = s.topics.find((t) => t.id === item.topic_id);
-  if (window.matchMedia("(max-width:767px)").matches) toast(`New to do in ${topic?.name ?? "another topic"}`);
+  if (window.matchMedia("(max-width:767px)").matches) toast(t("New to do in {name}", { name: topic?.name ?? t("another topic") }));
   setTimeout(() => {
     if (getState().newItemId === item.id) set({ newItemId: null });
   }, 7000);
@@ -98,6 +101,11 @@ export function setSending(ids: number[], on: boolean) {
   });
 }
 
+const ENDED: Record<"question" | "request", Record<"dismissed" | "closed" | "gone", PlainKey>> = {
+  question: { dismissed: "This question was already dismissed", closed: "This question was already answered", gone: "This question is no longer open" },
+  request: { dismissed: "This request was already dismissed", closed: "This request was already answered", gone: "This request is no longer open" },
+};
+
 async function endedItemState(item: Item): Promise<string | undefined> {
   const ended = await api.closedItems(item.topic_id).catch(() => []);
   return ended.find((c) => c.id === item.id)?.state;
@@ -110,13 +118,12 @@ export async function commitAnswer(item: Item, pick: Pick, payload?: ItemAnswerI
     applyItem(await api.answerItem(item.id, body));
   } catch (e) {
     if (e instanceof api.ApiError && e.status === 409) {
-      const what = item.kind === "question" ? "question" : "request";
       const state = await endedItemState(item);
       set((st) => ({ items: st.items.filter((i) => i.id !== item.id) }));
-      const why = state === "dismissed" ? "was already dismissed" : state === "closed" ? "was already answered" : "is no longer open";
-      toast(`This ${what} ${why}`);
+      const why = state === "dismissed" || state === "closed" ? state : "gone";
+      toast(t(ENDED[item.kind === "question" ? "question" : "request"][why]));
     } else {
-      toast(`Answer not sent: ${fail(e)}`);
+      toast(t("Answer not sent: {error}", { error: fail(e) }));
     }
     return false;
   } finally {
@@ -143,7 +150,7 @@ export async function runScript(item: Item) {
     applyItem(await api.runItem(item.id));
   } catch (e) {
     const status = e instanceof api.ApiError ? e.status : 0;
-    const note = status === 409 && item.sudo ? adminWordsOf(getState()).unavailable : fail(e);
+    const note = status === 409 && item.sudo ? t(adminWordsOf(getState()).unavailable) : fail(e);
     set((s) => ({ itemNote: { ...s.itemNote, [item.id]: note } }));
   }
 }
@@ -152,7 +159,7 @@ export async function runAgain(id: number) {
   try {
     applyItem(await api.runItem(id));
   } catch (e) {
-    toast(`Not run again: ${fail(e)}`);
+    toast(t("Not run again: {error}", { error: fail(e) }));
   }
 }
 
@@ -200,7 +207,7 @@ function showOpenItem(item: Item) {
     showSide("agents");
     flashItem(item.id);
     revealRow(item.id);
-    toast(`Item #${item.id} is a task of the agent, under Tasks`);
+    toast(t("Item #{id} is a task of the agent, under Tasks", { id: item.id }));
     return;
   }
   if (route === "later") {
@@ -218,17 +225,17 @@ export async function openItemRef(id: number) {
   const known = getState().items.find((i) => i.id === id);
   if (known) return showOpenItem(known);
   try {
-    const open = (await api.listItems()).find((i) => i.id === id);
+    const open = (await api.listItems()).map(toldItem).find((i) => i.id === id);
     if (open) {
       set((s) => ({ items: [open].concat(s.items) }));
       return showOpenItem(open);
     }
     if ((await api.closedItems()).some((c) => c.id === id)) return showClosedItem(id);
   } catch (e) {
-    toast(`Could not look up item #${id}: ${fail(e)}`);
+    toast(t("Could not look up item #{id}: {error}", { id, error: fail(e) }));
     return;
   }
-  toast(`Item #${id} not found`);
+  toast(t("Item #{id} not found", { id }));
 }
 
 export function toggleOpenItem(id: number) {
@@ -239,6 +246,6 @@ export function loadPreview(id: number) {
   if (getState().previews[id] !== undefined) return;
   api
     .previewItem(id)
-    .then((p) => set((s) => ({ previews: { ...s.previews, [id]: p.summary } })))
+    .then((p) => set((s) => ({ previews: { ...s.previews, [id]: told(p.said, p.summary) } })))
     .catch(() => undefined);
 }

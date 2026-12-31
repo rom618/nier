@@ -1,5 +1,6 @@
 import { useRef } from "react";
-import { ageStr, minutesSince } from "../logic/format";
+import { ageStr, barAge, minutesSince } from "../logic/format";
+import { isMac, keyLabel } from "../logic/os";
 import { markLabel, markOf, topicState, topicSubtitle, waitingSince } from "../logic/threads";
 import { waitingToSend } from "../logic/outbox";
 import { closeSlot, openSlot, setModal, setRail, swapSlots, toggleChat } from "../store/actions";
@@ -8,6 +9,7 @@ import { useStore } from "../store/store";
 import { IconChat, IconSearch } from "./Icon";
 import { Ind, useNow } from "./Primitives";
 import { useSlotColumns } from "./slotWidths";
+import { t as tr } from "../lang";
 
 export function SlotBar() {
   const slots = useStore((s) => s.slots);
@@ -31,7 +33,7 @@ export function SlotBar() {
   const chat = topics.find(isChatTopic);
   const chatState = chat ? markOf(topicState(chat, items)) : "none";
   const chatDot = chatState === "needs" || chatState === "turn";
-  const chatLabel = noChat ? CHAT_NOT_READY : chatDot ? `Chat (Alt C): ${markLabel(chatState, 0)}` : "Chat (Alt C)";
+  const chatLabel = noChat ? tr(CHAT_NOT_READY) : keyLabel(chatDot ? tr("Chat (Alt C): {state}", { state: markLabel(chatState, 0) }) : tr("Chat (Alt C)"), isMac());
   const nb = items.filter((t) => !t.closed && t.blocking && t.topic_id !== curTopic && !picks[t.id] && !waitingToSend(t)).length;
 
   return (
@@ -48,7 +50,7 @@ export function SlotBar() {
         <IconChat />
         {chatDot && <i className={chatState === "turn" ? "dot new" : "dot"} />}
       </button>
-      <nav className={`slotbar${oneRow ? " one" : ""}`} id="slotbar" aria-label="Topic slots" style={columns}>
+      <nav className={`slotbar${oneRow ? " one" : ""}`} id="slotbar" aria-label={tr("Topic slots")} style={columns}>
         {slots.map((tid, i) => {
           const t = tid === null ? null : topics.find((x) => x.id === tid);
           if (!t) {
@@ -58,8 +60,8 @@ export function SlotBar() {
                 className="slot empty"
                 data-i={i}
                 tabIndex={-1}
-                aria-label={`Slot ${i + 1}, empty: choose a topic`}
-                title="Choose a topic for this slot"
+                aria-label={tr("Slot {n}, empty: choose a topic", { n: i + 1 })}
+                title={tr("Choose a topic for this slot")}
                 onClick={() => openSlot(i)}
                 onDragOver={(e) => {
                   if (drag.current !== null) e.preventDefault();
@@ -78,19 +80,22 @@ export function SlotBar() {
           const mark = markOf(ts);
           const on = view === "chat" && t.id === curTopic;
           const since = waitingSince(t, items, events);
-          const age = since === null ? null : ageStr(minutesSince(since, now));
-          const label = markLabel(mark, ts.background) + (mark === "none" && ts.background > 0 ? ` (${ts.background} running)` : "");
-          const state = age ? `${label} for ${age}` : label;
+          const minutes = since === null ? null : minutesSince(since, now);
+          const age = minutes === null ? null : ageStr(minutes);
+          const what = markLabel(mark, ts.background);
+          const label = mark === "none" && ts.background > 0 ? tr("{state} ({n} running)", { state: what, n: ts.background }) : what;
+          const state = age ? tr("{state} for {time}", { state: label, time: age }) : label;
+          const named = tr("{name}: {state}", { name: t.name, state });
           const sub = topicSubtitle(t, lastThread[t.id]);
           return (
             <button
               key={i}
               className={`slot${on ? " active" : ""}${mark === "turn" || mark === "needs" ? " unread" : ""}`}
-              title={sub ? `${t.name}: ${state}\n${sub}` : `${t.name}: ${state}`}
+              title={sub ? `${named}\n${sub}` : named}
               data-i={i}
               data-topic={t.name}
               draggable={!readOnly}
-              aria-label={`Slot ${i + 1}, ${t.name}, ${state}`}
+              aria-label={tr("Slot {n}, {name}, {state}", { n: i + 1, name: t.name, state })}
               onClick={() => openSlot(i)}
               onAuxClick={(e) => {
                 if (e.button !== 1 || readOnly) return;
@@ -118,7 +123,7 @@ export function SlotBar() {
               <span className="st">
                 <span className="slr">
                   <span className="sl">{t.name}</span>
-                  {age && <span className="sa">{age}</span>}
+                  {minutes !== null && <span className="sa">{barAge(minutes)}</span>}
                 </span>
                 {sub && <span className="sl2">{sub}</span>}
               </span>
@@ -126,8 +131,8 @@ export function SlotBar() {
               <span
                 className="sx"
                 role="button"
-                aria-label={`Close slot ${i + 1}, ${t.name}`}
-                title="Close this slot (middle-click works too). The topic stays; it comes back when it needs you, or with Ctrl K"
+                aria-label={tr("Close slot {n}, {name}", { n: i + 1, name: t.name })}
+                title={keyLabel(tr("Close this slot (middle-click works too). The topic stays; it comes back when it needs you, or with Ctrl K"), isMac())}
                 onClick={(e) => {
                   e.stopPropagation();
                   void closeSlot(i);
@@ -140,7 +145,7 @@ export function SlotBar() {
         })}
       </nav>
       <div className="slotx" id="slotx">
-        <button className="icon sbtn phoneonly" id="swBtn" aria-label="Switch topic (Ctrl K)" title="Ctrl K" onClick={() => setModal("switcher")}>
+        <button className="icon sbtn phoneonly" id="swBtn" aria-label={keyLabel(tr("Switch topic (Ctrl K)"), isMac())} title={keyLabel(tr("Ctrl K"), isMac())} onClick={() => setModal("switcher")}>
           <IconSearch />
         </button>
         {nb > 0 && (

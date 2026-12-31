@@ -1,3 +1,4 @@
+use crate::util::said::{Said, said, shown};
 use crate::AppState;
 use crate::db::now_ms;
 use crate::db::pending::{self as q, PendingRow};
@@ -10,7 +11,8 @@ use serde_json::{Value, json};
 
 /// How long a permission hook keeps trying to reach Nier again (a restart), and how long a restarted Nier waits for it before expiring what it held.
 pub const HOOK_RECONNECT: std::time::Duration = std::time::Duration::from_secs(120);
-pub const WHY_NOT_ASKED_AGAIN: &str = "the agent did not ask again after Nier restarted";
+pub const ALREADY_SENT: &str = "The person's answers to these questions were already sent to you as a message.";
+pub const WHY_NOT_ASKED_AGAIN: &str = shown!("the agent did not ask again after Nier restarted");
 
 pub fn held_by_hook(row: &PendingRow) -> bool {
     row.kind == "permission" || serde_json::from_str::<Value>(&row.payload_json).is_ok_and(|p| p.get("questions").is_some() && p.get("no_wait").is_none())
@@ -53,7 +55,11 @@ pub async fn send_form(state: &AppState, row: &PendingRow, payload: &Value, a: &
         tracing::warn!(error = %e, pending_id = row.id, "the question dialog was not closed before the answers were sent");
     }
     let (paste, context) = form_answers_paste(row.id, payload, a);
-    state.send_answer(row.thread_id, paste.as_deref(), &context).await.is_ok()
+    let sent = state.send_answer(row.thread_id, paste.as_deref(), &context).await.is_ok();
+    if sent && let Err(e) = q::set_sent_as_message(&state.pool, row.id).await {
+        tracing::warn!(error = %e, pending_id = row.id, "answers sent as a message were not marked");
+    }
+    sent
 }
 
 async fn remember_rules(state: &AppState, thread_id: i64, payload: &Value) -> ServiceResult<()> {
@@ -78,6 +84,9 @@ pub async fn answer_for(state: &AppState, worker_id: i64, hook_id: &str) -> Serv
     tracing::info!(target: "applog", component = "pending", thread = row.thread_id, worker = worker_id, pending = row.id, first, "early answer handed to its hook");
     if stored.get("overtaken").is_some() {
         return Ok(Some(takeover_decision(stored["seen"] != json!(false))));
+    }
+    if stored["sent_as_message"] == json!(true) {
+        return Ok(Some(Decision { allow: false, message: Some(ALREADY_SENT.into()), ..Default::default() }));
     }
     let a: AnswerIn = serde_json::from_value(stored).map_err(|e| ServiceError::Internal(e.to_string()))?;
     let payload: Value = serde_json::from_str(&row.payload_json).unwrap_or(Value::Null);
@@ -106,14 +115,18 @@ pub async fn give_up(state: &AppState) -> ServiceResult<()> {
             send_form(state, &row, &payload, &a).await;
             continue;
         }
-        let text = undelivered_notice(&crate::services::form_view::permission_summary(&payload));
-        conversation::append(state, Append { thread_id: row.thread_id, kind: "notice", role: "system", body: json!({"text": text}), internal: false, source_uuid: None, ts: None }).await?;
+        let notice = undelivered_said(&crate::services::form_view::permission_summary(&payload));
+        conversation::append(state, Append { thread_id: row.thread_id, kind: "notice", role: "system", body: notice.body(), internal: false, source_uuid: None, ts: None }).await?;
     }
     Ok(())
 }
 
 pub fn undelivered_notice(summary: &str) -> String {
-    format!("Your answer to \"{summary}\" did not reach the agent ({WHY_NOT_ASKED_AGAIN}); ask the agent to run it again if it is still needed.")
+    undelivered_said(summary).text
+}
+
+fn undelivered_said(summary: &str) -> Said {
+    said!("Your answer to \"{summary}\" did not reach the agent ({why}); ask the agent to run it again if it is still needed.", summary = summary, why = Said::fixed(WHY_NOT_ASKED_AGAIN))
 }
 
 fn answer_of(row: &PendingRow) -> ServiceResult<Value> {

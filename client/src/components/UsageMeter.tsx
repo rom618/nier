@@ -2,9 +2,10 @@ import { type ReactNode, useState } from "react";
 import type { PoolFamily, UsageView } from "../api/types";
 import type { AccountMark } from "../logic/accounts";
 import { currentEngine, ownEngines, poolFamilies } from "../logic/left";
-import { type TipRow, byEngine, poolFigure, poolTone, engineName, engineSentence, familyFor, isEngine, pct, poolTipRows } from "../logic/pool";
+import { type TipRow, byEngine, poolFigure, poolTone, engineName, engineSentence, familyFor, isEngine, pct, poolTipRows, poolWhy } from "../logic/pool";
 import { useStore } from "../store/store";
 import { EngineDot, EngineMeter, EngineStrip, useTapOpen } from "./EngineMeter";
+import { type PlainKey, t } from "../lang";
 
 export { EngineDot };
 
@@ -40,9 +41,9 @@ function useTip() {
   return { tip, show, hide: () => setTip(null) };
 }
 
-const note = (f: PoolFamily) => f.why ?? undefined;
+const note = (f: PoolFamily) => (f.why ? poolWhy(f.why) : undefined);
 
-const COLUMNS: { label: string; value: (f: PoolFamily) => string; tone?: (f: PoolFamily) => string }[] = [
+const COLUMNS: { label: PlainKey; value: (f: PoolFamily) => string; tone?: (f: PoolFamily) => string }[] = [
   { label: "Today", value: (f) => pct(f.today_pct) },
   { label: "Week", value: (f) => pct(f.week_pct) },
   { label: "Pool", value: poolFigure, tone: poolTone },
@@ -65,7 +66,7 @@ function UsageGrid({ families, current, names = false }: { families: PoolFamily[
       )}
       {COLUMNS.map((c, i) => (
         <span className="ucol" key={c.label} data-col={c.label.toLowerCase()}>
-          <span className="ul">{c.label}</span>
+          <span className="ul">{t(c.label)}</span>
           <span className="ustack">
             {list.map((f) => (
               <span className={row(f)} key={f.name} data-family={f.name} data-status={f.status}>
@@ -91,7 +92,7 @@ function PoolMeter({ family: f, families }: { family: PoolFamily; families: Pool
         id="upool"
         data-family={f.name}
         data-status={f.status}
-        aria-label={`Usage. ${poolLabel(families, f.name)}`}
+        aria-label={t("Usage. {detail}", { detail: poolLabel(families, f.name) })}
         onPointerEnter={(e) => show(e.currentTarget, poolTipRows(f, families), note(f))}
         onPointerLeave={hide}
         onFocus={(e) => show(e.currentTarget, poolTipRows(f, families), note(f))}
@@ -123,12 +124,12 @@ function PoolStrip({ family: f, families }: { family: PoolFamily; families: Pool
         ref={strip}
         className="ustrip upool"
         id="ustrip"
-        aria-label={`Usage limits. ${poolLabel(families, f.name)}`}
+        aria-label={t("Usage limits. {detail}", { detail: poolLabel(families, f.name) })}
         data-status={f.status}
         onClick={(e) => toggle(e.currentTarget)}
       >
         <span className="ufam">
-          <span className="ul">Today</span>
+          <span className="ul">{t("Today")}</span>
           {isEngine(f.name) && <EngineDot family={f.name} />}
           <b className="uv">{pct(f.today_pct)}</b>
         </span>

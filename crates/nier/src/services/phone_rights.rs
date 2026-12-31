@@ -3,6 +3,7 @@ use crate::db::{events, items, pending};
 use crate::error::{ServiceError, ServiceResult};
 use crate::services::auth::Person;
 use crate::services::items::ItemAnswer;
+use crate::services::listeners::propose;
 use crate::services::pending::{ALLOW_ALWAYS, AnswerIn};
 use crate::services::{form_view, held, scratch_sweep, topic_files};
 use serde_json::Value;
@@ -23,6 +24,11 @@ pub const ALLOWED: &[(&str, &str)] = &[
     ("GET", "/api/engines"),
     ("GET", "/api/update"),
     ("GET", "/api/rules"),
+    ("GET", "/api/update-prompts"),
+    ("GET", "/api/update-prompts/{id}/rows"),
+    ("POST", "/api/update-prompts/{id}/answer"),
+    ("GET", "/api/update-prompts/{id}/changes"),
+    ("POST", "/api/update-prompts/{id}/undo"),
     ("GET", "/api/roadmap"),
     ("GET", "/api/search"),
     ("GET", "/api/search/all"),
@@ -49,6 +55,8 @@ pub const ALLOWED: &[(&str, &str)] = &[
     ("GET", "/api/subagents/{id}/transcript"),
     ("GET", "/api/transcripts/{id}/events"),
     ("GET", "/api/topics/{id}/outbox"),
+    ("GET", "/api/topics/{id}/listeners"),
+    ("GET", "/api/listeners/{id}/signals"),
     ("GET", "/api/topics/{id}/files"),
     ("GET", "/api/topics/{id}/permissions"),
     ("GET", "/api/topics/{id}/folder"),
@@ -157,6 +165,7 @@ pub async fn item_answer(state: &AppState, person: &Person, id: i64, a: &ItemAns
     let Some(item) = items::get(&state.pool, id).await? else { return Ok(()) };
     let choice = a.choice.as_deref();
     refuse_if(person, choice == Some("remove") && scratch_sweep::is_worktree_question(&item))?;
+    refuse_if(person, choice == Some("accept") && propose::is(&item))?;
     let Some(pending_id) = item.pending_id else { return Ok(()) };
     match pending::get(&state.pool, pending_id).await? {
         Some(row) => permission(person, &row.payload_json, choice, None),
