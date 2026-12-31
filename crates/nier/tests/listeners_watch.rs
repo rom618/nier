@@ -132,10 +132,15 @@ async fn a_command_over_the_time_of_a_check_is_stopped_with_what_it_started() {
     assert!(written() > 0, "the helper did not start");
     let (s, v) = env.call("POST", &format!("/api/listeners/{id}/check"), None).await;
     assert!(s == 409 && v["error"] == "this listener is being checked", "{s} {v}");
-    tokio::time::pause();
-    tokio::time::advance(CHECK_TIMEOUT + Duration::from_secs(1)).await;
-    tokio::time::resume();
-    let after = checked_since(&env, id, None).await;
+    // The helper may write before the time of the check is counted.
+    common::wait_for("the end of the check", async || {
+        tokio::time::pause();
+        tokio::time::advance(CHECK_TIMEOUT + Duration::from_secs(1)).await;
+        tokio::time::resume();
+        row(&env, id).await.last_check.is_some()
+    })
+    .await;
+    let after = row(&env, id).await;
     assert_eq!((after.fails, after.last_error.as_deref()), (1, Some("stopped after 60 s")));
     tokio::time::sleep(Duration::from_millis(500)).await;
     let left = written();

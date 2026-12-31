@@ -247,10 +247,14 @@ async fn a_command_over_its_time_is_stopped_with_what_it_started() {
     record(&r.env, id, "a").await;
     tick(&r.env).await;
     let written = beating(&r).await;
-    tokio::time::pause();
-    tokio::time::advance(COMMAND_TIMEOUT + Duration::from_secs(1)).await;
-    tokio::time::resume();
-    until(&r.env, id, &["failed"]).await;
+    // The helper may write before the time of the command is counted.
+    wait_for("the end of the command", async || {
+        tokio::time::pause();
+        tokio::time::advance(COMMAND_TIMEOUT + Duration::from_secs(1)).await;
+        tokio::time::resume();
+        states(&r.env, id).await == ["failed"]
+    })
+    .await;
     let row = &rows(&r.env, id).await[0];
     assert_eq!(row.exit_code, None);
     assert!(row.result.as_deref().unwrap().ends_with("stopped after 10 min"), "{row:?}");
