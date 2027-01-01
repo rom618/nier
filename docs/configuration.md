@@ -184,6 +184,8 @@ On your computer:
 2. Run `nier mirror push`. It needs `ssh` and `rsync`.
 3. Run the installer again: it turns on `nier-mirror-push.timer`, which sends changes every 2 minutes.
 
+Only one push runs at a time: the timer skips its turn while another push runs, `nier mirror push --force` waits for it to end.
+
 On the server, run the image built by the [Dockerfile](../Dockerfile), with the folder mounted at `/srv/nier-mirror`. It
 starts `nier serve --mirror` and waits for the first copy. `bin/deploy-mirror` builds the image and sends it through ssh to a
 registry on the server's port 5000. It expects a compose service and container named `nier-mirror` on a Docker network named
@@ -193,7 +195,7 @@ registry on the server's port 5000. It expects a compose service and container n
 | --- | --- | --- |
 | `NIER_MIRROR_CONFIG` | the file of step 1 | `~/.config/nier/mirror.json` |
 | `NIER_MIRROR_HOST_LABEL` | name of your computer in the "offline" banner | "the main computer" |
-| `NIER_MIRROR_STATE` | what was last sent | `~/.local/state/nier/mirror-state` |
+| `NIER_MIRROR_STATE` | what was last sent; the lock of a running push sits beside it, with `.lock` added | `~/.local/state/nier/mirror-state` |
 | `NIER_MIRROR_TMP` | where the copy is prepared | `nier-mirror` in the runtime folder, else `~/.cache/nier/mirror` |
 | `NIER_GATE_SECRET` | secret the proxy sends in `X-Nier-Gate`; such a request can only read | none |
 | `NIER_GATE_SECRET_FILE` | file holding that secret, when the variable is unset | `~/.config/nier/gate-secret` |

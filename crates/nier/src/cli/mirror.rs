@@ -27,6 +27,10 @@ pub async fn run(config: &Config, cmd: Command) -> i32 {
             println!("mirror push: the mirror host does not answer, skipped");
             0
         }
+        Ok(Outcome::Busy) => {
+            println!("mirror push: another push is running, skipped");
+            0
+        }
         Ok(Outcome::Pushed { db, topics }) => {
             println!("mirror push: database {}, topics {}", if db { "sent" } else { "unchanged" }, if topics { "synced" } else { "folder missing" });
             0

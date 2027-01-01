@@ -1,7 +1,9 @@
 use crate::config::Config;
 use crate::util::time::unix_parts;
 use serde::Deserialize;
+use std::fs::{File, TryLockError};
 use std::path::{Path, PathBuf};
+use std::time::Duration;
 
 pub const DB_NEXT: &str = "nier.db.next";
 pub const DB_LIVE: &str = "nier.db";
@@ -33,6 +35,7 @@ impl Runner for RealRunner {
 pub enum Outcome {
     NoTarget,
     Unreachable,
+    Busy,
     Pushed { db: bool, topics: bool },
 }
 
@@ -66,10 +69,13 @@ fn part(path: &Path) -> String {
     }
 }
 
+/// An empty WAL counts as none: opening the database for the snapshot creates one.
 pub fn fingerprint(db: &Path) -> String {
     let mut wal = db.as_os_str().to_owned();
     wal.push("-wal");
-    format!("{}|{}", part(db), part(Path::new(&wal)))
+    let wal = Path::new(&wal);
+    let wal = if std::fs::metadata(wal).is_ok_and(|m| m.len() == 0) { "-".into() } else { part(wal) };
+    format!("{}|{wal}", part(db))
 }
 
 pub const MAX_AGE_MS: i64 = 30 * 60 * 1000;
@@ -96,6 +102,11 @@ pub fn ssh_args(target: &Target, command: &str) -> Vec<String> {
 /// ssh found no way to the host (away from home, host down); a refused key or a changed host key is not one of these.
 pub fn no_answer(error: &str) -> bool {
     ["ssh: connect to host ", "ssh: Could not resolve hostname "].iter().any(|m| error.contains(m))
+}
+
+/// rsync copied the rest: a file went away between the listing and the copy.
+pub fn file_vanished(error: &str) -> bool {
+    error.starts_with("rsync failed (exit status: 24)")
 }
 
 pub fn prepare_command(target: &Target) -> String {
@@ -142,18 +153,44 @@ fn write_state(path: &Path, value: &str) -> Result<(), String> {
     std::fs::write(path, value).map_err(|e| format!("{}: {e}", path.display()))
 }
 
-async fn push_db(config: &Config, target: &Target, runner: &dyn Runner) -> Result<String, String> {
+/// Unlocked when dropped, not only closed: a child being started shares the file until it runs its program.
+struct Turn(File);
+
+impl Drop for Turn {
+    fn drop(&mut self) {
+        let _ = self.0.unlock();
+    }
+}
+
+async fn take_turn(state: &Path, wait: bool) -> Result<Option<Turn>, String> {
+    let mut name = state.as_os_str().to_owned();
+    name.push(".lock");
+    let path = PathBuf::from(name);
+    if let Some(dir) = path.parent() {
+        std::fs::create_dir_all(dir).map_err(|e| format!("{}: {e}", dir.display()))?;
+    }
+    let file = File::options().write(true).create(true).truncate(false).open(&path).map_err(|e| format!("{}: {e}", path.display()))?;
+    loop {
+        match file.try_lock() {
+            Ok(()) => return Ok(Some(Turn(file))),
+            Err(TryLockError::WouldBlock) if wait => tokio::time::sleep(Duration::from_millis(200)).await,
+            Err(TryLockError::WouldBlock) => return Ok(None),
+            Err(TryLockError::Error(e)) => return Err(format!("{}: {e}", path.display())),
+        }
+    }
+}
+
+async fn push_db(config: &Config, target: &Target, runner: &dyn Runner) -> Result<(), String> {
     std::fs::create_dir_all(&config.mirror_tmp_dir).map_err(|e| format!("{}: {e}", config.mirror_tmp_dir.display()))?;
     let snapshot: PathBuf = config.mirror_tmp_dir.join("nier.db.push");
     let _ = std::fs::remove_file(&snapshot);
     let result = async {
         crate::db::vacuum_into(&config.db_path, &snapshot).await.map_err(|e| format!("snapshot failed: {e}"))?;
         crate::db::scrub_for_mirror(&snapshot, crate::services::redact::MARK).await.map_err(|e| format!("scrubbing the snapshot failed: {e}"))?;
-        let settled = fingerprint(&config.db_path);
         runner.run("ssh", &ssh_args(target, &prepare_command(target)))?;
         runner.run("rsync", &db_rsync_args(&snapshot, target))?;
         runner.run("ssh", &ssh_args(target, &swap_command(target)))?;
-        Ok(settled)
+        Ok(())
     }
     .await;
     let _ = std::fs::remove_file(&snapshot);
@@ -165,6 +202,7 @@ pub async fn push(config: &Config, runner: &dyn Runner, force: bool) -> Result<O
     if cfg!(windows) {
         return Err("mirror push is not available in Nier on Windows yet".into());
     }
+    let Some(_turn) = take_turn(&config.mirror_state_path, force).await? else { return Ok(Outcome::Busy) };
     if let Err(e) = runner.run("ssh", &ssh_args(&target, "true")) {
         return if no_answer(&e) { Ok(Outcome::Unreachable) } else { Err(e) };
     }
@@ -172,13 +210,16 @@ pub async fn push(config: &Config, runner: &dyn Runner, force: bool) -> Result<O
     let at = crate::db::now_ms();
     let db = should_push(read_state(&config.mirror_state_path).as_deref(), &now, at, force);
     if db {
-        let settled = push_db(config, &target, runner).await?;
-        write_state(&config.mirror_state_path, &state_line(&settled, at))?;
+        push_db(config, &target, runner).await?;
+        write_state(&config.mirror_state_path, &state_line(&now, at))?;
     }
     let topics = config.topics_dir.is_dir();
     if topics {
         let private = crate::db::private_topic_ids(&config.db_path).await.map_err(|e| format!("reading private topics failed: {e}"))?;
-        runner.run("rsync", &topics_rsync_args(&config.topics_dir, &target, &private))?;
+        match runner.run("rsync", &topics_rsync_args(&config.topics_dir, &target, &private)) {
+            Err(e) if !file_vanished(&e) => return Err(e),
+            _ => {}
+        }
     }
     Ok(Outcome::Pushed { db, topics })
 }
@@ -331,6 +372,74 @@ mod tests {
         }
         let refused = Recorder { fail_on: Some("ssh"), says: "user@server: Permission denied (publickey).", ..Default::default() };
         assert!(push(&config, &refused, false).await.is_err());
+    }
+
+    #[test]
+    fn an_empty_wal_counts_as_no_wal() {
+        let dir = tempfile::tempdir().unwrap();
+        let db = dir.path().join("nier.db");
+        std::fs::write(&db, "a").unwrap();
+        let bare = fingerprint(&db);
+        std::fs::write(dir.path().join("nier.db-wal"), "").unwrap();
+        assert_eq!(fingerprint(&db), bare);
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn a_change_made_while_the_snapshot_is_prepared_goes_with_the_next_push() {
+        let dir = tempfile::tempdir().unwrap();
+        let config = fixture(dir.path()).await;
+        let (db, snapshot) = (config.db_path.clone(), config.mirror_tmp_dir.join("nier.db.push"));
+        let (ready, opened) = std::sync::mpsc::channel();
+        let writer = std::thread::spawn(move || {
+            tokio::runtime::Runtime::new().unwrap().block_on(async {
+                let pool = crate::db::connect(&db).await.unwrap();
+                ready.send(()).unwrap();
+                while !std::fs::metadata(&snapshot).is_ok_and(|m| m.len() > 0) {
+                    std::hint::spin_loop();
+                }
+                crate::db::topics::insert_topic(&pool, "late", "task", "/late", "default", "claude-code", 1).await.unwrap();
+                pool
+            })
+        });
+        opened.recv().unwrap();
+        push(&config, &Recorder::default(), false).await.unwrap();
+        let _open = writer.join().unwrap();
+        assert_eq!(push(&config, &Recorder::default(), false).await.unwrap(), Outcome::Pushed { db: true, topics: true });
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn a_file_that_vanished_is_no_failure_for_the_topics_but_is_one_for_the_database() {
+        struct Vanishes(&'static str);
+        impl Runner for Vanishes {
+            fn run(&self, program: &str, args: &[String]) -> Result<(), String> {
+                if program == "rsync" && args.last().unwrap().ends_with(self.0) {
+                    return RealRunner.run("sh", &["-c".into(), "exit 24".into()]).map_err(|e| e.replacen("sh failed", "rsync failed", 1));
+                }
+                Ok(())
+            }
+        }
+        let dir = tempfile::tempdir().unwrap();
+        let config = fixture(dir.path()).await;
+        assert!(push(&config, &Vanishes(DB_NEXT), false).await.is_err());
+        assert!(!config.mirror_state_path.exists());
+        assert_eq!(push(&config, &Vanishes("/topics/"), false).await.unwrap(), Outcome::Pushed { db: true, topics: true });
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn a_push_during_another_is_skipped_and_a_forced_one_waits_its_turn() {
+        let dir = tempfile::tempdir().unwrap();
+        let config = fixture(dir.path()).await;
+        let turn = take_turn(&config.mirror_state_path, false).await.unwrap().unwrap();
+        let rec = Recorder::default();
+        assert_eq!(push(&config, &rec, false).await.unwrap(), Outcome::Busy);
+        assert!(tokio::time::timeout(Duration::from_millis(300), push(&config, &rec, true)).await.is_err());
+        assert!(rec.calls.lock().unwrap().is_empty());
+        drop(turn);
+        assert_eq!(push(&config, &rec, true).await.unwrap(), Outcome::Pushed { db: true, topics: true });
+        assert!(take_turn(&config.mirror_state_path, false).await.unwrap().is_some());
     }
 
     #[tokio::test]
