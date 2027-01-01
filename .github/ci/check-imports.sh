@@ -14,7 +14,7 @@ for program in $(find "$unpacked" -type f \( -iname '*.exe' -o -iname '*.dll' \)
     case "${dll,,}" in
       api-ms-win-*|ext-ms-win-*) ;;
       advapi32.dll|bcrypt.dll|bcryptprimitives.dll|combase.dll|comctl32.dll|crypt32.dll|d2d1.dll|d3d11.dll|d3dcompiler_47.dll) ;;
-      dwmapi.dll|dwrite.dll|dxgi.dll|gdi32.dll|imm32.dll|iphlpapi.dll|kernel32.dll|ntdll.dll|ole32.dll|oleaut32.dll) ;;
+      dwmapi.dll|dwrite.dll|dxgi.dll|gdi32.dll|imm32.dll|iphlpapi.dll|kernel32.dll|msimg32.dll|ntdll.dll|ole32.dll|oleaut32.dll) ;;
       propsys.dll|shell32.dll|shlwapi.dll|user32.dll|userenv.dll|usp10.dll|winmm.dll|ws2_32.dll) ;;
       *) echo "::error::${program##*/} imports $dll, which is not part of Windows"; foreign=1 ;;
     esac
