@@ -12,30 +12,47 @@ function highlightRegistry(): Map<string, unknown> | null {
   return css?.highlights ?? null;
 }
 
-export function findRanges(root: Element, query: string): Range[] {
+/** The most matches coloured at once, around the current one: each costs time at every redraw. */
+const PAINTED = 400;
+const TYPING_MS = 120;
+const RESCAN_MS = 1000;
+
+interface Match {
+  node: Node;
+  at: number;
+}
+
+interface Found {
+  query: string;
+  matches: Match[];
+}
+
+function findMatches(root: Element | null, query: string): Match[] {
   const q = query.toLowerCase();
-  if (!q) return [];
-  const out: Range[] = [];
+  if (!root || !q) return [];
+  const out: Match[] = [];
   const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT);
   for (let n = walker.nextNode(); n; n = walker.nextNode()) {
-    const text = (n.textContent ?? "").toLowerCase();
-    for (let i = text.indexOf(q); i >= 0; i = text.indexOf(q, i + q.length)) {
-      const r = document.createRange();
-      r.setStart(n, i);
-      r.setEnd(n, i + q.length);
-      out.push(r);
-    }
+    const text = (n.nodeValue ?? "").toLowerCase();
+    for (let i = text.indexOf(q); i >= 0; i = text.indexOf(q, i + q.length)) out.push({ node: n, at: i });
   }
   return out;
 }
 
-function paint(ranges: Range[], cur: number) {
+// Static: the browser updates every live Range at each change of the page.
+function rangeOf({ node, at }: Match, length: number): StaticRange {
+  return new StaticRange({ startContainer: node, startOffset: at, endContainer: node, endOffset: at + length });
+}
+
+function paint({ query, matches }: Found, cur: number) {
   const reg = highlightRegistry();
   document.querySelectorAll(".find-cur").forEach((el) => el.classList.remove("find-cur"));
   if (reg && typeof Highlight !== "undefined") {
-    reg.set("find", new Highlight(...ranges.filter((_, i) => i !== cur)));
-    reg.set("find-cur", new Highlight(...(ranges[cur] ? [ranges[cur]] : [])));
-  } else ranges[cur]?.startContainer.parentElement?.closest(".msg")?.classList.add("find-cur");
+    const from = Math.max(0, cur - PAINTED / 2);
+    const near = matches.slice(from, from + PAINTED).filter((_, i) => from + i !== cur);
+    reg.set("find", new Highlight(...near.map((m) => rangeOf(m, query.length))));
+    reg.set("find-cur", new Highlight(...matches.slice(cur, cur + 1).map((m) => rangeOf(m, query.length))));
+  } else matches[cur]?.node.parentElement?.closest(".msg")?.classList.add("find-cur");
 }
 
 function unpaint() {
@@ -53,31 +70,56 @@ export function FindBar() {
 function FindBarOpen() {
   const [query, setQuery] = useState("");
   const [cur, setCur] = useState(0);
-  const [count, setCount] = useState(0);
+  const [found, setFound] = useState<Found>({ query: "", matches: [] });
+  const count = found.matches.length;
+  const at = count ? Math.min(cur, count - 1) : 0;
   const input = useRef<HTMLInputElement>(null);
   const size = useStore((s) => (s.current === null ? 0 : (s.events[s.current]?.length ?? 0)));
   const current = useStore((s) => s.current);
+  const shown = useRef("");
+  const rescan = useRef(0);
+  const scan = () => setFound({ query, matches: findMatches(document.getElementById("inner"), query) });
+  const latest = useRef(scan);
+  latest.current = scan;
 
   useEffect(() => {
     input.current?.focus();
     input.current?.select();
-    return unpaint;
+    return () => {
+      window.clearTimeout(rescan.current);
+      rescan.current = 0;
+      unpaint();
+    };
   }, []);
 
   useEffect(() => {
-    const root = document.getElementById("inner");
-    const ranges = root ? findRanges(root, query) : [];
-    setCount(ranges.length);
-    const at = ranges.length ? Math.min(cur, ranges.length - 1) : 0;
-    const fold = ranges[at]?.startContainer.parentElement?.closest("details.sent");
+    const timer = window.setTimeout(() => latest.current(), query ? TYPING_MS : 0);
+    return () => window.clearTimeout(timer);
+  }, [query, current]);
+
+  useEffect(() => {
+    if (rescan.current) return;
+    rescan.current = window.setTimeout(() => {
+      rescan.current = 0;
+      latest.current();
+    }, RESCAN_MS);
+  }, [size]);
+
+  useEffect(() => {
+    paint(found, at);
+    const place = JSON.stringify([current, found.query, at]);
+    const parent = found.matches[at]?.node.parentElement;
+    if (shown.current === place) return;
+    shown.current = place;
+    if (!parent) return;
+    const fold = parent.closest("details.sent");
     if (fold instanceof HTMLDetailsElement) fold.open = true;
-    paint(ranges, at);
-    ranges[at]?.startContainer.parentElement?.scrollIntoView({ block: "center" });
-  }, [query, cur, size, current]);
+    parent.scrollIntoView({ block: "center" });
+  }, [found, at, current]);
 
   const step = (d: 1 | -1) => {
-    if (!count) return;
-    setCur((c) => (c + d + count) % count);
+    if (found.query !== query) scan();
+    else if (count) setCur((at + d + count) % count);
   };
 
   const onKey = (e: KeyboardEvent<HTMLInputElement>) => {
@@ -107,7 +149,7 @@ function FindBarOpen() {
         onKeyDown={onKey}
       />
       <span className="fcount" id="findCount">
-        {query ? (count ? t("{n} of {total}", { n: Math.min(cur, count - 1) + 1, total: count }) : t("no matches")) : ""}
+        {query && found.query === query ? (count ? t("{n} of {total}", { n: at + 1, total: count }) : t("no matches")) : ""}
       </span>
       <button type="button" aria-label={t("Previous match")} onClick={() => step(-1)}>
         &uarr;

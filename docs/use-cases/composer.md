@@ -7,7 +7,8 @@ As a user, I want the composer to behave like Claude Code's prompt, so that my h
 - UC-composer-2 Cleared drafts and the last sent text come first in the Up recall list.
 - UC-composer-3 Ctrl+S stashes the text; it returns after the next send or on Ctrl+S in an empty box.
 - UC-composer-4 Ctrl+R searches the prompt history; Ctrl+F finds in the conversation (n of m, Enter
-  next, Shift+Enter previous, Esc closes).
+  next, Shift+Enter previous, Esc closes). It counts every match and colours the 400 around the
+  current one, so one letter in a very long conversation does not slow the window.
 - UC-composer-5 Alt+Up and Alt+Down outside the box jump between your own messages.
 - UC-composer-6 "?" in an empty box opens Help.
 - UC-composer-7 "/" after a space opens the slash menu; Tab takes the top match. Ctrl+] then a

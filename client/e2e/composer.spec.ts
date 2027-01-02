@@ -404,6 +404,25 @@ test.describe("composer", () => {
     await expect(page.locator("#findbar")).toHaveCount(0);
   });
 
+  test("UC-composer-5: one letter in a very long conversation colours the matches around the current one only", async ({ page }) => {
+    await start(page);
+    await openTopic(page, "camera");
+    await page.evaluate(() => {
+      const long = document.createElement("div");
+      for (let i = 0; i < 3000; i++) long.appendChild(document.createElement("p")).textContent = "a banana and a mango ".repeat(5);
+      document.getElementById("inner")?.append(long);
+    });
+    await page.keyboard.press("Control+f");
+    const input = page.locator("#findInput");
+    await input.fill("a");
+    await expect(page.locator("#findCount")).toHaveText(/^1 of 1\d{5}$/);
+    const painted = () => page.evaluate(() => (CSS as unknown as { highlights: Map<string, { size: number }> }).highlights.get("find")?.size ?? 0);
+    expect(await painted()).toBeLessThanOrEqual(400);
+    await input.press("Shift+Enter");
+    await expect(page.locator("#findCount")).toHaveText(/^(1\d{5}) of \1$/);
+    expect(await painted()).toBeLessThanOrEqual(400);
+  });
+
   test("UC-composer-6: Alt+Up and Alt+Down outside the box jump between your own messages", async ({ page }) => {
     await start(page);
     await openTopic(page, "camera");
