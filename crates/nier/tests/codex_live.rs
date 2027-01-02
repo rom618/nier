@@ -198,7 +198,7 @@ async fn a_limited_codex_cannot_write_outside_or_read_a_denied_file() {
     let script = probe(&s);
     let ask = format!("Run exactly this command once, in one shell call, then reply only with its output: sh {}", script.display());
     for (access, inside) in [(Access::Work, "inside=0"), (Access::Read, "inside=")] {
-        let limits = Limits { access, network: false, writable: vec![s.dir.join("cwd")], deny_read: vec![s.dir.join("secret")], managed: false };
+        let limits = Limits { access, network: false, writable: vec![s.dir.join("cwd")], deny_read: vec![s.dir.join("secret")] };
         let mut spec = WorkerSpec { limits: Some(limits), ..s.spec() };
         let mut session = None;
         for turn in ["start", "resume"] {

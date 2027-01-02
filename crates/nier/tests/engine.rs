@@ -688,7 +688,7 @@ mod pi {
     }
 
     fn child(dir: &std::path::Path, access: Access, bootstrap: Option<&str>) -> WorkerSpec {
-        let limits = Limits { access, network: access == Access::Full, writable: Vec::new(), deny_read: Vec::new(), managed: false };
+        let limits = Limits { access, network: access == Access::Full, writable: Vec::new(), deny_read: Vec::new() };
         WorkerSpec { name: "nier-pi-sub-3".into(), env: Vec::new(), limits: Some(limits), ..spec(dir, bootstrap) }
     }
 
@@ -1067,7 +1067,7 @@ done"#
     fn limited(dir: &Path, resume: Option<&str>) -> WorkerSpec {
         let mut spec = spec(dir, resume);
         spec.env = vec![];
-        spec.limits = Some(Limits { access: Access::Read, network: false, writable: vec![], deny_read: vec!["/h/key".into()], managed: false });
+        spec.limits = Some(Limits { access: Access::Read, network: false, writable: vec![], deny_read: vec!["/h/key".into()] });
         spec
     }
 
@@ -1110,19 +1110,16 @@ done"#
     }
 
     #[tokio::test]
-    async fn a_managed_thread_without_the_managed_profile_is_sent_nothing() {
-        let dir = tempfile::tempdir().unwrap();
-        let tmux = Arc::new(FakeTmux::default());
-        let lines = fake_server(dir.path(), &tmux, Some(under(":danger-full-access")));
-        let engine = CodexEngine::new(tmux.clone(), config(dir.path()));
-        let mut managed = limited(dir.path(), None);
-        managed.limits = Some(Limits { access: Access::Full, network: true, writable: vec![], deny_read: vec![], managed: true });
-        managed.bootstrap = Some("look around".into());
-        let Err(EngineError::NoSandbox(why)) = engine.start(managed).await else { panic!("started") };
-        assert_eq!(why, "Codex did not apply its managed profile");
-        assert!(tmux.sessions().is_empty(), "its server still runs");
-        let said = wait_lines(&lines, 3).await;
-        assert!(said.iter().all(|l| l["method"] != "turn/start"), "{said:?}");
+    async fn a_full_sub_agent_starts_under_the_profile_codex_applies() {
+        for profile in [":danger-full-access", "managed"] {
+            let dir = tempfile::tempdir().unwrap();
+            let tmux = Arc::new(FakeTmux::default());
+            fake_server(dir.path(), &tmux, Some(under(profile)));
+            let engine = CodexEngine::new(tmux.clone(), config(dir.path()));
+            let mut full = limited(dir.path(), None);
+            full.limits = Some(Limits { access: Access::Full, network: true, writable: vec![], deny_read: vec![] });
+            assert!(engine.start(full).await.is_ok(), "{profile}");
+        }
     }
 
     #[tokio::test]
@@ -1705,7 +1702,7 @@ mod agy {
     }
 
     fn child(dir: &Path, model: &str) -> WorkerSpec {
-        let limits = Limits { access: Access::Full, network: true, writable: vec![], deny_read: vec![], managed: false };
+        let limits = Limits { access: Access::Full, network: true, writable: vec![], deny_read: vec![] };
         WorkerSpec { effort: None, model: model.into(), limits: Some(limits), ..spec(dir, None) }
     }
 

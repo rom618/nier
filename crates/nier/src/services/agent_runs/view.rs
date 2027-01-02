@@ -110,7 +110,7 @@ pub async fn wait(state: &AppState, thread_id: i64, ids: Option<Vec<i64>>, secon
 async fn engine_part(state: &AppState, asking: &Conversation, kind: EngineKind) -> ServiceResult<String> {
     let p = profile(kind);
     let head = format!("{} (engine \"{}\")", p.label, p.id);
-    let highest = match start::highest(state, asking, kind).await {
+    let highest = match start::highest(state, asking, kind) {
         Ok(highest) => highest,
         Err(why) => return Ok(format!("{head}: {why}")),
     };

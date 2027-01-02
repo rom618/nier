@@ -34,7 +34,7 @@ mod tests {
     }
 
     fn limits(access: Access, network: bool) -> Option<Limits> {
-        Some(Limits { access, network, writable: vec![], deny_read: vec![], managed: false })
+        Some(Limits { access, network, writable: vec![], deny_read: vec![] })
     }
 
     fn line(spec: &WorkerSpec) -> Vec<String> {

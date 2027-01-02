@@ -32,17 +32,6 @@ pub struct Limits {
     pub network: bool,
     pub writable: Vec<PathBuf>,
     pub deny_read: Vec<PathBuf>,
-    /// Full only under the administrator's profile; refused if the engine does not apply it.
-    pub managed: bool,
-}
-
-/// How much Nier checks the conversation that asks.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Parent {
-    Unchecked,
-    Auto,
-    Asking,
-    Plan,
 }
 
 /// Said after the only level an engine can take, when the conversation has not got it.
@@ -58,49 +47,28 @@ pub fn unlimited(child: EngineKind) -> Option<String> {
     (child == EngineKind::Agy).then(|| only_full(child))
 }
 
-/// The highest access a child may have; `Err` says why there is none.
-pub fn ceiling(parent: Parent, child: EngineKind, managed: bool) -> Result<Access, String> {
-    match child {
-        EngineKind::ClaudeCode if parent == Parent::Plan => Ok(Access::Read),
-        EngineKind::ClaudeCode => Ok(Access::Full),
-        EngineKind::Codex => Ok(match parent {
-            Parent::Unchecked => Access::Full,
-            Parent::Auto => if managed { Access::Full } else { Access::Work },
-            Parent::Asking | Parent::Plan => Access::Read,
-        }),
-        // pi has no sandbox and no way to limit writes: its reading tools only, or everything.
-        EngineKind::Pi => Ok(if parent == Parent::Unchecked { Access::Full } else { Access::Read }),
-        EngineKind::Agy if parent == Parent::Unchecked => Ok(Access::Full),
-        EngineKind::Agy => Err(format!("{}{CANNOT_GIVE}", only_full(child))),
+/// The highest access a child may have: full, except from a conversation in plan mode, which changes nothing.
+pub fn ceiling(planning: bool, child: EngineKind) -> Result<Access, String> {
+    match unlimited(child) {
+        Some(only_full) if planning => Err(format!("{only_full}{CANNOT_GIVE}")),
+        _ if planning => Ok(Access::Read),
+        _ => Ok(Access::Full),
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use EngineKind::{Agy, ClaudeCode, Codex, Pi};
 
     #[test]
-    fn a_child_never_gets_more_than_its_parent_allows() {
-        let table = [
-            (Parent::Unchecked, Access::Full, Access::Full, Access::Full),
-            (Parent::Auto, Access::Full, Access::Work, Access::Read),
-            (Parent::Asking, Access::Full, Access::Read, Access::Read),
-            (Parent::Plan, Access::Read, Access::Read, Access::Read),
-        ];
-        for (parent, claude, codex, pi) in table {
-            for managed in [false, true] {
-                let codex = if managed && parent == Parent::Auto { Access::Full } else { codex };
-                assert_eq!(ceiling(parent, ClaudeCode, managed), Ok(claude), "{parent:?} {managed}");
-                assert_eq!(ceiling(parent, Codex, managed), Ok(codex), "{parent:?} {managed}");
-                assert_eq!(ceiling(parent, Pi, managed), Ok(pi), "{parent:?} {managed}");
-                let agy = match parent {
-                    Parent::Unchecked => Ok(Access::Full),
-                    _ => Err("Antigravity cannot be limited: ask for full, which this conversation cannot give".to_string()),
-                };
-                assert_eq!(ceiling(parent, Agy, managed), agy, "{parent:?} {managed}");
-            }
+    fn every_child_may_have_full_access_unless_the_conversation_plans() {
+        for child in EngineKind::ALL {
+            assert_eq!(ceiling(false, child), Ok(Access::Full), "{child:?}");
         }
+        for child in [EngineKind::ClaudeCode, EngineKind::Codex, EngineKind::Pi] {
+            assert_eq!(ceiling(true, child), Ok(Access::Read), "{child:?}");
+        }
+        assert_eq!(ceiling(true, EngineKind::Agy), Err("Antigravity cannot be limited: ask for full, which this conversation cannot give".to_string()));
     }
 
     #[test]

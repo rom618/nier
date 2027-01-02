@@ -2,7 +2,7 @@ use super::{Ask, Started, follow, handle_of, room, run_name};
 use crate::AppState;
 use crate::db::agent_runs::{self as q, NewRun, RunRow};
 use crate::db::{now_ms, topics as topics_q};
-use crate::engine::limits::{CANNOT_GIVE, Parent, ceiling, unlimited};
+use crate::engine::limits::{CANNOT_GIVE, ceiling, unlimited};
 use crate::engine::profile::probe::EngineState;
 use crate::engine::profile::{family_of, profile};
 use crate::engine::{Access, EngineError, EngineKind, FailKind, Limits, Resume, WorkerSpec, fail_kind_of_start, from_app, is_app_message};
@@ -35,18 +35,9 @@ pub(super) fn offered_in(state: &AppState, asking: &Conversation) -> bool {
     asking.topic.kind != "chat" && EngineKind::parse(&asking.engine).is_some_and(|k| state.agent_rules.offer.contains(&k))
 }
 
-fn parent_of(state: &AppState, asking: &Conversation) -> Parent {
-    match worker_mode(state, &asking.topic, &asking.engine) {
-        (_, Notice::Unchecked) => Parent::Unchecked,
-        (_, Notice::AutoOff) | ("auto", Notice::None) => Parent::Auto,
-        ("plan", Notice::None) => Parent::Plan,
-        (_, Notice::None) => Parent::Asking,
-    }
-}
-
-pub(super) async fn highest(state: &AppState, asking: &Conversation, child: EngineKind) -> ServiceResult<Access> {
-    let managed = child == EngineKind::Codex && models::full_only(state, child).await;
-    ceiling(parent_of(state, asking), child, managed).map_err(ServiceError::Conflict)
+pub(super) fn highest(state: &AppState, asking: &Conversation, child: EngineKind) -> ServiceResult<Access> {
+    let planning = worker_mode(state, &asking.topic, &asking.engine) == ("plan", Notice::None);
+    ceiling(planning, child).map_err(ServiceError::Conflict)
 }
 
 async fn ready(state: &AppState, engine: EngineKind) -> ServiceResult<()> {
@@ -170,7 +161,7 @@ pub async fn start(state: &AppState, thread_id: i64, ask: Ask) -> ServiceResult<
         return Err(ServiceError::BadRequest("title is empty".into()));
     }
     validate_message(&ask.task)?;
-    let highest = highest(state, &asking, ask.engine).await?;
+    let highest = highest(state, &asking, ask.engine)?;
     allowed(&state.agent_rules, ask.engine, &ask.model).map_err(ServiceError::Conflict)?;
     ready(state, ask.engine).await?;
     known_model(state, ask.engine, &ask.model, ask.effort.as_deref()).await?;
@@ -203,7 +194,7 @@ pub async fn start(state: &AppState, thread_id: i64, ask: Ask) -> ServiceResult<
 pub(super) async fn still_allowed(state: &AppState, run: &RunRow) -> ServiceResult<()> {
     let asking = conversation(state, run.thread_id).await?;
     let engine = EngineKind::parse(&run.engine).ok_or_else(|| ServiceError::Internal(format!("unknown engine {}", run.engine)))?;
-    let highest = highest(state, &asking, engine).await?;
+    let highest = highest(state, &asking, engine)?;
     if Access::parse(&run.access).is_none_or(|a| a > highest) {
         return Err(ServiceError::Conflict(format!("sub-agent {} has access {}, above what this conversation can give now: {}", run.id, run.access, highest.as_str())));
     }
@@ -251,7 +242,6 @@ async fn spec_of(state: &AppState, run: &RunRow, follow_up: Option<&str>) -> Ser
     }
     let repos = folder_trust::repos_for_worker(state, &run.engine).await;
     let resume = run.session_id.clone().map(|session| Resume { session, fork: false });
-    let managed = run.engine == EngineKind::Codex.id() && access == Access::Full && parent_of(state, &asking) != Parent::Unchecked;
     Ok(WorkerSpec {
         name: run_name(&run.engine, run.id),
         cwd,
@@ -267,7 +257,7 @@ async fn spec_of(state: &AppState, run: &RunRow, follow_up: Option<&str>) -> Ser
         resume,
         ephemeral: false,
         confine: None,
-        limits: Some(Limits { access, network: run.network, writable, deny_read: state.config.secret_files().into(), managed }),
+        limits: Some(Limits { access, network: run.network, writable, deny_read: state.config.secret_files().into() }),
     })
 }
 

@@ -48,7 +48,7 @@ mod tests {
 
     fn limits(access: Access, network: bool, writable: &[&str], deny_read: &[&str]) -> Limits {
         let paths = |list: &[&str]| list.iter().map(Into::into).collect();
-        Limits { access, network, writable: paths(writable), deny_read: paths(deny_read), managed: false }
+        Limits { access, network, writable: paths(writable), deny_read: paths(deny_read) }
     }
 
     fn of(limits: Limits) -> Vec<String> {

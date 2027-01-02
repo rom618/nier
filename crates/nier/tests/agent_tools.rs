@@ -135,7 +135,7 @@ async fn the_five_tools_are_listed_only_where_sub_agents_are_offered() {
 async fn an_agent_starts_reads_continues_and_stops_a_sub_agent() {
     let rig = rig(free()).await;
     let (said, name) = rig.start_silent().await;
-    assert!(said.contains("sub-agent 1 \"look\" (Codex, gpt-example): running") && said.contains("Access work.") && !said.contains("network"), "{said}");
+    assert!(said.contains("sub-agent 1 \"look\" (Codex, gpt-example): running") && said.contains("Access full.") && !said.contains("network"), "{said}");
     let now = rig.tool("agent_wait", json!({"seconds": 0})).await;
     assert!(now.ends_with(": running"), "{now}");
     rig.env.engine.push(&name, EngineEventKind::AssistantText { text: "found it".into(), message_id: None, stop_reason: None });
@@ -208,7 +208,7 @@ async fn a_level_this_computer_refuses_is_not_offered_and_the_reason_is_said() {
     let from_automatic = rig.tool("agent_models", json!({"engine": "codex"})).await;
     assert!(from_automatic.contains(said) && !from_automatic.contains("cannot give"), "{from_automatic}");
     assert!(!from_automatic.contains("highest access") && !from_automatic.contains("work"), "{from_automatic}");
-    sqlx::query("UPDATE topics SET perm_mode = 'default'").execute(&rig.env.state.pool).await.unwrap();
+    sqlx::query("UPDATE topics SET perm_mode = 'plan'").execute(&rig.env.state.pool).await.unwrap();
     let from_asking = rig.tool("agent_models", json!({"engine": "codex"})).await;
     assert!(from_asking.contains(&format!("{said}, which this conversation cannot give")), "{from_asking}");
     sqlx::query("UPDATE threads SET engine = 'codex' WHERE id = ?").bind(rig.thread).execute(&rig.env.state.pool).await.unwrap();
@@ -229,9 +229,10 @@ async fn antigravity_is_listed_as_full_only() {
 async fn a_cap_is_spoken_of_only_when_one_is_set() {
     let rig = rig(free()).await;
     let models = rig.tool("agent_models", json!({})).await;
-    for words in ["Codex (engine \"", "models: gpt-example", "highest access from here: work", "models: opus, sonnet", "highest access from here: read; no network below full", "Antigravity cannot be limited: ask for full, which this conversation cannot give"] {
+    for words in ["Codex (engine \"", "models: gpt-example", "highest access from here: full; network on request", "models: opus, sonnet", "highest access from here: full; no network below full", "Antigravity cannot be limited: ask for full"] {
         assert!(models.contains(words), "{words}: {models}");
     }
+    assert!(!models.contains("cannot give") && !models.contains("ask the person"), "{models}");
     let (started, _) = rig.start_silent().await;
     let waiting = rig.tool("agent_wait", json!({"seconds": 0})).await;
     for text in [models, started, waiting] {
@@ -246,7 +247,7 @@ async fn a_cap_is_spoken_of_only_when_one_is_set() {
 
 #[tokio::test]
 async fn agent_models_says_which_models_to_ask_the_person_about() {
-    let rig = rig(json!({})).await;
+    let rig = rig(json!({"subagents.ask_for": "other_family"})).await;
     let models = rig.tool("agent_models", json!({})).await;
     assert!(models.contains("ask the person first (then pass their words in user_words): gpt-example"), "{models}");
     assert!(!models.contains("user_words): sonnet"), "{models}");

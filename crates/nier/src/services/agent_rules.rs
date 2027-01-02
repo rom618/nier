@@ -57,11 +57,11 @@ impl Default for AgentRules {
             roles: Vec::new(),
             only_listed: false,
             ask: Ask::FirstTime,
-            ask_for: AskFor::OtherFamily,
+            ask_for: AskFor::Listed,
             max: None,
             max_per_conversation: None,
             max_depth: 1,
-            network: false,
+            network: true,
             guide: String::new(),
             plugin_engines: BTreeMap::new(),
         }
@@ -232,11 +232,11 @@ mod tests {
     }
 
     #[test]
-    fn the_defaults_offer_every_engine_ask_once_for_another_family_and_set_no_cap() {
+    fn the_defaults_offer_every_engine_ask_nothing_allow_the_network_and_set_no_cap() {
         let d = AgentRules::default();
         assert_eq!((d.offer.as_slice(), d.engines.as_slice()), (&EngineKind::ALL[..], &EngineKind::ALL[..]));
         assert_eq!((d.max, d.max_per_conversation, d.max_depth), (None, None, 1));
-        assert_eq!((d.ask, d.ask_for, d.only_listed, d.network), (Ask::FirstTime, AskFor::OtherFamily, false, false));
+        assert_eq!((d.ask, d.ask_for, d.only_listed, d.network), (Ask::FirstTime, AskFor::Listed, false, true));
         assert!(d.roles.is_empty() && d.guide.is_empty());
         assert_eq!(parse("{}").unwrap(), d);
         assert_eq!(agent_rules_from(None).unwrap(), d);
@@ -254,9 +254,9 @@ mod tests {
 
     #[test]
     fn every_setting_is_read() {
-        let r = rules(r#"{"subagents.offer": [], "subagents.engines": ["codex"], "subagents.max": 7, "subagents.max_per_conversation": 2, "subagents.max_depth": 3, "subagents.only_listed": true, "subagents.guide": "g", "subagents.network": true, "subagents.ask": "never", "subagents.ask_for": "listed", "subagents.plugin_engines": {"large": "agy"}}"#);
+        let r = rules(r#"{"subagents.offer": [], "subagents.engines": ["codex"], "subagents.max": 7, "subagents.max_per_conversation": 2, "subagents.max_depth": 3, "subagents.only_listed": true, "subagents.guide": "g", "subagents.network": false, "subagents.ask": "never", "subagents.ask_for": "all", "subagents.plugin_engines": {"large": "agy"}}"#);
         assert_eq!((r.offer, r.engines, r.max, r.max_per_conversation, r.max_depth), (vec![], vec![EngineKind::Codex], Some(7), Some(2), 3));
-        assert_eq!((r.only_listed, r.guide.as_str(), r.network, r.ask, r.ask_for), (true, "g", true, Ask::Never, AskFor::Listed));
+        assert_eq!((r.only_listed, r.guide.as_str(), r.network, r.ask, r.ask_for), (true, "g", false, Ask::Never, AskFor::All));
         assert_eq!(r.plugin_engines, BTreeMap::from([("large".to_string(), EngineKind::Agy)]));
     }
 
@@ -291,12 +291,13 @@ mod tests {
 
     #[test]
     fn the_same_family_needs_nothing_and_another_one_an_agreement() {
-        let first = AgentRules::default();
+        let first = rules(r#"{"subagents.ask_for": "other_family"}"#);
+        assert_eq!(need(&AgentRules::default(), "opus", EngineKind::Codex, "gpt-example", &[]), Need::Nothing, "nothing is asked by default");
         let gpt = vec!["gpt".to_string()];
         assert_eq!(need(&first, "claude-opus-example", EngineKind::ClaudeCode, "sonnet", &[]), Need::Nothing);
         assert_eq!(need(&first, "opus", EngineKind::Codex, "gpt-example", &[]), agreement("gpt"));
         assert_eq!(need(&first, "opus", EngineKind::Codex, "gpt-example", &gpt), Need::Nothing);
-        let always = rules(r#"{"subagents.ask": "always"}"#);
+        let always = rules(r#"{"subagents.ask": "always", "subagents.ask_for": "other_family"}"#);
         assert_eq!(need(&always, "opus", EngineKind::Codex, "gpt-example", &gpt), agreement("gpt"));
         assert_eq!(need(&always, "opus", EngineKind::ClaudeCode, "haiku", &[]), Need::Nothing);
         let never = rules(r#"{"subagents.ask": "never", "subagents.ask_for": "all"}"#);
@@ -305,7 +306,7 @@ mod tests {
 
     #[test]
     fn the_family_is_the_models_and_an_unknown_name_asks() {
-        let d = AgentRules::default();
+        let d = rules(r#"{"subagents.ask_for": "other_family"}"#);
         assert_eq!(need(&d, "opus", EngineKind::Agy, "claude-sonnet-example", &[]), Need::Nothing);
         assert_eq!(need(&d, "gemini-example", EngineKind::Agy, "gemini-other", &[]), Need::Nothing);
         assert_eq!(need(&d, "opus", EngineKind::Codex, "zeta-example", &[]), agreement("zeta-example"));
