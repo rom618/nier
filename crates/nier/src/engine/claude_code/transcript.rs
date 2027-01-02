@@ -416,7 +416,9 @@ impl Parser {
             }
         }
         let said = texts.join("\n\n");
-        if !texts.is_empty() {
+        // Claude Code writes this line itself when it resumes a session that stopped before an answer.
+        let filler = msg.get("model").and_then(Value::as_str) == Some("<synthetic>") && said == "No response requested.";
+        if !texts.is_empty() && !filler {
             out.push(EngineEvent::new(uuid.map(str::to_string), EngineEventKind::AssistantText { text: said.clone(), message_id: message_id.clone(), stop_reason }));
         }
         out.extend(calls);
@@ -691,6 +693,16 @@ mod tests {
         assert_eq!(*k[0], EngineEventKind::AssistantText { text: "one\n\ntwo".into(), message_id: Some("m1".into()), stop_reason: Some("tool_use".into()) });
         assert!(matches!(k[1], EngineEventKind::ToolCall { name, .. } if name == "Bash"));
         assert_eq!(*k[2], EngineEventKind::Usage { model: "haiku".into(), input: 3, cache_write: 100, cache_read: 200, output: 9, message_id: "m1".into() });
+    }
+
+    #[test]
+    fn the_line_claude_code_adds_when_it_resumes_is_not_an_answer() {
+        let said = |model: &str| {
+            let line = json!({"type": "assistant", "uuid": "a1", "message": {"id": "m1", "model": model, "stop_reason": "stop_sequence", "content": [{"type": "text", "text": "No response requested."}]}});
+            Parser::new().parse_line(&line.to_string()).iter().any(|e| matches!(e.kind, EngineEventKind::AssistantText { .. }))
+        };
+        assert!(!said("<synthetic>"));
+        assert!(said("haiku"), "a model may say the same words");
     }
 
     #[test]
